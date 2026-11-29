@@ -409,15 +409,22 @@ def tray_card(page) -> ft.Control:
             return "已启用但托盘尚未启动（启动失败会自动回退）；关掉再打开可重试。"
         return "未启用：关闭窗口即退出。"
 
-    status = C.text(_status_text(), t, "caption", t.palette.text_faint)
+    def _status_tone() -> str:
+        if getattr(app, "tray_active", False):
+            return "ok"
+        if bool(getattr(app, "tray_enabled", False)):
+            return "warn"
+        return "info"
+
+    status = C.StatusView(t, role="caption").set(_status_text(), _status_tone())
 
     def _toggle(e) -> None:
         app.set_tray_enabled(bool(e.control.value))
         switch.value = bool(getattr(app, "tray_enabled", False))
-        status.value = _status_text()
+        status.set(_status_text(), _status_tone())
         try:
             switch.update()
-            status.update()
+            status.root.update()
         except Exception:  # noqa: BLE001
             pass
 
@@ -431,7 +438,7 @@ def tray_card(page) -> ft.Control:
             ft.Container(expand=True),
             switch,
         ]),
-        status,
+        status.root,
         C.text("启用后立即尝试启动托盘图标；启动失败会回退为关闭窗口即退出，"
                "不会让窗口关不掉。设置写入本机设置文件，下次启动沿用。",
                t, "caption", t.palette.text_muted),

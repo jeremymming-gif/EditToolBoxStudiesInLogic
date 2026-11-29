@@ -715,6 +715,9 @@ class BibDupesView:
 
     def _dock(self) -> ft.Control:
         t = self.t
+        if self.busy:
+            # 忙碌态必须可感知：accent 色点 + 文字，替代静默 .value= 哑更新。
+            return C.StatusView(t, role="caption").set("处理中…", "run").root
         if not self.stderr and not self.error:
             return ft.Container(height=S.DOCK_H)
         return ft.Container(

@@ -434,6 +434,8 @@ def _dirpush_result(self) -> ft.Control:
         # BUG-07：结果卡只渲染本次引擎 JSON；ok=false 明确说没生成，绝不显示成功卡。
         if not payload.get("ok", False):
             rows.append(C.inline_note("推送失败：引擎报告本次没有生成。", t, "error"))
+        else:
+            rows.append(C.inline_note("推送摘要已生成。", t, "ok"))
         rows += [C.text(line, t, "caption", t.palette.text_muted)
                  for line in DIRPUSH.summary_lines(payload)]
     if state == "cancelled":

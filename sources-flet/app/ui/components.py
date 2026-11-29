@@ -490,6 +490,47 @@ def empty_line(message: str, t: Tokens, *, action=None) -> ft.Row:
                   vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
 
+class StatusView:
+    """可感知状态行：色点 + 语气色文本，替代「小号灰字静默 .value=」哑更新。
+
+    状态转换调用 ``set(message, tone)``：就绪/成功(ok) 绿+加粗、运行中(run) accent、
+    警告(warn) 黄、失败(error) 红、空闲(idle)/提示(info) 才灰。色点与 inline_note /
+    status_dot 同色彩语言，状态一变颜色/字重/色点同步变，用户可感知。
+    空消息默认隐藏（``visible_when_empty=True`` 可常显占位）。
+    """
+
+    def __init__(self, t: Tokens, *, role: str = "small",
+                 visible_when_empty: bool = False) -> None:
+        self.t = t
+        self.dot = status_dot("idle", t)
+        self.label = text("", t, role=role, color=t.palette.text_muted)
+        self.root = ft.Row(spacing=t.sp("1"),
+                           vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                           controls=[self.dot, self.label])
+        self._visible_when_empty = visible_when_empty
+        self.root.visible = visible_when_empty
+        self.tone = "idle"
+
+    def set(self, message: str, tone: str = "idle") -> "StatusView":
+        p = self.t.palette
+        fg, weight = {
+            "idle": (p.text_faint, "regular"),
+            "info": (p.text_muted, "regular"),
+            "run": (p.accent, "regular"),
+            "ok": (p.success, "semibold"),
+            "warn": (p.warn, "semibold"),
+            "error": (p.error, "semibold"),
+        }.get(tone, (p.text_faint, "regular"))
+        msg = str(message or "")
+        self.tone = tone
+        self.label.value = msg
+        self.label.color = fg
+        self.label.weight = _w(self.t, weight)
+        self.dot.bgcolor = fg
+        self.root.visible = bool(msg) or self._visible_when_empty
+        return self
+
+
 # ── 发丝线 / 键值行（批 115 P3-C 共享件，供去卡片后的页面复用）──────────────
 def vline(t: Tokens, height: float = 16) -> ft.Container:
     """1px 竖直发丝线（统计带 / 入口列之间的分隔）；`height` 给设计像素。

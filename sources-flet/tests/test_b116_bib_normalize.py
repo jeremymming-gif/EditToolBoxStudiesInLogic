@@ -272,6 +272,15 @@ def test_normalize_failure_keeps_old_report(monkeypatch, tmp_path):
     assert not Path(view.report_path).exists(), "失败不得写出新报告文件"
 
 
+def test_normalize_malformed_report_is_warning_not_idle():
+    view = NV.NormalizeView(_Host())
+    view.report_text = "malformed"
+    view.data = {"errors": None}
+    label = next(c for c in _walk(view._conclusion())
+                 if isinstance(c, ft.Text) and c.value == "报告格式无法解析")
+    assert label.color == view.t.palette.warn
+
+
 def test_normalize_narrow_no_horizontal_scroll():
     host = _Host()
     host.page.width = 1000

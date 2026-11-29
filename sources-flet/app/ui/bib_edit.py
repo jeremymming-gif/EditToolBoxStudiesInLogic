@@ -140,6 +140,7 @@ class BibEditView:
         self.stderr = ""
         self.conflicts: list = []
         self.busy = False
+        self.operation = ""
         self.dirty_reason = ""
         self.confirm_layer = False
         self.result: dict | None = None
@@ -370,6 +371,7 @@ class BibEditView:
             return
         key = self.key_input.strip()
         self.busy = True
+        self.operation = "载入"
         self.state = "loading"
         self.error = ""
         self._render()
@@ -470,6 +472,7 @@ class BibEditView:
             self._notify("这条记录还有待裁决冲突，先去「待处理」裁决")
             return
         self.busy = True
+        self.operation = "预览"
         self.state = "loading"
         self.error = ""
         self.confirm_layer = False
@@ -507,6 +510,7 @@ class BibEditView:
         if self.busy or not self._can_confirm():
             return
         self.busy = True
+        self.operation = "写入"
         self.state = "running"
         self.confirm_layer = False
         self._render()
@@ -666,15 +670,26 @@ class BibEditView:
         new_key = C.text_field(
             t, value=self.new_key, hint_text="留空 = 不改；旧 key 记别名",
             on_change=self._on_new_key, width=t.px(300))
-        status = f"已载入 · 冲突 {len(self.conflicts)}" if self.loaded_key else "未载入"
+        if self.busy:
+            status, tone = f"正在{self.operation or '处理'}…", "run"
+        elif self.state == "failure":
+            status, tone = "操作失败", "error"
+        elif self.state == "stale":
+            status, tone = "预览已过期", "warn"
+        elif self.state == "success":
+            status, tone = "已写入", "ok"
+        elif self.loaded_key:
+            status = f"已载入 · 冲突 {len(self.conflicts)}"
+            tone = "warn" if self.conflicts else "ok"
+        else:
+            status, tone = "未载入", "idle"
         return ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
                       controls=[
                           type_select, new_key,
                           C.paste_button(t, self.page, new_key,
                                          height=t.control_h()),
                           ft.Container(expand=True),
-                          C.text(status, t, "caption",
-                                 t.palette.warn if self.conflicts else t.palette.text_faint),
+                          C.StatusView(t, role="caption").set(status, tone).root,
                       ])
 
     def _hint_line(self) -> ft.Control:

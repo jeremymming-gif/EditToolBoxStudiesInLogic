@@ -175,6 +175,7 @@ class BibSettingsView:
         self.bibdb_lookup = bool(self._bibdb().get("lookup_enabled", True))
         self.bibdb_error = ""
         self.bibdb_receipt = ""
+        self.bibdb_receipt_tone = "idle"
 
     # -- 小工具 ---------------------------------------------------------
     def _notes(self) -> str:
@@ -300,7 +301,7 @@ class BibSettingsView:
             ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
                 C.primary_button("保存设置", lambda e: self._save_bibdb(), t,
                                  icon="SAVE_OUTLINED"),
-                C.text(self.bibdb_receipt, t, "small", t.palette.text_muted),
+                C.StatusView(t).set(self.bibdb_receipt, self.bibdb_receipt_tone).root,
             ]),
         ]), t)
 
@@ -344,6 +345,7 @@ class BibSettingsView:
         if error:
             self.bibdb_error = error
             self.bibdb_receipt = "未保存：核实上限输入有误（修好再保存）。"
+            self.bibdb_receipt_tone = "error"
             self._refresh()
             return
         store = self.page.app.store
@@ -355,9 +357,11 @@ class BibSettingsView:
             store.save()
         except Exception as exc:  # noqa: BLE001
             self.bibdb_receipt = f"保存失败：{exc}"
+            self.bibdb_receipt_tone = "error"
             self._refresh()
             return
         self.bibdb_receipt = f"已保存 · {time.strftime('%H:%M:%S')}（仅存在本机：{store.path}）"
+        self.bibdb_receipt_tone = "ok"
         self.page.mark("bib_settings_bibdb", ok=True, verify_max=value,
                        verify_plan=bool(self.bibdb_plan), verify_all_refs=bool(self.bibdb_all),
                        lookup_enabled=bool(self.bibdb_lookup))

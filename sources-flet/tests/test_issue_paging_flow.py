@@ -374,6 +374,8 @@ def test_selection_summary_empty_and_failure_do_not_reuse_old_numbers(paging):
     panel.refresh_selection()
     assert "期目录不存在" in _texts(view)
     assert "未找到" not in _texts(view)
+    assert panel.summary_tone == "error"
+    assert panel.selection_view.label.color == page.t.palette.error
 
 
 def test_selection_summary_is_idempotent_while_in_flight(paging, monkeypatch):
@@ -438,6 +440,8 @@ def test_failed_saved_exclusion_prompts_recheck(paging):
     panel.refresh_selection()
     text = _texts(view)
     assert "已确认的编号目录发生变化" in text
+    assert panel.summary_tone == "warn"
+    assert panel.selection_view.label.color == page.t.palette.warn
 
 
 def test_subset_only_uses_list_positions_and_excludes_regenerate(paging):
@@ -583,3 +587,40 @@ def test_recovery_omits_toc_and_order_options():
                                        order_result="/file.json")
     assert summary.argv == ["engine", "--issue", "/issue", "--json", "--selection-summary",
                             "--order-result", "/file.json"]
+
+
+def test_preview_separates_article_and_toc_write_scope(paging):
+    page, panel, view, issue, calls, replies, _, _ = _paging(paging)
+    article = _article(folder="01 甲")
+    zh, en = "000 目录/Chinese Content", "000 目录/contents"
+    writes = [article["main_tex"], article["pdf"], f"{zh}.tex", f"{zh}.pdf",
+              f"{en}.tex", f"{en}.pdf"]
+    replies.append((0, _result(issue, "preview", plan_id="scope", order_source="provided",
+                               articles=[article], writes=writes,
+                               toc_outputs=[f"{zh}.pdf", f"{en}.pdf"],
+                               toc_strategy="generated")))
+    _button(view, "编译并刷新页码").on_click(None)
+    text = _texts(view)
+    assert "预计写入范围" in text and "正文页码 TeX 与 PDF" in text
+    assert "未选择重生成目录；当前缺少可更新的完整目录成品，将生成中英文目录。" in text
+    assert text.index(article["main_tex"]) < text.index("目录产物") < text.index(f"{zh}.tex")
+
+
+@pytest.mark.parametrize(("regenerate", "strategy", "expected"), [
+    (False, "updated", "保留现有版式，更新页码并重新编译中英文目录"),
+    (True, "regenerated", "按当前篇目和顺序重新排版"),
+])
+def test_preview_explains_selected_toc_strategy(paging, regenerate, strategy, expected):
+    page, panel, view, issue, calls, replies, _, _ = _paging(paging)
+    article = _article()
+    toc = "000 目录/Chinese Content.pdf"
+    replies.append((0, _result(issue, "preview", plan_id="toc-mode", order_source="provided",
+                               articles=[article], writes=[article["pdf"], toc],
+                               toc_outputs=[toc], toc_strategy=strategy)))
+    if regenerate:
+        checkbox = next(c for c in _walk(view) if isinstance(c, ft.Checkbox)
+                        and c.label == "重生成目录")
+        checkbox.value = True
+        checkbox.on_change(SimpleNamespace(control=checkbox))
+    _button(view, "编译并刷新页码").on_click(None)
+    assert expected in _texts(view)

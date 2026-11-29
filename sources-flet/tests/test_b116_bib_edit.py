@@ -327,6 +327,16 @@ def _walk(control):
         yield from _walk(child)
 
 
+def test_busy_operation_has_accent_status(tmp_path):
+    view = BE.BibEditView(_Host(_db(tmp_path)))
+    view.busy = True
+    view.operation = "预览"
+    view.state = "loading"
+    label = next(c for c in _walk(view._props_row())
+                 if isinstance(c, ft.Text) and c.value == "正在预览…")
+    assert label.color == view.t.palette.accent
+
+
 @pytest.mark.parametrize("width", [1000, 1160])
 def test_edit_preserves_mounted_scrollers_through_preview_and_confirmation(
         tmp_path, monkeypatch, width):

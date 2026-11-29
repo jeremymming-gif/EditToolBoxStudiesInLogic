@@ -39,6 +39,7 @@ class IssueOrderPanel:
         self.preview_order: dict | None = None
         self.docx = ""
         self.status = ""
+        self.status_tone = "idle"
         self.warnings: list[str] = []
         self.pending = False
         self._picker_seq = 0
@@ -58,6 +59,7 @@ class IssueOrderPanel:
         self._recover_button = C.secondary_button("恢复本期改名", self._recover, t, icon="RESTORE")
         self._docx_action = ft.Row()
         self._candidates = ft.Column(spacing=t.sp("1"))
+        self._status_view = C.StatusView(t)
         self._feedback = ft.Column(spacing=t.sp("1"))
         self._root = ft.Column(spacing=t.sp("2"), controls=[
             C.section_label("排序与文件夹名称", t),
@@ -139,19 +141,25 @@ class IssueOrderPanel:
         self._docx_action.controls = [
             C.text_button("打开排序决策稿", self._open_docx, t, icon="OPEN_IN_NEW")
         ] if self.docx else []
-        details = [self.status, *self.warnings, *(self.result.get("warnings") or []),
+        self._status_view.set(self.status, self.status_tone)
+        details = [*self.warnings, *(self.result.get("warnings") or []),
                    *(self.result.get("conflicts") or [])]
         recovery_path = self.result.get("recovery_path")
         if recovery_path:
             details.append(recovery_path)
         messages = dict.fromkeys(message for message in details if message)
         self._feedback.controls = [
+            *([self._status_view.root] if self.status else []),
             *[C.text(str(message), t, "small", t.palette.text_muted) for message in messages],
             *([C.text(f"{item['old']} → {item['new']}", t, "small")
                for item in self.result.get("renames") or []] if not self._hide_renames else []),
         ]
         self.refresh_running()
         self.page._safe_update(self._docx_action, self._feedback)
+
+    def _set_status(self, text: str, tone: str = "idle") -> None:
+        self.status = text
+        self.status_tone = tone
 
     def _current_issue(self) -> str:
         return str(self.page.field("issue_dir") or "").strip()
@@ -167,7 +175,7 @@ class IssueOrderPanel:
         if self.result.get("status") == "preview":
             self.result = {}
             self.preview_order = None
-            self.status = "顺序已变更，请重新预览改名。"
+            self._set_status("顺序已变更，请重新预览改名。", "warn")
 
     def _move(self, index: int, delta: int) -> None:
         other = index + delta
@@ -237,7 +245,7 @@ class IssueOrderPanel:
         if not self._is_current():
             return
         if not out_root:
-            self.status = "请先填写排序稿输出文件夹"
+            self._set_status("请先填写排序稿输出文件夹", "warn")
             self._render()
             return
         self._queue("docx", EB.orderdraft_call, issue=self.issue, out_root=out_root)
@@ -253,7 +261,7 @@ class IssueOrderPanel:
         order = self._order()
         if not order["ordered"]:
             self._invalidate_preview()
-            self.status = "请选择至少一篇纳入排序的稿件"
+            self._set_status("请选择至少一篇纳入排序的稿件", "warn")
             self._render()
             return
         self._queue("preview", EB.renamefolders_call, issue=self.issue, order=order)
@@ -297,7 +305,7 @@ class IssueOrderPanel:
         try:
             call = build_call(**kwargs)
         except (ValueError, RuntimeError) as exc:
-            self.status = str(exc)
+            self._set_status(str(exc), "error")
             self._render()
             return
         self.pending = True
@@ -305,7 +313,7 @@ class IssueOrderPanel:
             self.docx = ""
         if kind in {"draft", "preview", "apply"}:
             self._invalidate_preview()
-        self.status = f"正在{call.label}…"
+        self._set_status(f"正在{call.label}…", "run")
         self._render()
         self.page.page.run_task(self._run, call, kind, kwargs.get("order"))
 
@@ -319,7 +327,7 @@ class IssueOrderPanel:
         if not self._is_current() or not app.begin_run(call):
             self.pending = False
             if self._is_current():
-                self.status = "暂未运行，请重试"
+                self._set_status("暂未运行，请重试", "warn")
                 self._render()
             return
 
@@ -349,8 +357,8 @@ class IssueOrderPanel:
         state = payload.get("status")
         self.warnings = []
         if cancelled and state not in {"completed", "unchanged", "rolled_back", "recovery_required"}:
-            self.status = ("已请求停止。请重新预览，核对本期状态。"
-                           if kind in {"apply", "recover"} else "已取消")
+            self._set_status("已请求停止。请重新预览，核对本期状态。"
+                             if kind in {"apply", "recover"} else "已取消", "warn")
             return
         if kind in {"draft", "docx"}:
             self.warnings = list(payload.get("warnings") or [])
@@ -359,10 +367,11 @@ class IssueOrderPanel:
                 self.excluded.clear()
             if kind == "docx" and code == 0 and state == "completed":
                 self.docx = payload.get("docx") or ""
-                self.status = f"排序决策稿已生成：{self.docx}"
+                self._set_status(f"排序决策稿已生成：{self.docx}", "ok")
                 return
-            self.status = (payload.get("error") or ("已读取候选" if code == 0
-                           else f"引擎未返回排序结果（退出码 {code}）"))
+            self._set_status(payload.get("error") or ("已读取候选" if code == 0
+                             else f"引擎未返回排序结果（退出码 {code}）"),
+                             "error" if (payload.get("error") or code != 0) else "ok")
             return
         if kind == "recover" and code == 0 and state in {"completed", "unchanged", "rolled_back"}:
             # 改名恢复成功先清旧回执，避免旧排序结果被分页再次消费。
@@ -384,9 +393,12 @@ class IssueOrderPanel:
                 self._toast_rename_applied()
         # 无变更（unchanged）不重复展开同名映射，也不报「已应用改名」成功态。
         self._hide_renames = state == "unchanged"
-        self.status = ("顺序已确认，目录无需改名" if state == "unchanged" else
-                       payload.get("error") or _RENAME_STATES.get(state)
-                       or f"改名计划未能执行（退出码 {code}）")
+        tone = "error" if payload.get("error") else {
+            "completed": "ok", "unchanged": "ok", "preview": "info",
+            "rolled_back": "warn", "recovery_required": "warn"}.get(state, "error")
+        self._set_status("顺序已确认，目录无需改名" if state == "unchanged" else
+                         payload.get("error") or _RENAME_STATES.get(state)
+                         or f"改名计划未能执行（退出码 {code}）", tone)
         if state == "completed":
             self.candidates.clear()
             self.excluded.clear()

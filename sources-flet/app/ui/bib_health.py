@@ -755,7 +755,7 @@ class HealthView:
     def _dock(self) -> ft.Control:
         t = self.t
         if self.running:
-            return C.text("运行中", t, "caption", t.palette.text_muted)
+            return C.StatusView(t, role="caption").set("体检运行中…", "run").root
         return C.text(f"上次体检 {self.last_check or '—'} · 只读",
                       t, "caption", t.palette.text_faint)
 

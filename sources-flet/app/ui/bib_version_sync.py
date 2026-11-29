@@ -205,7 +205,7 @@ class BibVersionSyncView:
                                    disabled=self.busy or not available),
                 C.secondary_button("回退到上一个库版本…", lambda e: self._ask_rollback(), t,
                                    disabled=self.busy or not available),
-                C.text("处理中…" if self.busy else "", t, "small", t.palette.text_faint),
+                C.StatusView(t).set("处理中…", "run" if self.busy else "idle").root,
             ]),
             C.text("提交仅包含引用库文件；推送沿用 bib_git 的受限 bib-only 前缀规则；"
                    "回退生成新提交，不 hard reset、不推送。",

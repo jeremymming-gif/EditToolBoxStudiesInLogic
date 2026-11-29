@@ -4384,8 +4384,8 @@ class SettingsPage(BasePage):
     async def _envcheck_task(self) -> None:
         t = self.t
         try:
-            self.envcheck_slot.content = C.text("检查中…（TeX / 引擎 / 字体，约 3–10 秒）", t, "small",
-                                                t.palette.text_muted)
+            self.envcheck_slot.content = C.StatusView(t).set(
+                "检查中…（TeX / 引擎 / 字体，约 3–10 秒）", "run").root
             self.envcheck_slot.update()
         except Exception:  # noqa: BLE001
             pass

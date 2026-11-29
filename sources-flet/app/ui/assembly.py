@@ -177,8 +177,10 @@ def build_params(page, key: str) -> ft.Control:
             panel = ISSUE_ORDER.IssueOrderPanel(page)
             page._issue_order_panel = panel
         rows.append(panel.controls())
-    engine_note = C.text(f"引擎：{page.app.engine_status.describe()}", t, "caption",
-                         t.palette.text_faint)
+    engine_status = C.StatusView(t, role="caption").set(
+        f"引擎：{page.app.engine_status.describe()}",
+        "ok" if page.app.engine_status.ok else "error")
+    engine_note = engine_status.root
     engine_note.max_lines = 2
     engine_note.overflow = ft.TextOverflow.ELLIPSIS
     # 批 115 / D1-115-29：唯一主按钮在详情头右上（pages.py），参数区不再出第二个运行入口。

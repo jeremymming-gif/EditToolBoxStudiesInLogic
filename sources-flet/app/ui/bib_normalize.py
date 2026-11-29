@@ -684,7 +684,7 @@ class NormalizeView:
         d = self.data
         if d.get("errors") is None:
             label = "报告格式无法解析" if self.report_text else "还没有报告"
-            tone = t.palette.text_muted
+            tone = t.palette.warn if self.report_text else t.palette.text_muted
             # P1-14：没有数据时不能把 None 直接拼进结论；无报告记 0，坏报告记 —。
             blank = "—" if self.report_text else "0"
             counts = f"{blank} 错误 · {blank} 警告 · {blank} 记录 · {blank} 键"
@@ -703,7 +703,8 @@ class NormalizeView:
             border=ft.Border(bottom=ft.BorderSide(0.6, t.palette.border)),
             content=ft.Row(spacing=t.sp("1"), controls=[
                 C.status_dot("error" if d.get("errors") else
-                             ("ok" if d.get("errors") == 0 else "idle"), t),
+                             ("ok" if d.get("errors") == 0 else
+                              ("warn" if self.report_text else "idle")), t),
                 C.text(label, t, "body", tone, weight="semibold"),
                 C.text(counts, t, "caption", t.palette.text_muted),
                 ft.Container(expand=True),

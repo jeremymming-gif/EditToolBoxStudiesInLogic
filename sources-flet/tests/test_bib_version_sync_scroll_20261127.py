@@ -102,6 +102,19 @@ def _view():
     return view, view.build()
 
 
+def test_version_sync_busy_action_is_accent_status():
+    view = VS.BibVersionSyncView(_FakePage())
+    view.busy = True
+    card = view._actions_card()
+    # StatusView 是普通 Python 包装对象，不在 Flet 控件树里；树里只有它的
+    # .root/.label/.dot 三个控件，因此按文本值定位承载 "处理中…" 的 ft.Text。
+    status_text = next(
+        node for node in _walk(card)
+        if isinstance(node, ft.Text) and node.value == "处理中…"
+    )
+    assert status_text.color == view.t.palette.accent
+
+
 def test_version_sync_body_scrolls_and_keeps_all_cards():
     view, root = _view()
     body, cards = _body_column(root)

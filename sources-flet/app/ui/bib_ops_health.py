@@ -171,8 +171,7 @@ class BibFieldFixView(_OpsView):
                                           icon="REFRESH", disabled=self.busy),
                        C.text(f"候选 {count} 条（一次最多 {FIX_LIMIT} 条）" if self.loaded
                               else "正在读取候选…", t, "small", t.palette.text_faint),
-                       C.text("处理中…" if self.busy else "", t, "small",
-                              t.palette.text_faint),
+                       C.StatusView(t).set("处理中…" if self.busy else "", "run").root,
                    ]),
         ]), t)
 

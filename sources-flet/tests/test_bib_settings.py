@@ -129,6 +129,7 @@ def test_save_bibdb_writes_section(tmp_path, monkeypatch):
     assert store.data["bibdb"] == {"verify_max": 0, "verify_plan": True,
                                    "verify_all_refs": False, "lookup_enabled": False}
     assert view.bibdb_receipt.startswith("已保存 · ")
+    assert view.bibdb_receipt_tone == "ok"
     raw = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert raw["flet"]["bibdb"]["verify_max"] == 0
     # 生效值：0 = 不限，真进 argv；先算账开 = --verify-plan；关掉查库 = --no-bibdb
@@ -142,10 +143,23 @@ def test_save_bibdb_rejects_bad_max(tmp_path, monkeypatch):
     view.bibdb_text = "-3"
     view._save_bibdb()
     assert view.bibdb_receipt == "未保存：核实上限输入有误（修好再保存）。"
+    assert view.bibdb_receipt_tone == "error"
     assert view.bibdb_error == "上限不能是负数（要「不限」请填 0）"
     assert store.data["bibdb"]["verify_max"] is None          # 一个键都没写
     assert (tmp_path / "settings.json").exists() is False
     assert not any(event == "bib_settings_bibdb" for event, _ in view.page.events)
+
+
+def test_save_bibdb_failure_is_error(tmp_path, monkeypatch):
+    view, _store = _view(tmp_path, monkeypatch)
+
+    def fail():
+        raise OSError("synthetic denied")
+
+    monkeypatch.setattr(view.page.app.store, "save", fail)
+    view._save_bibdb()
+    assert "保存失败：synthetic denied" in view.bibdb_receipt
+    assert view.bibdb_receipt_tone == "error"
 
 
 def test_on_verify_max_hint_without_mount(tmp_path, monkeypatch):

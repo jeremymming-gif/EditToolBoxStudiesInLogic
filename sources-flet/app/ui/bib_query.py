@@ -924,17 +924,17 @@ class QueryView:
                           tooltip=self.error)
         if self.running:
             return ft.Row(spacing=t.sp("1"), controls=[
-                C.text(f"运行中 · {self.elapsed:.1f} s", t, "caption", t.palette.text_muted),
+                C.text(f"运行中 · {self.elapsed:.1f} s", t, "caption", t.palette.accent),
                 C.text_button("取消", self._cancel_clicked, t, height=24),
             ])
         if self.cancelled:
-            return C.text("已取消，可重跑。", t, "caption", t.palette.text_muted)
+            return C.text("已取消，可重跑。", t, "caption", t.palette.warn)
         if self.loaded:
             total = self._total if self._total is not None else (self.total_matched or 0)
             shown = self._loaded or min(self.count, total)
             tail = " · 已截断" if (self.truncated and not self._has_more) else ""
             return C.text(f"1–{shown} / {total:,} · {_clock(self.elapsed)}{tail}",
-                          t, "caption", t.palette.text_faint)
+                          t, "caption", t.palette.text, "medium")
         return C.text("", t, "caption", t.palette.text_faint)
 
     def _table(self) -> ft.Control:

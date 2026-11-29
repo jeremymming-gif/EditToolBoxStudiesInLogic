@@ -48,8 +48,18 @@ class PagingPanel:
         self.selection_seq = 0
         self.selection_in_flight = 0
         self.summary_text = ""
+        self.summary_tone = "idle"
+        self.message_tone = "idle"
         self.view = None
         self.action_buttons = []
+
+    def _set_summary(self, text: str, tone: str = "idle") -> None:
+        self.summary_text = text
+        self.summary_tone = tone
+
+    def _set_message(self, text: str, tone: str = "idle") -> None:
+        self.message = text
+        self.message_tone = tone
 
     def _current_issue(self) -> str:
         return str(self.page.field("issue_dir") or "").strip()
@@ -80,17 +90,17 @@ class PagingPanel:
         self.only_input = C.text_field(t, hint_text="如 01,03", expand=True,
                                        value=self.only, on_change=self._only_changed)
         self.order_note = C.text("", t, "caption", t.palette.text_muted)
-        self.selection_view = C.text("", t, "small", t.palette.text_muted)
+        self.selection_view = C.StatusView(t)
         self.preview_view = ft.Column(spacing=t.sp("half"))
         self.result_view = ft.Column(spacing=t.sp("half"))
-        self.message_view = C.text("", t, "small", t.palette.text_muted)
+        self.message_view = C.StatusView(t)
         self.view = ft.Column(spacing=t.sp("1"), controls=[
             ft.Row(spacing=t.sp("1"), wrap=True, controls=[self.preview_button, self.toc_checkbox]),
             C.form_field(t, "排序结果 JSON 路径（可选）", self.order_input),
             C.form_field(t, "只编这几篇", self.only_input),
             self.order_note,
-            self.selection_view,
-            self.message_view,
+            self.selection_view.root,
+            self.message_view.root,
             self.preview_view,
             self.result_view,
         ])
@@ -118,8 +128,8 @@ class PagingPanel:
             self.order_note.value = "将读取填写的排序结果 JSON；若已过期请清空后重新预览。"
         else:
             self.order_note.value = "若本期排序时排除了目录，重启后请填写排序结果 JSON，或回到排序步骤重新确认。"
-        self.selection_view.value = self.summary_text
-        self.message_view.value = self.message
+        self.selection_view.set(self.summary_text, self.summary_tone)
+        self.message_view.set(self.message, self.message_tone)
         self.action_buttons = []
         current = self._is_current()
         self.preview_view.controls = self._preview_controls() if current else []
@@ -133,8 +143,8 @@ class PagingPanel:
 
     def _options_changed(self) -> None:
         self._clear_preview()
-        self.message = "刷新选项已变化，请重新预览。"
-        self.summary_text = ""
+        self._set_message("刷新选项已变化，请重新预览。", "warn")
+        self._set_summary("")
         self.selection = None
         # 重试/修正后清除红字（错误与警告），但保留恢复入口信息。
         if self.result and (self.result.get("warnings") or self.result.get("error")):
@@ -175,12 +185,12 @@ class PagingPanel:
             )
         except (ValueError, RuntimeError) as exc:
             self.selection_message = str(exc)
-            self.summary_text = ""
+            self._set_summary("")
             self.selection = None
             self._render()
             return
         self.selection_in_flight = seq
-        self.summary_text = "正在读取编号目录"
+        self._set_summary("正在读取编号目录", "run")
         self.selection = None
         self.selection_message = ""
         self._render()
@@ -204,20 +214,22 @@ class PagingPanel:
                 excluded = int(payload.get("excluded_numbered_count") or 0)
                 articles = numbered - excluded
                 if not numbered:
-                    self.summary_text = "未找到可刷新的编号目录，请先到排序步骤确认篇目。"
+                    self._set_summary("未找到可刷新的编号目录，请先到排序步骤确认篇目。", "warn")
                 else:
-                    self.summary_text = f"本期按当前 {articles} 个编号目录刷新"
+                    self._set_summary(f"本期按当前 {articles} 个编号目录刷新", "ok")
                     if excluded:
                         self.summary_text += f"，已排除 {excluded} 个编号目录"
                 if payload.get("order_source") == "saved" and excluded:
                     self.summary_text += "。已确认的排除清单生效；若目录变化请重新核对排序"
                 verify = str(payload.get("error") or "")
                 if "已确认的编号目录发生变化" in verify or "重新预览整期刷新并核准篇目" in verify:
-                    self.selection_message = verify + "；请重新核对排序与排除清单"
+                    self._set_summary(verify + "；请重新核对排序与排除清单", "warn")
             else:
                 self.selection = None
-                self.summary_text = ""
-                self.selection_message = str(payload.get("error") or f"读取编号目录失败（退出码 {code}）。")
+                message = str(payload.get("error") or f"读取编号目录失败（退出码 {code}）。")
+                tone = ("warn" if "已确认的编号目录发生变化" in message
+                        or "重新预览整期刷新并核准篇目" in message else "error")
+                self._set_summary(message, tone)
             self._render()
 
         self.page.page.run_task(run)
@@ -229,8 +241,8 @@ class PagingPanel:
         self.selection_message = ""
         self._clear_preview()
         self.result = {}
-        self.message = ""
-        self.summary_text = ""
+        self._set_message("")
+        self._set_summary("")
         self.selection_message = ""
         if self.view is not None:
             self._render()
@@ -294,13 +306,13 @@ class PagingPanel:
             call = (EB.refreshpages_call(issue=self.issue, recovery_id=recovery_id)
                     if kind == "recover" else options.call(self, plan_id=plan_id))
         except (ValueError, RuntimeError) as exc:
-            self.message = str(exc)
+            self._set_message(str(exc), "error")
             self._render()
             return
         self.pending = True
         self._clear_preview()
         self.result = {}
-        self.message = f"正在{call.label}…"
+        self._set_message(f"正在{call.label}…", "run")
         self._render()
         self.page.page.run_task(self._run, call, kind, options)
 
@@ -310,7 +322,7 @@ class PagingPanel:
                 or self.app.begin_run(call) is False):
             self.pending = False
             if self._is_current():
-                self.message = "未开始刷新，请重新预览。"
+                self._set_message("未开始刷新，请重新预览。", "warn")
                 self._render()
             return
 
@@ -347,27 +359,28 @@ class PagingPanel:
             self.preview = payload
             self.preview_options = options
             articles = payload.get("articles") or []
-            self.summary_text = f"本期按当前 {len(articles)} 个编号目录刷新"
+            self._set_summary(f"本期按当前 {len(articles)} 个编号目录刷新", "ok")
             self.selection = None
             self.selection_message = ""
-            self.message = "请核对篇目、当前页码和写入范围。新页码将在编译完成后显示。"
+            self._set_message("请核对篇目、当前页码和写入范围。新页码将在编译完成后显示。", "info")
         elif status == "recovery_required":
-            self.message = ("刷新中断，需恢复本期文件。" if self._recovery_id()
-                            else "本期有待恢复事务，请到对应步骤恢复。")
+            self._set_message("刷新中断，需恢复本期文件。" if self._recovery_id()
+                              else "本期有待恢复事务，请到对应步骤恢复。", "warn")
         elif status == "rolled_back":
-            self.message = "已恢复本期文件。" if kind == "recover" else "刷新失败，已回滚。"
+            self._set_message("已恢复本期文件。" if kind == "recover" else "刷新失败，已回滚。",
+                              "ok" if kind == "recover" else "error")
         elif status in {"completed", "unchanged"} and code == 0 and not cancelled:
-            self.message = ("刷新核验完成，文件无需更新。" if status == "unchanged"
-                            else "刷新完成。")
+            self._set_message("刷新核验完成，文件无需更新。" if status == "unchanged"
+                              else "刷新完成。", "ok")
         elif cancelled:
             self.result = {}
-            self.message = ("已请求停止，请重新预览核对本期文件。"
-                            if kind in {"apply", "recover"} else "已取消预览。")
+            self._set_message("已请求停止，请重新预览核对本期文件。"
+                              if kind in {"apply", "recover"} else "已取消预览。", "warn")
         elif status == "recovery_required":
-            self.message = ("刷新中断，需恢复本期文件。" if self._recovery_id()
-                            else "本期有待恢复事务，请到对应步骤恢复。")
+            self._set_message("刷新中断，需恢复本期文件。" if self._recovery_id()
+                              else "本期有待恢复事务，请到对应步骤恢复。", "warn")
         else:
-            self.message = str(payload.get("error") or f"刷新未完成（退出码 {code}）。")
+            self._set_message(str(payload.get("error") or f"刷新未完成（退出码 {code}）。"), "error")
 
     def _action(self, label: str, callback) -> ft.Control:
         button = C.primary_button(label, callback, self.t)
@@ -387,11 +400,30 @@ class PagingPanel:
             rows.append(C.text(f"{index:02d} {article['folder']}　{span}", self.t, "body"))
         if self.preview is None:
             return rows
+        toc_strategy = self.preview.get("toc_strategy")
         strategy = {"updated": "更新已有目录", "regenerated": "重新生成目录",
-                    "generated": "生成目录"}.get(self.preview.get("toc_strategy"))
-        if strategy:
+                    "generated": "生成目录"}.get(toc_strategy)
+        writes = [str(path) for path in self.preview.get("writes", [])]
+        toc_outputs = {str(Path(path).name) for path in self.preview.get("toc_outputs", [])}
+        toc_names = {f"{Path(name).stem}.{suffix}" for name in toc_outputs
+                     for suffix in ("tex", "pdf")}
+        toc_writes = [path for path in writes if Path(path).name in toc_names]
+        article_writes = [path for path in writes if path not in toc_writes]
+        rows.append(C.text("预计写入范围", self.t, "body"))
+        rows.append(C.text("正文页码 TeX 与 PDF", self.t, "small"))
+        rows.extend(C.text(path, self.t, "mono") for path in article_writes)
+        if toc_writes:
+            rows.append(C.text("目录产物", self.t, "small"))
+            if self.preview_options and self.preview_options.regenerate_toc:
+                detail = "已选择重生成目录：按当前篇目和顺序重新排版。"
+            elif toc_strategy == "generated":
+                detail = "未选择重生成目录；当前缺少可更新的完整目录成品，将生成中英文目录。"
+            else:
+                detail = "未选择重生成目录：保留现有版式，更新页码并重新编译中英文目录。"
+            rows.append(C.text(detail, self.t, "caption"))
+            rows.extend(C.text(path, self.t, "mono") for path in toc_writes)
+        elif strategy:
             rows.append(C.text(strategy, self.t, "small"))
-        rows.extend(C.text(str(path), self.t, "mono") for path in self.preview.get("writes", []))
         rows.append(self._action("应用刷新计划", self._ask_apply))
         return rows
 

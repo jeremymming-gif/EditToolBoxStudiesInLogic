@@ -525,10 +525,11 @@ class MetadataPanel:
         if self._summary is None:
             return
         t = self.page.t
-        self._summary.color = t.palette.text_faint
         parts = [self.form.summary_line()]
-        for warning in self.form.warnings():
+        warnings = self.form.warnings()
+        for warning in warnings:
             parts.append("注意 · " + warning)
+        self._summary.color = t.palette.warn if warnings else t.palette.text_faint
         self._summary.value = "\n".join(parts)
 
     # ── 事件 ────────────────────────────────────────────────────────────

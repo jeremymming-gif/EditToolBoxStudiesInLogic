@@ -141,6 +141,15 @@ def _loaded(monkeypatch, data=None, width: int = 1160):
     return host, view
 
 
+def test_health_running_dock_is_accent_status():
+    view = HV.HealthView(_Host())
+    view.running = True
+    dock = view._dock()
+    status = next(node for node in _walk(dock)
+                  if isinstance(node, ft.Text) and node.value == "体检运行中…")
+    assert status.color == view.t.palette.accent
+
+
 @pytest.mark.parametrize("code, expected", EXPECTED_RULES.items())
 def test_health_rule_labels_and_severities(code, expected):
     expected_label, expected_severity = expected

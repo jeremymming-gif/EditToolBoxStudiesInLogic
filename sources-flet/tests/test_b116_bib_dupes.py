@@ -212,6 +212,15 @@ def test_parse_duplicates_csv_skips_incomplete_rows():
     assert BD.parse_duplicates_csv("") == []
 
 
+def test_dupes_busy_report_is_accent_status(tmp_path):
+    view, _ = _view(tmp_path)
+    view.busy = True
+    dock = view._dock()
+    status = next(node for node in _walk(dock)
+                  if isinstance(node, ft.Text) and node.value == "处理中…")
+    assert status.color == view.t.palette.accent
+
+
 # ── 布局 ──────────────────────────────────────────────────────────────
 def test_build_wide_has_one_h1_and_confirm_bar(tmp_path):
     view, host = _view(tmp_path)

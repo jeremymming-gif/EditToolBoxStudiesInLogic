@@ -272,7 +272,7 @@ class BibDuplicatesView(_OpsView):
                        C.secondary_button("重新扫描", lambda e: self._run(self.ensure_loaded(True)),
                                           t, icon="REFRESH", disabled=self.busy),
                        C.text(note, t, "small", t.palette.text_faint),
-                       C.text("处理中…" if self.busy else "", t, "small", t.palette.text_faint),
+                       C.StatusView(t).set("处理中…", "run" if self.busy else "idle").root,
                    ])]
         if self.loaded and not pairs:
             controls.append(C.text("没有待处理的候选对。", t, "small", t.palette.text_muted))

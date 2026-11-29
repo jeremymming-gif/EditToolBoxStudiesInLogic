@@ -1160,7 +1160,7 @@ class TocPanel:
         if not settings:
             saved = TS.path_for(os.path.dirname(report))
             settings = existing_settings_path(saved)
-        self.info.content = C.text("预览中…", self.t, "small", self.t.palette.text_muted)
+        self.info.content = C.StatusView(self.t).set("预览中…", "run").root
         call = EB.toc_call(report=report, template=self.page.field("toc_template"),
                            settings=settings, preview=True)
         try:
@@ -1261,7 +1261,7 @@ class TocPanel:
                            result_json=result_path)
         hint = ("运行中 · 生成 tex（不写入、不编译）" if text_only
                 else "生成并编译中…（首次编译约 1–3 分钟）")
-        self.feedback.content = C.text(hint, self.t, "small", self.t.palette.text_muted)
+        self.feedback.content = C.StatusView(self.t).set(hint, "run").root
         self._safe_update(self.feedback)
         try:
             result = await asyncio.to_thread(EB.read_json_command, call, timeout=900,
