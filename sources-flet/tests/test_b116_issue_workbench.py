@@ -88,7 +88,7 @@ def test_keyboard_digit_jumps_and_escape_stops():
     page, _root = _build_issue()
     page.set_field("issue_dir", "/tmp/期目录")
     page.activate("infocheck")
-    # D7：⌘1–6 = 六页签（catalog/order/refresh/merge/clean/push），⌘3 落「刷新页码」。
+    # D7：⌘1–6 = 六页签（order/catalog/refresh/merge/clean/push），⌘3 落「刷新页码」。
     page._on_key(SimpleNamespace(key="3", ctrl=True, meta=False))
     assert page.selected == "refresh"
     page.activate("infocheck")

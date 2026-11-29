@@ -548,8 +548,8 @@ def s8_tray_close(ctx: H.RunContext) -> dict:
 
 
 # ── S9 整期六页签枚举 + 新 route + 快捷键（D7 / T3 对齐）────────────────
-ISSUE_TABS = ["catalog", "order", "refresh", "merge", "clean", "push"]
-ISSUE_TAB_LABELS = ["生成目录", "排序与改名", "刷新页码", "合并 PDF",
+ISSUE_TABS = ["order", "catalog", "refresh", "merge", "clean", "push"]
+ISSUE_TAB_LABELS = ["排序与改名", "生成目录", "刷新页码", "合并 PDF",
                     "清理临时文件", "生成推送文案"]
 # 归一后的底层步骤 key（nav_change 记录的是这个，不是页签 key）；catalog 默认落 infocheck。
 ISSUE_TAB_STEP = {

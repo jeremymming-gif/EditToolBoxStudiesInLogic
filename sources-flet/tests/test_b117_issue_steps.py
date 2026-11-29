@@ -59,7 +59,7 @@ def test_six_nav_chips_exist_and_switch_views():
                                     "clean", "push"}
     assert {chip.height for chip in page._nav_chips.values()} == {page.t.px(28)}
     labels = [chip.content.controls[0].value for chip in page._nav_chips.values()]
-    assert labels == ["生成目录", "排序与改名", "刷新页码", "合并",
+    assert labels == ["排序与改名", "生成目录", "刷新页码", "合并",
                       "清理临时文件", "生成推送文案"]
     page._nav_chips["refresh"].on_click(SimpleNamespace())
     assert page._view_of_step(page.selected) == "refresh"

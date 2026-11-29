@@ -5,7 +5,7 @@
    标题 + 状态点同行、状态点右对齐；
 2. 去掉序号列后 caption 放大可用宽、完整显示：不设 max_lines、不用省略号，
    也不以序号开头/复述标题；
-3. 同一视图同一时刻只展开一个区块，默认首块（catalog 01 / order 03 / refresh 04 /
+3. 同一视图同一时刻只展开一个区块，默认首块（order 03 / catalog 01 / refresh 04 /
    merge 05 / clean 06 / push 07），chevron ▸/▾；
 4. 点区块头切换、点主按钮不切换；展开主按钮 Filled、收起 Outlined，头部状态/主按钮仍刷新；
 5. 深链展开目标区块；切视图保留各视图最近展开的区块；
@@ -91,8 +91,8 @@ def test_nav_chips_uniform_height_and_status_inline():
 def test_nav_selected_tint_and_hover_surface():
     page = _issue_page()
     page.activate("toc")
-    catalog = page._nav_chip(page.VIEWS[0], True)
-    assert catalog.bgcolor == page.t.palette.nav_sel
+    order_view = page._nav_chip(page.VIEWS[0], True)
+    assert order_view.bgcolor == page.t.palette.nav_sel
     produce = page._nav_chip(page.VIEWS[1], False)
     assert produce.bgcolor is None
     page._nav_hover(SimpleNamespace(data="true"), produce, False)
@@ -105,7 +105,7 @@ def test_nav_selected_tint_and_hover_surface():
 def test_accordion_default_expands_first_section_of_each_view():
     page = _issue_page()
     page.activate("infocheck")
-    for view_key, first in (("catalog", "infocheck"), ("order", "order"),
+    for view_key, first in (("order", "order"), ("catalog", "infocheck"),
                             ("refresh", "refresh"), ("merge", "merge"),
                             ("clean", "cleantemp"), ("push", "dirpush")):
         assert page.expanded_step(view_key) == first
@@ -271,4 +271,4 @@ def test_narrow_nav_two_rows_full_titles():
 def test_rail_does_not_regress_routes_or_tree():
     assert len(IA.all_routes()) == 32
     assert IA.issue_step_keys() == ["infocheck", "toc", "order", "refresh", "merge", "cleantemp", "dirpush"]
-    assert [view["key"] for view in IA.issue_views()] == ["catalog", "order", "refresh", "merge", "clean", "push"]
+    assert [view["key"] for view in IA.issue_views()] == ["order", "catalog", "refresh", "merge", "clean", "push"]

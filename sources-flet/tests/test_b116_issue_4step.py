@@ -37,13 +37,13 @@ def _issue_page(issue: str = "/tmp/期目录"):
 def test_issue_views_are_six_with_labels_and_captions():
     views = IA.issue_views()
     assert [view["key"] for view in views] == [
-        "catalog", "order", "refresh", "merge", "clean", "push"]
+        "order", "catalog", "refresh", "merge", "clean", "push"]
     assert [view["title"] for view in views] == [
-        "生成目录", "排序与改名", "刷新页码", "合并",
+        "排序与改名", "生成目录", "刷新页码", "合并",
         "清理临时文件", "生成推送文案"]
     assert [view["caption"] for view in views] == [
-        "检查 tex 信息 · 生成目录",
         "读取候选 · 预览改名",
+        "检查 tex 信息 · 生成目录",
         "预览后确认刷新",
         "合并 PDF",
         "删除临时文件（移入回收站）",
@@ -57,7 +57,9 @@ def test_issue_views_are_six_with_labels_and_captions():
         assert "range" not in view, f"{view['key']} 不再携带序号数据"
         assert view.get("short"), "窄窗 54 横条需要短标题"
     steps = [key for view in views for key in IA.issue_view_steps(view["key"])]
-    assert steps == IA.issue_step_keys(), "6 视图按序覆盖 7 步：不重不漏"
+    # order 视图置顶后，扁平顺序为 order 在前；执行顺序仍由 ISSUE_ROUTE_STEPS 决定。
+    expected = ["order"] + [key for key in IA.issue_step_keys() if key != "order"]
+    assert steps == expected, "6 视图按序覆盖 7 步：不重不漏"
     assert P.IssuePage.VIEWS is IA.ISSUE_VIEWS
     assert P.IssuePage.STEPS[0]["key"] == "infocheck"  # 步骤表本身未动
 

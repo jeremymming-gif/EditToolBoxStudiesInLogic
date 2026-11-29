@@ -22,7 +22,7 @@
    内部键 `normalize` 保留）：它核实并改写你选定的 .bib，不改中央库；「单篇稿件」页只留
    「去引用库 → AI 辅助处理 Bib」跳转，不再有第三步骤。
 2. 「整期装配」批 114 曾把 6 个步骤全部挂到侧栏；批 115（D1-115-26）起改为一个**单页工作台**：
-   侧栏只留「整期装配」叶子；批 118（D7）起页内是 6 个页签（生成目录 / 排序与改名 /
+   侧栏只留「整期装配」叶子；批 118（D7）起页内是 6 个页签（排序与改名 / 生成目录 /
    刷新页码 / 合并 / 清理临时文件 / 生成推送文案），「刷新页码」是唯一的正文编译动作
    （生成目录页取消「仅生成 tex」时会另编译目录 PDF）。
    `issue:overview` 仅保留一版兼容别名（落到默认功能页），不再有旧「总览」屏。
@@ -161,12 +161,12 @@ def is_issue_landing_route(route: str | None) -> bool:
 # 216 宽栏去掉 44px 序号列后 caption 可用宽约 180px，四条中文 caption 均 ≤143px，
 # 因此完整显示、不再用省略号；caption 仍只写「区块动作」，不重复标题。
 ISSUE_VIEWS: list[dict] = [
-    {"key": "catalog", "title": "生成目录", "short": "生成目录",
-     "steps": ["infocheck", "toc"],
-     "caption": "检查 tex 信息 · 生成目录"},
     {"key": "order", "title": "排序与改名", "short": "排序改名",
      "steps": ["order"],
      "caption": "读取候选 · 预览改名"},
+    {"key": "catalog", "title": "生成目录", "short": "生成目录",
+     "steps": ["infocheck", "toc"],
+     "caption": "检查 tex 信息 · 生成目录"},
     {"key": "refresh", "title": "刷新页码", "short": "刷新页码",
      "steps": ["refresh"],
      "caption": "预览后确认刷新"},

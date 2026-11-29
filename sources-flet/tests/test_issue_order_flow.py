@@ -12,6 +12,7 @@ import pytest
 
 from test_b112_post_b import _build_issue, _walk
 from services import engine_bridge as EB
+from ui import assembly as ASM
 
 
 def button(root, label, *, index=0):
@@ -22,6 +23,17 @@ def button(root, label, *, index=0):
 
 def text_values(root):
     return [control.value for control in _walk(root) if isinstance(control, ft.Text)]
+
+
+def apply_button(root):
+    """A08：order 视图页头与排序面板各有一个「应用改名」，取面板的那个。"""
+    return button(root, "应用改名", index=1)
+
+
+def click_apply(root):
+    control = apply_button(root)
+    assert not control.disabled
+    control.on_click(SimpleNamespace(control=control))
 
 
 def click(root, label, *, index=0):
@@ -63,6 +75,10 @@ def build_flow(issue):
     page._on_issue_changed()
     page._nav_chips["push"].on_click(None)
     assert page.selected == "dirpush"
+    # A08：排序面板已归位到「排序与改名」视图，本夹具的用例都围绕排序控件，
+    # 故切到 order 视图（push chip 落点仍由上面的断言覆盖，不随页签顺序改变）。
+    page._nav_chips["order"].on_click(None)
+    assert page.selected == "order"
     root = page._content_box
     queued, calls, dialogs, opened = [], [], [], []
     replies = []
@@ -152,12 +168,12 @@ def test_order_draft_move_exclude_preview_confirm_and_open(flow, tmp_path):
         "schema": 1, "ordered": ["Beta", "Alpha"], "excluded": ["Extras"],
     }
     assert "Beta → 01 Beta" in text_values(flow.root)
-    click(flow.root, "应用改名")
+    click_apply(flow.root)
     cancel = next(c for c in flow.dialogs[-1].actions if c.content == "取消")
     cancel.on_click(None)
     flow.drain()
     assert flow.calls[-1] is preview
-    click(flow.root, "应用改名")
+    click_apply(flow.root)
     assert len(flow.calls) == 3
     assert "只更改" in flow.dialogs[-1].content.content.value
     flow.replies.append((0, rename(flow.issue, status="completed", viable=False)))
@@ -177,7 +193,7 @@ def test_switching_issue_revokes_old_apply_confirmation(flow, tmp_path, switch_b
     flow.replies.append((0, rename(flow.issue)))
     click(flow.root, "预览改名")
     flow.drain()
-    click(flow.root, "应用改名")
+    click_apply(flow.root)
     confirm = next(c for c in flow.dialogs[-1].actions if c.content == "应用改名")
     issue_b = tmp_path / "issue B"
     issue_b.mkdir()
@@ -251,7 +267,7 @@ def test_plan_conflict_shows_reason_and_disables_apply(flow):
     click(flow.root, "预览改名")
     flow.drain()
     assert "目标 01 Beta 已被文件占用" in text_values(flow.root)
-    disabled = button(flow.root, "应用改名")
+    disabled = apply_button(flow.root)
     assert disabled.disabled
 
 
@@ -264,7 +280,7 @@ def test_recovery_diagnostics_stay_visible_and_use_recovery_only_argv(flow, tmp_
     click(flow.root, "预览改名")
     flow.drain()
     assert recovery_path in text_values(flow.root)
-    assert button(flow.root, "应用改名").disabled
+    assert apply_button(flow.root).disabled
     click(flow.root, "恢复本期改名")
     flow.replies.append((0, rename(flow.issue, status="rolled_back", viable=False)))
     confirm = next(c for c in flow.dialogs[-1].actions if c.content == "恢复本期改名")
@@ -337,7 +353,7 @@ def test_receipt_only_on_success_confirm_and_move_exclude_keep_last(flow):
     flow.replies.append((0, rename(flow.issue)))
     click(flow.root, "预览改名")
     flow.drain()
-    click(flow.root, "应用改名")
+    click_apply(flow.root)
     confirm = next(c for c in flow.dialogs[-1].actions if c.content == "应用改名")
     flow.replies.append((0, rename(flow.issue, status="completed", viable=False)))
     confirm.on_click(None)
@@ -365,7 +381,7 @@ def test_rename_unchanged_neutral_and_no_reexpanded_mapping(flow):
     click(flow.root, "预览改名")
     flow.drain()
     assert "Alpha → Alpha" in text_values(flow.root)
-    click(flow.root, "应用改名")
+    click_apply(flow.root)
     confirm = next(c for c in flow.dialogs[-1].actions if c.content == "应用改名")
     result = rename(flow.issue, status="unchanged", viable=False)
     result["renames"] = [{"old": "Alpha", "new": "Alpha"}]
@@ -419,3 +435,12 @@ def test_json_engine_transport_keeps_stdin_and_separates_diagnostics():
     assert code == 2
     assert payload == {"schema": 1, "received": "已确认顺序"}
     assert diagnostics == ['{"schema": 99}']
+
+
+def test_build_params_order_panel_only_on_order_view():
+    """A08 回归：排序面板只挂在「排序与改名」，不得出现在「生成推送文案」。"""
+    page, _ = _build_issue()
+    push_texts = text_values(ASM.build_params(page, "dirpush"))
+    assert "排序与文件夹名称" not in push_texts
+    order_texts = text_values(ASM.build_params(page, "order"))
+    assert "排序与文件夹名称" in order_texts

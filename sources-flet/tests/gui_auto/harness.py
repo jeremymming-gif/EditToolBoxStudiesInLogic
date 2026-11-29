@@ -58,7 +58,7 @@ SINGLE_CHIPS = [(301.3, 96.7), (391.3, 96.7)]  # 两 flow：初排转换 / 一�
 # 内容右缘≈1201、按钮宽≈195 → 中心≈1103.5；Windows 复核按实测校正。
 JUMP_BTN = (1103.5, 96.7)
 # 整期装配页内六页签（页内顶部横排 chip，非左侧 nav accordion 子行）。
-# 顺序 = IA.ISSUE_VIEWS：catalog/order/refresh/merge/clean/push；
+# 顺序 = IA.ISSUE_VIEWS：order/catalog/refresh/merge/clean/push；
 # nav_change 记录的是归一后的底层步骤 key（见 ISSUE_TAB_ROUTES 注）。
 # 坐标是 150% DPI 估位（每行 chip 宽≈90 DIP、间距 4；内容左≈259.7），
 # **未在 Windows 实测**：断言以 issue_activate / nav_change 事件为准。
@@ -66,7 +66,7 @@ ISSUE_TAB_CHIPS = [
     (301.3, 96.7), (395.3, 96.7), (489.3, 96.7),
     (583.3, 96.7), (677.3, 96.7), (771.3, 96.7),
 ]
-ISSUE_TAB_KEYS = ("catalog", "order", "refresh", "merge", "clean", "push")
+ISSUE_TAB_KEYS = ("order", "catalog", "refresh", "merge", "clean", "push")
 ISSUE_TAB_ROUTES = {
     "catalog": "issue:infocheck",   # 也可为 issue:toc（view=infocheck|toc）
     "order": "issue:order",

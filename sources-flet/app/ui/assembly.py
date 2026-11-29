@@ -171,6 +171,7 @@ def build_params(page, key: str) -> ft.Control:
         rows += page._cleanup.params()
     elif key == "dirpush":
         rows += dirpush_panel(page).params()
+    elif key == "order":
         panel = getattr(page, "_issue_order_panel", None)
         if panel is None:
             panel = ISSUE_ORDER.IssueOrderPanel(page)
