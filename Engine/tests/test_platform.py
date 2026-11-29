@@ -1380,8 +1380,8 @@ if _IA_MAP_SRC.is_file():
           and _bib_inpage_groups == ["read", "intake", "treat"]
           and _bib_inpage_views == ["overview", "query", "import", "normalize", "review",
                                     "edit", "dupes", "fieldfix", "health"]
-          and _issue_view_keys == ["catalog", "order", "refresh", "merge", "clean", "push"]
-          and _issue_view_steps == ["infocheck", "toc", "order", "refresh", "merge",
+          and _issue_view_keys == ["order", "catalog", "refresh", "merge", "clean", "push"]
+          and _issue_view_steps == ["order", "infocheck", "toc", "refresh", "merge",
                                     "cleantemp", "dirpush"]
           and _by_key.get("bib", {}).get("default") == "overview"
           and _issue_entry.get("default") == "infocheck"
