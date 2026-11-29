@@ -156,6 +156,14 @@ def _env_int(name: str, default: int = 0) -> int:
         return default
 
 
+def _argv_route(argv: list[str]) -> str:
+    if not argv:
+        return ""
+    route = str(argv[0]).strip()
+    page, _, _ = route.partition(":")
+    return route if page in IA.page_defaults() else ""
+
+
 def _parse_size(raw: str) -> tuple[int, int] | None:
     if not raw or "x" not in raw.lower():
         return None
@@ -397,7 +405,7 @@ class App:
         self.current_call = None
         self.current_page_key = ""
         # 批 114 导航（用户 m03256）：唯一路由状态 + accordion 展开状态。
-        self.current_route = ""
+        self.current_route = _argv_route(sys.argv[1:])
         self.nav_open: dict = {"page": "", "group": ""}
         # 批 115 D1-115-32：侧栏「引用库」徽标 = 待办冲突数；None/0 隐藏。
         # BibPage owner 读引擎后调用 set_bib_badge(n)（本轮只留接口，不接引擎）。

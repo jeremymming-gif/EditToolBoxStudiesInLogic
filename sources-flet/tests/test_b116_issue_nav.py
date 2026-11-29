@@ -277,6 +277,43 @@ def test_restore_route_resolves_legacy_overview_alias() -> None:
     assert M.App._restore_route(app) == "issue:refresh"
 
 
+def test_startup_argv_route_accepts_known_routes_and_legacy_aliases() -> None:
+    assert M._argv_route(["issue:produce"]) == "issue:produce"
+    assert M._argv_route(["issue:compileall"]) == "issue:compileall"
+    assert M._argv_route(["issue"]) == "issue"
+    assert M._argv_route(["bib:edit"]) == "bib:edit"
+
+
+def test_startup_argv_route_ignores_missing_unknown_and_file_paths() -> None:
+    assert M._argv_route([]) == ""
+    assert M._argv_route(["--verbose"]) == ""
+    assert M._argv_route(["not-a-route"]) == ""
+    assert M._argv_route([r"C:\manuscripts\issue.tex"]) == ""
+
+
+def test_restore_route_prefers_startup_argv_over_saved_route() -> None:
+    app = object.__new__(M.App)
+    app.current_route = M._argv_route(["issue:produce"])
+    app.store = FakeStore({"last_route": "home",
+                           "issue_state": {"last_step": "merge"}})
+    app.pages = {}
+    assert M.App._restore_route(app) == "issue:refresh"
+
+
+def test_restore_route_keeps_bare_issue_argv_landing_semantics() -> None:
+    app = object.__new__(M.App)
+    app.current_route = M._argv_route(["issue"])
+    app.store = FakeStore({"last_route": "home",
+                           "issue_state": {"last_step": "compileall"}})
+    app.pages = {}
+    assert M.App._restore_route(app) == "issue:refresh"
+
+
+def test_app_initializes_current_route_from_startup_argv() -> None:
+    source = inspect.getsource(M.App.__init__)
+    assert "self.current_route = _argv_route(sys.argv[1:])" in source
+
+
 def test_nav_default_route_for_issue_uses_landing_step() -> None:
     app, _ = _nav_app(issue_state={"last_step": "dirpush"})
     assert M.App._nav_default_route(app, "issue") == "issue:dirpush"
