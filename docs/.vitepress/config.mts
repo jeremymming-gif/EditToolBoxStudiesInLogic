@@ -21,12 +21,13 @@ export default defineConfig({
     /^\/templates\/SLEN\.sty(\?.*)?$/
   ],
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/EditToolBoxStudiesInLogic/logo.svg' }],
-    ['meta', { name: 'theme-color', content: '#3451b2' }],
+    ['link', { rel: 'icon', type: 'image/png', href: '/EditToolBoxStudiesInLogic/logo-light.png' }],
+    ['meta', { name: 'theme-color', content: '#3D5A80' }],
     ['meta', { name: 'author', content: 'SLCN Editorial Toolbox' }]
   ],
   themeConfig: {
-    logo: '/logo.svg',
+    // ℵ 品牌位：直接复用 GUI 的 slate 双档资产（与桌面端逐像素同源）。
+    logo: { light: '/logo-light.png', dark: '/logo-dark.png', alt: '编辑部工具箱' },
     siteTitle: '编辑部工具箱',
     nav: [
       { text: '入门', link: '/guide/quickstart', activeMatch: '/guide/' },

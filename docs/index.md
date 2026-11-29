@@ -5,7 +5,9 @@ hero:
   text: 从来稿到成刊
   tagline: 《逻辑学研究》编辑部自用：Word/LaTeX 初排、参考文献核实、整期装配、编辑部引用库。桌面端 Windows 与 macOS 同一套界面、同一份产物。
   image:
-    src: /logo.svg
+    # ℵ 品牌图：复用 GUI 的 slate 双档资产，浅/深模式各取对应一档
+    light: /logo-hero-light.png
+    dark: /logo-hero-dark.png
     alt: 编辑部工具箱
   actions:
     - theme: brand

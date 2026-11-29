@@ -4,12 +4,22 @@
  */
 
 :root {
-  /* 品牌色沿用 VitePress 靛蓝；只把首页按钮/链接强调得更清楚一点 */
-  --vp-c-brand-1: #3451b2;
-  --vp-c-brand-2: #3a5ccc;
-  --vp-c-brand-3: #5672cd;
+  /* 品牌色与桌面 GUI 同源：LIGHT.accent = #3D5A80、accent_hover = #344D6E
+     （sources-flet/app/ui/tokens.py）；brand-3 为同色系浅一档，仅供 hero 渐变收尾 */
+  --vp-c-brand-1: #3d5a80;
+  --vp-c-brand-2: #344d6e;
+  --vp-c-brand-3: #5a7aa6;
   --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: linear-gradient(120deg, #3451b2 30%, #5672cd);
+  --vp-home-hero-name-background: linear-gradient(120deg, #3d5a80 30%, #5a7aa6);
+}
+
+/* 深色模式同样对齐 GUI：DARK.accent = #98C1D9、accent_hover = #ADD2E7 */
+.dark {
+  --vp-c-brand-1: #98c1d9;
+  --vp-c-brand-2: #add2e7;
+  --vp-c-brand-3: #7fa8c4;
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #98c1d9 30%, #c8dcea);
 }
 
 /* 首页：功能卡片下方的小节标题与正文宽度 */
