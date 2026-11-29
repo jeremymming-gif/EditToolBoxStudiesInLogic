@@ -69,8 +69,9 @@ def _info(path, *, return_bytes=False):
         else:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         after = os.fstat(stream.fileno())
-    if (not os.path.samestat(after, path.lstat()) or
-            (before.st_ctime_ns, before.st_size) != (after.st_ctime_ns, after.st_size)):
+    if (not os.path.samestat(after, path.lstat())
+            or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
+            or (os.name != "nt" and before.st_ctime_ns != after.st_ctime_ns)):
         raise ValueError(f"输入在读取期间变化：{path}")
     identity = (str(path), before.st_dev, before.st_ino, digest)
     return (identity, raw) if return_bytes else identity

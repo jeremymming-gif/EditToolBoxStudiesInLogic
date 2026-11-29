@@ -58,6 +58,13 @@ def _load(path):
     return json.loads(path.read_text(encoding="utf8"))
 
 
+def _input_identity(info):
+    # Windows may change ctime merely by opening a read-only handle.
+    result = (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+              info.st_mtime_ns, info.st_nlink)
+    return result if os.name == "nt" else result + (info.st_ctime_ns,)
+
+
 def _digest(path, before=None):
     before = path.lstat() if before is None else before
     if is_link(before) or not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
@@ -71,7 +78,7 @@ def _digest(path, before=None):
         result = hashlib.file_digest(stream, "sha256").hexdigest()
         after = os.fstat(stream.fileno())
     if (not os.path.samestat(after, path.lstat()) or
-            (before.st_ctime_ns, before.st_size) != (after.st_ctime_ns, after.st_size)):
+            _input_identity(before) != _input_identity(after)):
         raise ValueError(f"文件在读取期间发生变化：{path}")
     return result
 

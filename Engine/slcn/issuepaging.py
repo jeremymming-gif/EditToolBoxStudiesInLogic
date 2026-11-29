@@ -17,7 +17,7 @@ from pypdf import PdfReader
 
 from . import latex
 from .clean import SKIP_DIRS
-from .clean_workspaces import boundary, checked_stat, identity, is_link
+from .clean_workspaces import boundary, checked_stat, is_link
 from .compilefix.compiler import COMPILE_EXTENSIONS, _environment as _compiler_environment
 from .convert_compile import compile_pdf
 from .pageplan import MeasuredArticle, PagePlanError, PageRange, plan_pages
@@ -82,6 +82,13 @@ def _ordinary(info: os.stat_result) -> bool:
     return not is_link(info) and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
 
 
+def _input_identity(info: os.stat_result) -> tuple:
+    # Windows may change ctime merely by opening a read-only handle.
+    result = (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+              info.st_mtime_ns, info.st_nlink)
+    return result if os.name == "nt" else result + (info.st_ctime_ns,)
+
+
 @contextmanager
 def _open_input(root: Path, path: Path):
     rel = path.relative_to(root).as_posix()
@@ -96,12 +103,12 @@ def _open_input(root: Path, path: Path):
         flags |= getattr(os, "O_NONBLOCK", 0)
         with os.fdopen(os.open(path, flags), "rb") as stream:
             opened = os.fstat(stream.fileno())
-            if not _ordinary(opened) or identity(opened) != identity(before):
+            if not _ordinary(opened) or _input_identity(opened) != _input_identity(before):
                 raise OSError("打开时文件身份已变化")
             yield stream, opened
-            if identity(os.fstat(stream.fileno())) != identity(opened):
+            if _input_identity(os.fstat(stream.fileno())) != _input_identity(opened):
                 raise OSError("读取期间文件身份已变化")
-            if identity(checked_stat(str(root), rel)) != identity(opened):
+            if _input_identity(checked_stat(str(root), rel)) != _input_identity(opened):
                 raise OSError("读取期间文件路径已变化")
     except OSError as exc:
         raise PagePlanError(f"篇目输入不安全或已变化：{rel}（{exc}）") from exc
@@ -306,7 +313,7 @@ def _snapshot(article: ArticleSource, dest: Path | None = None,
                 if raw != article.tex_bytes:
                     raise PagePlanError(f"篇目主 TeX 在预检后变化：{article.folder}")
                 reader.seek(0)
-            digest.update(str(identity(info)).encode("ascii") + b"\0")
+            digest.update(str(_input_identity(info)).encode("ascii") + b"\0")
             entry_digest = hashlib.sha256()
             if dest is not None and not (omit_body_pdf and path == article.pdf):
                 target = dest / relative
@@ -456,7 +463,7 @@ def _fresh_compile(directory: Path, stem: str) -> tuple[Path, int]:
             if found and int(found[-1]) != count:
                 raise ValueError("编译日志与 PDF 物理页数不一致")
     except Exception as exc:
-        raise PageCompileError(f"本轮生成的 PDF 无法验证：{output}") from exc
+        raise PageCompileError(f"本轮生成的 PDF 无法验证：{output}（{exc}）") from exc
     return output, count
 
 
