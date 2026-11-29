@@ -109,6 +109,23 @@ def test_workflow_flet_pack_icon_paths_resolve():
     assert missing == [], f"workflow 图标死引用: {missing}"
 
 
+def test_workflow_bundles_brand_assets_for_runtime_icon():
+    """--icon 只嵌 exe/app 资源；运行期窗口/侧栏/托盘图标由 brand.asset() 读真实文件，
+    必须 --add-data 把 packaging/assets 打进冻结包（dest=packaging/assets，匹配 brand._roots）。
+    缺这条时 Windows 运行窗口回退 Flet 默认图标、侧栏 ℵ 回退矢量星形（与 macOS/web 不一致）。"""
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    datas = [m.group(1).strip('"').replace("\\", "/")
+             for m in re.finditer(r"--add-data\s+(\S+)", text)]
+    brand_datas = [d for d in datas if "packaging/assets" in d]
+    # macOS（: 分隔）与 Windows（; 分隔）各一条，dest 都是 packaging/assets。
+    assert len(brand_datas) >= 2, f"release.yml 应至少两条品牌资产 --add-data: {datas}"
+    for entry in brand_datas:
+        dest = re.split(r"[:;]", entry)[-1]
+        assert dest == "packaging/assets", f"品牌资产 dest 应为 packaging/assets: {entry}"
+        src = re.split(r"[:;]", entry)[0]
+        assert src.endswith("packaging/assets"), f"品牌资产 src 应指向 packaging/assets: {entry}"
+
+
 def test_packaging_readme_documents_new_icon_pipeline():
     text = (APP.parent / "packaging" / "README.md").read_text(encoding="utf-8")
     assert "make_pack_icons.py" in text
