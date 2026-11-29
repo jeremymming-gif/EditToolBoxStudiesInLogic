@@ -9,7 +9,7 @@ description: 当前版本与历史 Release。
 
 完整变更以 GitHub Releases 为准：<https://github.com/jeremymming-gif/EditToolBoxStudiesInLogic/releases>
 
-## 当前版本（开发中）
+## 1.7.3（2026-11-29）
 
 - **整期装配改为六页签工作台**：生成目录、排序与改名、刷新页码、合并 PDF、清理临时文件、
   生成推送文案，各自独立页签；`⌘1–⌘6` / `Ctrl+1–Ctrl+6` 按视觉顺序切换。旧的
