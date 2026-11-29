@@ -145,6 +145,8 @@ def test_refresh_view_mounts_paging_panel_instead_of_compile_only(tmp_path):
     assert page.field("compile_only") == ""
     assert page._primary_btns["refresh"].disabled is True
     assert "先预览再确认" in str(page._primary_btns["refresh"].tooltip)
+    # 隐藏页头禁用的「刷新页码」按钮：对象与字典键保留，但不渲染（visible=False）。
+    assert page._primary_btns["refresh"].visible is False
     assert any("排序结果" in value for value in texts)
 
 

@@ -138,6 +138,11 @@ def _detail_header(self, key: str, uid: int) -> ft.Control:
         content=self._detail_head_content(key, expanded=expanded, state=state))
     self._section_heads[key] = head
     btn = self._primary_button(key, expanded=expanded)
+    if key == "refresh":
+        # 隐藏页头禁用的「刷新页码」按钮：内容区 PagingPanel 的
+        # 「编译并刷新页码」才是真入口。保留按钮对象与旧字典契约，
+        # Flet 1.0.5 的 visible=False 不渲染、不占空间。
+        btn.visible = False
     if key == self.selected:
         # 旧契约（`_detail_status`/`_step_run_primary`）指向当前选中区块。
         self._detail_primary = btn
