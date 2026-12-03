@@ -348,15 +348,35 @@ _NUM_GROUP = re.compile(r"\[\s*(\d{1,3}(?:\s*[，,、]\s*\d{1,3})*)\s*\]")
 # `pp.\,75--76, 88–89`）——每段页码仍可带单区间；`\,` 是 LaTeX 细空格，
 # 必须允许它紧跟在 `pp.` 与逗号之后，否则整组不匹配。定位串原样进入
 # `_en_locator_cmd` 的可选参数，不在这里改写字符。
+# 2026-12-03（用户报缺陷）：英文定位段的页码原子原来是 `\d{1,5}`，只收阿拉伯
+# 数字，于是 `([16, p. x])` 整组不匹配 → `_cite_nums` 返空 →「被当纯文本保留」；
+# 而中文分支 `第…页` 早已允许 `[0-9ivxlcdm]`。这里把英文分支的页码原子统一成
+# `_PAGE_ATOM`（数字**或**罗马字母，与中文分支同源），单页/区间/不连续列表三种
+# 形态都覆盖。**不动的红线**：仍必须有 `p`/`pp`/`第N页` 定位标记——裸 `[16, x]`
+# 不匹配，`[18,19]` 继续只走多编号通道，绝不被拆成「编号 + 页码」。
+# 页码原子：阿拉伯数字**或**罗马数字（英文稿前置页 i/ii/v/x/xi/xv/xii…）。
+# 罗马字符表与中文分支 `第…页` 同源（`ivxlcdm`），大小写都收、**原样保留大小写**
+# （`p. IX` → `p.~IX`，不替作者改写法）。数字分支在前：纯数字优先按数字解释，
+# 也避免 `1v` 这类数字+字母混写被当成一个原子。
+_PAGE_ATOM = r"(?:\d{1,5}|[ivxlcdmIVXLCDM]{1,8})"
+
+# 单段页码（可带一个区间）：`398` / `x` / `xii-xv`
+_PAGE_SEG = _PAGE_ATOM + r"(?:\s*[-–—~]{1,2}\s*" + _PAGE_ATOM + r")?"
+# `p.`/`pp.` + 页码段 + 逗号分隔的不连续页列表（每段可带 `\,` 细空格）
+_EN_LOC_BODY = (
+    r"[Pp]{1,2}\.?(?:\\,\s*)?\s*~?\s*"
+    + _PAGE_SEG
+    + r"(?:\s*,\s*(?:\\,\s*)?" + _PAGE_SEG + r")*"
+)
+# 中文 `第N页` 定位（罗马字符表与 `_PAGE_ATOM` 同源，保持旧行为不变）
+_CN_LOC_BODY = (
+    r"第\s*[0-9ivxlcdm]{1,8}(?:\s*[、,，]\s*[0-9ivxlcdm]{1,8})*"
+    r"(?:\s*[-–—~]\s*[0-9ivxlcdm]{1,8})?\s*页"
+)
+
 _NUM_GROUP_LOC = re.compile(
     r"\[\s*(?P<nums>\d{1,3}(?:\s*[，,、]\s*\d{1,3})*)\s*[，,]\s*"
-    r"(?P<loc>"
-    r"[Pp]{1,2}\.?(?:\\,\s*)?\s*~?\s*"
-    r"\d{1,5}(?:\s*[-–—~]{1,2}\s*\d{1,5})?"
-    r"(?:\s*,\s*(?:\\,\s*)?\d{1,5}(?:\s*[-–—~]{1,2}\s*\d{1,5})?)*"
-    r"|第\s*[0-9ivxlcdm]{1,8}(?:\s*[、,，]\s*[0-9ivxlcdm]{1,8})*"
-    r"(?:\s*[-–—~]\s*[0-9ivxlcdm]{1,8})?\s*页"
-    r")\s*\]"
+    r"(?P<loc>" + _EN_LOC_BODY + r"|" + _CN_LOC_BODY + r")\s*\]"
 )
 
 
@@ -651,19 +671,27 @@ def _en_locator_cmd(cmd: str, loc: str) -> str:
 
     人工成品实测（48 篇英文稿）：`\parencite[p.~332]{键}` 207 处，`~` 是不换行空格；
     区间形式全库没有先例，这里按同一路子写 `pp.~33--40`（双短横）。
+
+    页码原子同时收**阿拉伯数字与罗马数字**（英文稿前置页 `p. x` / `pp. xii-xv`），
+    与 `_NUM_GROUP_LOC` 共用 `_PAGE_ATOM`：罗马页码同样规范化成 `p.~x` /
+    `pp.~xii--xv`（`~` + 双短横），不再掉进兜底 `p. x`（带空格、不合体例）。
+    大小写**原样保留**（`IX` 不转小写）。
     """
     t = loc.strip().strip("，,;；:：").strip()
     keys = cmd[len("\\parencite"):]
-    m = re.fullmatch(r"[Pp]{1,2}\.?\s*~?\s*(\d{1,5})\s*[-–—~]{1,2}\s*(\d{1,5})", t)
+    m = re.fullmatch(
+        r"[Pp]{1,2}\.?\s*~?\s*(" + _PAGE_ATOM + r")\s*[-–—~]{1,2}\s*(" + _PAGE_ATOM + r")",
+        t)
     if m:
         return f"\\parencite[pp.~{m.group(1)}--{m.group(2)}]{keys}"
-    m = re.fullmatch(r"[Pp]{1,2}\.?\s*~?\s*(\d{1,5})", t)
+    m = re.fullmatch(r"[Pp]{1,2}\.?\s*~?\s*(" + _PAGE_ATOM + r")", t)
     if m:
+        # 单页沿用既有口径：一律写 `p.~`（`pp. 398` 单页也归 `p.~398`，不改旧行为）。
         return f"\\parencite[p.~{m.group(1)}]{keys}"
-    m = re.fullmatch(r"(\d{1,5})\s*[-–—~]{1,2}\s*(\d{1,5})", t)
+    m = re.fullmatch(r"(" + _PAGE_ATOM + r")\s*[-–—~]{1,2}\s*(" + _PAGE_ATOM + r")", t)
     if m:
         return f"\\parencite[pp.~{m.group(1)}--{m.group(2)}]{keys}"
-    if re.fullmatch(r"\d{1,5}", t):
+    if re.fullmatch(_PAGE_ATOM, t):
         return f"\\parencite[p.~{t}]{keys}"
     return f"\\parencite[{t}]{keys}" if t else cmd
 
