@@ -706,3 +706,43 @@ def test_update_check_module_does_not_touch_disk_or_print():
         assert token not in source, f"不得写盘：{token}"
     assert "print(" not in source, "不得打印（只由 main 落 mark）"
     assert "SLCN_MANUSCRIPTS" not in source, "不得读稿件仓环境"
+
+
+# ── 10. 横幅图标必须是控件（PTC 真机回归） ──────────────────────────────────
+def test_home_update_banner_uses_real_icon_control():
+    """回归锁：`_update_banner_row()` 的首个 control 必须是 `ft.Icon`，不能是裸 `Icons`。
+
+    `C.ic()` 返回 `ft.Icons` 枚举（本质 int），直接塞进 `ft.Row.controls` 会让 Flet
+    序列化出 int，Flutter 侧报 `type 'int' is not a subtype of type 'Control'`，
+    整个首页正文构造失败（横幅与「查看更新」按钮都不出现）。lead 已 PTC 真机复现。
+    """
+    app = _home_app()
+    app.mark = lambda event, **fields: None
+    home = P.HomePage(app)
+
+    # `build()` 内部就走 `_update_banner_row()`；拿到的就是同一个 Container 实例。
+    home.build()
+    banner = home._update_banner
+
+    assert isinstance(banner, ft.Container)
+    assert banner.visible is False, "横幅默认隐藏"
+    row = banner.content
+    assert isinstance(row, ft.Row)
+    icon = row.controls[0]
+
+    # 核心断言：是控件，不是 int / Icons 枚举裸值。
+    assert isinstance(icon, ft.Icon), f"首个控件应为 ft.Icon，实为 {type(icon).__name__}"
+    assert not isinstance(icon, int), "裸 Icons 枚举是 int，不能进 controls"
+    assert type(icon).__name__ != "Icons", "controls 里不能是 Icons 枚举裸值"
+
+    # Flet 客户端只接受 Control：整行每个元素都必须过这个类型门。
+    for index, control in enumerate(row.controls):
+        assert isinstance(control, ft.Control), (
+            f"controls[{index}] 不是 ft.Control：{type(control).__name__}")
+
+    # 触发显示路径：不抛异常、可见、文案带版本号。
+    home.show_update_banner({"version": "9.9.9",
+                             "macos": "https://x/m.zip",
+                             "windows": "https://x/w.zip"})
+    assert home._update_banner.visible is True
+    assert "发现新版本 9.9.9" in home._update_banner_text.value

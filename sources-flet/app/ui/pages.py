@@ -335,7 +335,9 @@ class HomePage(BasePage):
                 spacing=t.sp("2"),
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    C.ic("NEW_RELEASES", fallback="SYSTEM_UPDATE_ALT"),
+                    # 必须包 `ft.Icon`：`C.ic()` 返回 `ft.Icons` 裸值（int），直接进
+                    # controls 会让 Flutter 报 `type 'int' is not a subtype of type 'Control'`。
+                    ft.Icon(C.ic("NEW_RELEASES", fallback="SYSTEM_UPDATE_ALT")),
                     self._update_banner_text,
                     self._update_banner_button,
                 ],
