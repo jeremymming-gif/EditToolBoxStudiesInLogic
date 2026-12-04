@@ -448,7 +448,10 @@ def test_show_update_banner_sets_text_url_and_visibility():
     home = P.HomePage(app)
     home.build()
 
-    home.show_update_banner({"version": "v1.8.0", "macos": "https://x/m.zip"})
+    # 两个平台字段都给同一个 URL：`download_url` 按 `os.name` 分支，只给 macos 时
+    # Windows CI 上会取不到 windows 而静默回退 Release 页（CI 47313000956）。
+    home.show_update_banner({"version": "v1.8.0", "macos": "https://x/m.zip",
+                             "windows": "https://x/m.zip"})
 
     assert home._update_banner.visible is True
     assert "v1.8.0" in home._update_banner_text.value
@@ -484,11 +487,40 @@ def test_banner_click_launches_url_via_url_launcher(monkeypatch):
     app.mark = lambda event, **fields: None
     home = P.HomePage(app)
     home.build()
-    home.show_update_banner({"version": "v1.8.0", "macos": "https://x/m.zip"})
+    home.show_update_banner({"version": "v1.8.0", "macos": "https://x/m.zip",
+                             "windows": "https://x/m.zip"})
 
     asyncio.run(home._open_update_url(_click()))
 
     assert launched == ["https://x/m.zip"]
+
+
+def test_show_update_banner_prefers_windows_field_on_windows(monkeypatch):
+    """回归（CI 47313000956）：Windows 上必须选中 `windows` 字段，不许回退 Release 页。
+
+    本机是 macOS，只给 macos 字段的 fixture 永远绿，平台假设 bug 只在 Windows CI 暴露。
+    这里把 `update_check` 的 `os.name` 伪装成 "nt"，让本机也走 Windows 分支。
+
+    只替换 `update_check` 模块里的 `os` 引用，不动全局 `os.name`：Python 3.13+ 的
+    `pathlib` 在 `os.name == "nt"` 时会派发到 `WindowsPath`，在 posix 上直接抛
+    `pathlib.UnsupportedOperation`，会把 flet 构建和 pytest 自身一起打挂。
+    """
+    monkeypatch.setattr(UC, "os", SimpleNamespace(name="nt"))
+    assert UC.os.name == "nt", "Windows 分支必须已生效，否则本测试什么也没验证"
+    # 十字校验：只给 macos 字段时 Windows 分支必须取不到（回退 Release 页），
+    # 证明下面那条注释里说的「走的是 Windows 分支」不是自我安慰。
+    assert UC.download_url({"macos": "https://x/m.zip"}) == UC.RELEASES_URL
+
+    app = _home_app()
+    app.mark = lambda event, **fields: None
+    home = P.HomePage(app)
+    home.build()
+
+    # 只给 windows 字段：macOS 分支会取不到 macOS URL，取到它就说明真的走了 Windows 分支。
+    home.show_update_banner({"version": "v1.8.0", "windows": "https://x/w.zip"})
+
+    assert home._update_banner.visible is True
+    assert home._update_target_url == "https://x/w.zip"
 
 
 def test_banner_click_uses_releases_page_when_no_target_stored(monkeypatch):
