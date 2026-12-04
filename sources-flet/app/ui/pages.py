@@ -20,6 +20,7 @@ from services import ai_prefs as AI
 from services import engine_bridge as EB
 from services import settings_store as SS
 from services import startup_log as SLOG
+from services import update_check as UC
 from ui import assembly as ASM
 from ui import ai_panel as AIP
 from ui import bib_advanced as BA
@@ -60,6 +61,15 @@ _ADVANCED_TEXT_KEYS = (
 )
 _ADVANCED_SELECT_KEYS = ("convert_lang", "convert_editor")
 
+
+def _new_url_launcher():
+    """新建一个 `ft.UrlLauncher`（打开系统浏览器）。
+
+    flet 1.0.5 的 `Page` 既没有 `launch_url` 也没有公开的 `register_service`；
+    flet 自己的 OAuth 分支就是 `await UrlLauncher().launch_url(url)` 现建现用
+    （``flet/controls/page.py:1240``）。保留独立函数，好让测试换成替身。
+    """
+    return ft.UrlLauncher()
 
 
 def _valid_digits(value: str) -> str | None:
@@ -290,8 +300,10 @@ class HomePage(BasePage):
     def build(self) -> ft.Control:
         t = self.t
         self._band_slot = ft.Container(content=self._band())
+        self._update_banner = self._update_banner_row()
         panel = C.page_body(
             self._band_slot,
+            self._update_banner,
             self._section("继续上次", trailing=self._trailing("全部记录", "single")),
             self._continue_rows(),
             self._section("工作入口", note="单篇 → 整期 → 引用库"),
@@ -302,6 +314,64 @@ class HomePage(BasePage):
         )
         self._kick_bib_stats()
         return panel
+
+    # ── 版本更新提示（A 方案）：只提示 + 打开下载页，不自动替换 ──────────
+    def _update_banner_row(self) -> ft.Container:
+        """首页顶部新版本提示条；默认隐藏，`show_update_banner` 才显示。
+
+        常驻控件而不是插拔：`P2` 证据链与「导航返回后仍在」都要求同一实例被复用。
+        """
+        t = self.t
+        self._update_banner_text = C.text("", t, size="small")
+        self._update_banner_button = C.text_button(
+            "查看更新", self._open_update_url, t, icon="OPEN_IN_NEW", height=t.px(32))
+        self._update_target_url = ""
+        return ft.Container(
+            visible=False,
+            bgcolor=t.palette.accent_soft,
+            border_radius=t.radius("md"),
+            padding=C._pad(t, 12, 8, 12, 8),
+            content=ft.Row(
+                spacing=t.sp("2"),
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    C.ic("NEW_RELEASES", fallback="SYSTEM_UPDATE_ALT"),
+                    self._update_banner_text,
+                    self._update_banner_button,
+                ],
+            ),
+        )
+
+    def show_update_banner(self, banner) -> None:
+        """显示提示条；未挂载时只写值，导航返回时自然可见（同 `_refresh_band`）。"""
+        version = str((banner or {}).get("version") or "").strip()
+        self._update_target_url = UC.download_url(banner)
+        self._update_banner_text.value = f"发现新版本 {version} · 查看更新"
+        self._update_banner.visible = True
+        self.mark("home_update_banner", version=version)
+        if getattr(self.app, "current_page_key", "") != self.key:
+            return
+        try:
+            self.app.page.update()
+        except Exception as exc:  # noqa: BLE001
+            self.app.mark("home_update_banner_error", error=f"{type(exc).__name__}: {exc}")
+
+    async def _open_update_url(self, e=None) -> None:  # noqa: BLE001 事件回调签名
+        """点「查看更新」→ 用系统浏览器打开下载页；失败只记 mark，不弹错。
+
+        照 flet 自己的用法（``flet/controls/page.py:1240`` 的 OAuth 分支）：
+        `await UrlLauncher().launch_url(url)` 现建现用，不依赖
+        `page.register_service`（1.0.5 里它是 `page._services` 的方法，不是 `Page` 的）。
+        新建的 `Service` 在 `__post_init__` 里自注册到当前页，页面已初始化时即可用；
+        用完不缓存，省得留一个可能没挂载的旧实例。
+        """
+        url = getattr(self, "_update_target_url", "") or UC.RELEASES_URL
+        try:
+            await _new_url_launcher().launch_url(url)
+        except Exception as exc:  # noqa: BLE001 打不开浏览器不该打断用户
+            self.app.mark("update_open_error", error=f"{type(exc).__name__}: {exc}")
+            return
+        self.mark("update_open", url=url)
 
     def _kick_bib_stats(self) -> None:
         """首页数据带要真实引用库条数：首次构建时后台取 bib 统计，取回后就地刷新。

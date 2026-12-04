@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from services import update_check as UC
 from ui import components as C
 from ui import help_content as HC
 from ui import ia_map as IA
@@ -299,6 +300,8 @@ class HelpPage(BasePage):
             "about", "版本与许可", None,
             app_version,
             engine_version,
+            C.kv_row(t, "检查更新", "已开启" if UC.enabled_in(getattr(app, "store", None), True)
+                     else "已关闭"),
             C.kv_row(t, "外壳", f"Flet {app.flet_version} · Python {app.python_version}",
                      mono=True),
             self._item("页面", "6 个（工作台 / 单篇稿件 / 整期装配 / 引用库 / 设置 / 帮助与关于）"),

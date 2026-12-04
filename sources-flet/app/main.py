@@ -2901,7 +2901,49 @@ class App:
                     self.mark("auto_close_error", error=f"{type(exc).__name__}: {exc}")
             else:
                 self.mark("auto_close_done", ok=True)
+        # 版本更新提示（A 方案）：只读 GitHub 上一个 public latest.json，
+        # 有新版就在首页顶部提示 + 跳浏览器；任何失败静默，绝不阻塞启动。
+        self.page.run_task(self._update_check_task)
         SLOG.log("after_boot_done")
+
+    # ── 版本更新提示（A 方案）：检查 / 提示 / 打开下载页 ──────────────────
+    async def _update_check_task(self) -> None:
+        """启动后台检查一次；失败静默。
+
+        只 GET `services.update_check.LATEST_URL` 指向的 latest.json（见该模块
+        docstring 的隐私承诺），不读稿件、不上传、不自动替换。当前版本从
+        `version_info` 来的 `app_version`（形如 `v1.7.3` 或「未知」）；未知就不查，
+        免得拿「未知」当 0.0.0 白报一次更新。
+
+        `P2_UPDATE_CHECK_JSON=<文件>` 是证据钩子：读本地 JSON 代替网络请求，仍走
+        同一比较与提示路径；mark 里记 `source="fixture"` 以便区分。
+        """
+        try:
+            from services import update_check as UC  # 局部导入：只在启动检查时用到
+            enabled = UC.enabled_in(self.store, True)
+            current = str(getattr(self, "app_version", "") or "")
+            if not enabled or UC.parse_version(current) is None:
+                return
+            fixture = os.environ.get("P2_UPDATE_CHECK_JSON") or ""
+            if fixture:
+                info = UC.fetch_fixture(fixture)
+                source = "fixture"
+            else:
+                info = await asyncio.to_thread(UC.fetch_latest)
+                source = "network"
+            result = UC.result_of(info, current)
+            self.mark("update_check", current=current, result=result, source=source,
+                      latest=str((info or {}).get("version") or ""))
+            banner = UC.decide(info, current=current, enabled=enabled)
+            if banner is None:
+                return
+            home = self.pages.get("home")
+            if home is None:
+                return
+            home.ensure_built()
+            home.show_update_banner(banner)
+        except Exception as exc:  # noqa: BLE001 后台检查绝不许把启动搞挂
+            self.mark("update_check_error", error=f"{type(exc).__name__}: {exc}")
 
     # ── P3 平台补齐：客户端窗口旁路 / 标题栏 / 拖放探测 / 托盘 / 几何 ────
     async def _bib_query_probe(self, title: str) -> None:

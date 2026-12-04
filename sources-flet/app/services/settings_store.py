@@ -97,6 +97,9 @@ def _defaults() -> dict:
             "toc_text_only": True,
             "dirpush_with_en_toc": False,
             "log_summary_only": True,
+            # 批 2026-12-04 A 方案：启动时查一次 GitHub latest.json 提示新版本。
+            # 只 GET 一个 public 文件，不上传任何本机/稿件信息；用户可关。
+            "update_check": True,
         },
         "paths": {"engine_dir": "", "notes_repo": ""},
         # 引用库核实段（R6）：None = 不传 --verify-max（引擎默认 120 条）

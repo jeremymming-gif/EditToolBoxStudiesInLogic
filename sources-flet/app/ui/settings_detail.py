@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from services import update_check as UC
 from ui import ai_panel as AIP
 from ui import components as C
 from ui import settings_shell as SHELL
@@ -110,6 +111,28 @@ def _advanced(page) -> ft.Control:
     t = page.t
     about_version = C.kv_row(t, "应用版本", page.app.app_version, mono=True)
     page._about_version = about_version.value_ctl
+    update_state = C.kv_row(
+        t, "检查更新", "已开启" if UC.enabled_in(page.app.store, True) else "已关闭")
+    page._update_check_state = update_state.value_ctl
+
+    def _set_update_check(e) -> None:
+        """开关：写 `options.update_check` 并就地刷新状态行（下次启动才生效检查）。"""
+        value = bool(getattr(getattr(e, "control", None), "value", True))
+        update_state.value_ctl.value = "已开启" if value else "已关闭"
+        try:
+            page.app.set_option(UC.OPTION_KEY, value)
+        except Exception as exc:  # noqa: BLE001 写设置失败只记 mark，不弹栈
+            page.app.mark("update_check_toggle_error", error=f"{type(exc).__name__}: {exc}")
+
+    page._update_check_switch = C.switch(
+        t, value=UC.enabled_in(page.app.store, True), on_change=_set_update_check)
+    update_line = ft.Row(
+        spacing=t.sp("1"),
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        controls=[C.text("启动时检查新版本", t, "caption", t.palette.text_muted),
+                  page._update_check_switch],
+    )
+
     about_rows = [
         ("Flet / Python", f"{page.app.flet_version} · {page.app.python_version}"),
         ("窗口 / DPI", f"{page.app.window_w}×{page.app.window_h} @ {page.app.dpi} "
@@ -118,7 +141,7 @@ def _advanced(page) -> ft.Control:
                 f"{ia_stats()['new_pages']} 页 + 子流程"),
         ("许可", "专有软件 · © 2026 Jeremymming（第三方许可见 THIRD_PARTY.md）"),
     ]
-    about = _block(page, "关于", about_version,
+    about = _block(page, "关于", about_version, update_state, update_line,
                    *[C.kv_row(t, label, value) for label, value in about_rows])
     return ft.Column(spacing=t.sp("2"), controls=[
         flat(page, SHELL.advanced_card(page), "高级"),
