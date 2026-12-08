@@ -27,6 +27,7 @@ from .latex import (
     join_slot_text,
     live_field_value,
     parse_macros,
+    replace_macro_value,
     set_field,
 )
 from .sources import extract_bibkeys_from_body, extract_body_text
@@ -1332,7 +1333,8 @@ def build_latex(
         # 也不受源稿里两个宏的先后顺序影响。
         _single_vals: dict[str, list[str]] = {"thanks": [], "grants": []}
         for name, m in src_macros.items():
-            if not name.startswith("my"):
+            # 书评首页由样式读取这两个槽位，即使正文没有直接引用也要迁移。
+            if not name.startswith("my") and name not in ("reviewbooktitle", "reviewbooktitleEN"):
                 continue
             if name not in tpl_fields:
                 # 源稿写的是 \mygrants、模板却只有 \mythanks（英文标准模板）：
@@ -1342,12 +1344,17 @@ def build_latex(
             val, notes = clean_field_value(name, m.value)
             for n in notes:
                 say(f"   · {n}")
-            if val.strip() in ("", "null"):
+            explicit_null = name == "reviewbooktitleEN" and val == "null"
+            if val.strip() in ("", "null") and not explicit_null:
                 continue
             if _single and name in ("mygrants", "mythanks"):
                 _single_vals["grants" if name == "mygrants" else "thanks"].append(val)
                 continue
-            tpl = set_field(tpl, name, escape_metadata_value(val))
+            if explicit_null:
+                # set_field 会跳过 null，但源稿可用它关闭自定义骨架的中译版默认值。
+                tpl = replace_macro_value(tpl, name, val)
+            else:
+                tpl = set_field(tpl, name, escape_metadata_value(val))
             moved_vals[name] = val
             moved += 1
         if _single and (_single_vals["grants"] or _single_vals["thanks"]):
@@ -1386,7 +1393,7 @@ def build_latex(
     # 模板 my* 永远优先：有 my* 的模板稿/来稿在这里一个字段都不会动 → 产物逐字节不变。
     # 放在 override_fields()/structured_fields() 之前：--metadata-json > 旧覆盖参数 >
     # 元数据文件 > 源稿解析 的既有优先级不变（后写的覆盖这里识别的值）。
-    if not moved_vals and meta_text:
+    if meta_text and not any(name.startswith("my") for name in moved_vals):
         try:
             from .texfront import parse_tex_frontmatter
             _front = parse_tex_frontmatter(meta_text)
