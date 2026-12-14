@@ -9,6 +9,16 @@ description: 当前版本与历史 Release。
 
 完整变更以 GitHub Releases 为准：<https://github.com/jeremymming-gif/EditToolBoxStudiesInLogic/releases>
 
+## 1.7.5（2026-12-14）
+
+✨ 新增
+
+💎 改进
+
+🐞 修复
+
+- **书评元数据迁移**：书评（述评）稿所评书籍的书名 / 中译版信息现在能正确迁移到成稿的模板槽位（`reviewbooktitle` / `reviewbooktitleEN`），不再被模板默认占位符吞掉；并补了一条回归测试。
+
 ## 1.7.4（2026-12-04）
 
 ✨ 新增
