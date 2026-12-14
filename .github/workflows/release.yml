@@ -463,6 +463,10 @@ jobs:
           - Linux 不在发布范围；「打开诊断目录」的 WinError 5 边界本轮未覆盖。
           - TeX/LibreOffice 为条件依赖，未安装时相应功能降级并给出可读错误。
 
+          **打包与 CI**
+
+          - macOS 的应用壳与引擎 sidecar 均改 onedir，消除约 29–30s 冷启动签名校验；CI 增加平台守卫与 macOS runner，双平台覆盖更完整。
+
           MD
           sed "s/@V@/$V/g" /tmp/notes.raw > /tmp/notes.md
           cat /tmp/notes.md
