@@ -71,6 +71,17 @@ class BookReviewMetadataTests(unittest.TestCase):
         )
         self.assertEqual(parse_macros(tex)["reviewbooktitleEN"].value, edition)
 
+    def test_single_newcommand_reviewbooktitleEN_migrates_without_renewcommand(self):
+        """单一 \newcommand{\reviewbooktitleEN}{值} 应直接迁移，不回退模板默认 null。"""
+        edition = r"\textit{推理研究}，示例出版社，2026。"
+        tex = self._convert(
+            _REVIEW_TYPE, _BOOK_FIELD,
+            rf"\newcommand{{\reviewbooktitleEN}}{{{edition}}}",
+        )
+        fields = parse_macros(tex)
+        self.assertEqual(fields["reviewbooktitleEN"].value, edition)
+        self.assertNotEqual(fields["reviewbooktitleEN"].value, "null")
+
     def test_missing_review_book_fields_keep_template_defaults(self):
         for lang in ("zh", "en"):
             with self.subTest(lang=lang):
