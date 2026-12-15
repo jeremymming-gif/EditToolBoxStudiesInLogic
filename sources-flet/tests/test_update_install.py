@@ -405,7 +405,10 @@ def test_cleanup_stale_staging_removes_only_old_prefixed_directories(tmp_path):
     os.utime(old_file, (old, old))
     link = tmp_path / "slcn-update-link"
     link.symlink_to(unrelated, target_is_directory=True)
-    os.utime(link, (old, old), follow_symlinks=False)
+    if os.utime in os.supports_follow_symlinks:
+        # Windows cannot set a symlink's own timestamps via os.utime; the
+        # prefixed symlink must be skipped by cleanup regardless of its age.
+        os.utime(link, (old, old), follow_symlinks=False)
 
     assert UI.cleanup_stale_staging(24, now=now, temp_root=tmp_path) == 2
     assert not (tmp_path / "slcn-update-old").exists()
@@ -491,6 +494,8 @@ def test_windows_backup_failure_preserves_engine_and_restores_exe(monkeypatch, t
     assert (exe.parent / "SLCNEngine/version").read_text() == "old"
 
 
+@pytest.mark.skipif(sys.platform != "darwin",
+                    reason="macOS .app 替换保留 POSIX 权限位与符号链接")
 def test_macos_replacement_preserves_permissions_and_symlinks(tmp_path):
     old, new = _mac_pair(tmp_path)
     executable = new / "main"
