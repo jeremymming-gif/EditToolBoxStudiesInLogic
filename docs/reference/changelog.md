@@ -9,6 +9,21 @@ description: 当前版本与历史 Release。
 
 完整变更以 GitHub Releases 为准：<https://github.com/jeremymming-gif/EditToolBoxStudiesInLogic/releases>
 
+## 1.7.6（2026-12-15）
+
+✨ 新增
+
+- **内置自动更新**：发现新版本后可在应用内下载并安装；macOS 默认开启，Windows 默认关闭，可在设置中开启。
+
+💎 改进
+
+- **更新包校验信息**：`latest.json` 增加 macOS 与 Windows 安装包的 SHA-256 和文件大小。
+- **自动更新默认设置**：macOS 默认开启自动下载安装，Windows 默认关闭，可在设置中开启。
+
+🐞 修复
+
+- **更新检查可靠性**：修复更新检查的 SSL 证书上下文；设置中可手动「检查更新」并查看状态，更新失败时可打开下载页。
+
 ## 1.7.5（2026-12-14）
 
 ✨ 新增

@@ -403,8 +403,10 @@ def test_update_task_never_raises(monkeypatch):
 def test_after_boot_schedules_update_check(monkeypatch):
     from main import App
     source = inspect.getsource(App.after_boot)
-    assert "self._update_check_task" in source
-    assert "run_task(self._update_check_task)" in source
+    # after_boot 统一走 start_update_check 入口（该入口负责防重入并调度后台检查），
+    # 不在 after_boot 里直接引用 _update_check_task，也不靠注释短语迎合断言。
+    assert "start_update_check(manual=False)" in source
+    assert "_update_check_task" not in source
 
 
 # ── 7. HomePage banner ──────────────────────────────────────────────────────
@@ -746,3 +748,80 @@ def test_home_update_banner_uses_real_icon_control():
                              "windows": "https://x/w.zip"})
     assert home._update_banner.visible is True
     assert "发现新版本 9.9.9" in home._update_banner_text.value
+
+
+# B-399: TLS、发布校验字段和自动安装默认策略（旧 payload 继续有效）。
+def test_fetch_latest_default_opener_receives_tls_context(monkeypatch):
+    from services import tls_context
+
+    context = object()
+    seen = []
+    monkeypatch.setattr(tls_context, "default_context", lambda: context)
+
+    def opener(url, *, timeout, context):
+        seen.append((url, timeout, context))
+        return _json_response({"version": "1.8.0"})
+
+    monkeypatch.setattr(UC.urllib.request, "urlopen", opener)
+    assert UC.fetch_latest(timeout=3) == {"version": "1.8.0"}
+    assert seen == [(UC.LATEST_URL, 3, context)]
+
+
+def test_fetch_latest_injected_opener_accepts_only_timeout():
+    def opener(url, *, timeout):
+        assert timeout == 2
+        return _json_response({"version": "1.8.0"})
+
+    assert UC.fetch_latest(urlopen=opener, timeout=2) == {"version": "1.8.0"}
+
+
+@pytest.mark.parametrize("platform,key", [
+    ("macos", "macos"), ("darwin", "macos"),
+    ("windows", "windows"), ("win32", "windows"),
+])
+def test_expected_metadata_accepts_platform_names(platform, key):
+    info = {f"{key}_sha256": "  " + "AB" * 32 + "\n", f"{key}_size": 123}
+    assert UC.expected_sha256(info, platform) == "ab" * 32
+    assert UC.expected_size(info, platform) == 123
+
+
+@pytest.mark.parametrize("value", [None, "", "a" * 63, "g" * 64, 123, True])
+def test_expected_sha256_rejects_missing_or_invalid(value):
+    assert UC.expected_sha256({"macos_sha256": value}, "macos") == ""
+    assert UC.expected_sha256({}, "macos") == ""
+
+
+@pytest.mark.parametrize("value", [None, 0, -1, True, False, "12", 1.2])
+def test_expected_size_rejects_missing_or_invalid(value):
+    assert UC.expected_size({"windows_size": value}, "windows") is None
+    assert UC.expected_size({}, "windows") is None
+
+
+@pytest.mark.parametrize("platform,key", [("darwin", "macos"), ("win32", "windows")])
+def test_expected_metadata_uses_current_platform(monkeypatch, platform, key):
+    monkeypatch.setattr(sys, "platform", platform)
+    info = {f"{key}_sha256": "c" * 64, f"{key}_size": 10}
+    assert UC.expected_sha256(info) == "c" * 64
+    assert UC.expected_size(info) == 10
+    assert UC.validated({"version": "1.7.5"}) == {"version": "1.7.5"}
+
+
+def test_auto_install_defaults_and_store(monkeypatch):
+    for name, default in (("nt", False), ("posix", True)):
+        with monkeypatch.context() as patch:
+            patch.setattr(UC.os, "name", name)
+            assert UC.auto_install_default() is default
+            assert UC.auto_install_enabled(None) is default
+            assert UC.auto_install_enabled(FakeStore()) is default
+            assert UC.auto_install_enabled(FakeStore({"options": {
+                "update_auto_install": None}})) is default
+            assert UC.auto_install_enabled(FakeStore({"options": {
+                "update_auto_install": not default}})) is not default
+    assert UC.AUTO_INSTALL_OPTION_KEY == "update_auto_install"
+
+
+@pytest.fixture(autouse=True)
+def _update_tests_package_import_path(monkeypatch):
+    # Existing settings fixtures import app.ui while conftest exposes ui. Make
+    # both package forms importable when these two test files run in isolation.
+    monkeypatch.syspath_prepend(str(APP.parent))

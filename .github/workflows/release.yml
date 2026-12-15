@@ -417,14 +417,27 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      - name: 生成 latest.json（应用启动时比对它，只提示不自动替换）
+      - name: 生成 latest.json（应用检查更新与验证安装包）
         run: |
+          set -euo pipefail
           V="${GITHUB_REF_NAME#v}"
+          MACOS_ZIP="assets/EditToolBox-$V-macOS-arm64.zip"
+          WINDOWS_ZIP="assets/EditToolBox-$V-Windows-x64.zip"
+          MACOS_SHA256=$(shasum -a 256 "$MACOS_ZIP" | awk '{print tolower($1)}')
+          WINDOWS_SHA256=$(shasum -a 256 "$WINDOWS_ZIP" | awk '{print tolower($1)}')
+          MACOS_SIZE=$(wc -c < "$MACOS_ZIP" | tr -d '[:space:]')
+          WINDOWS_SIZE=$(wc -c < "$WINDOWS_ZIP" | tr -d '[:space:]')
+          [[ "$MACOS_SHA256" =~ ^[0-9a-f]{64}$ && "$WINDOWS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$MACOS_SIZE" =~ ^[0-9]+$ && "$WINDOWS_SIZE" =~ ^[0-9]+$ ]]
           cat > assets/latest.json <<JSON
           {
             "version": "$V",
             "macos": "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/EditToolBox-$V-macOS-arm64.zip",
             "windows": "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/EditToolBox-$V-Windows-x64.zip",
+            "macos_sha256": "$MACOS_SHA256",
+            "windows_sha256": "$WINDOWS_SHA256",
+            "macos_size": $MACOS_SIZE,
+            "windows_size": $WINDOWS_SIZE,
             "notes": "见 Release 说明"
           }
           JSON
@@ -443,14 +456,14 @@ jobs:
 
           **v@V@ 本次更新**
 
-          - **书评元数据迁移修复（本次更新）**：书评（述评）稿所评书籍的书名 / 中译版信息现在能正确写入成稿的模板槽位（`reviewbooktitle` / `reviewbooktitleEN`），不再被模板默认占位符吞掉；并补了一条回归测试。
+          - **更新检查与自动安装**：修复 SSL 证书校验；设置中可手动「检查更新」并查看状态。发现新版本后可在应用内下载安装，macOS 默认开启，Windows 默认关闭，可在设置中开启；安装包会校验 SHA-256 与文件大小，失败时可打开下载页。
 
           **下载哪个**
 
           - `EditToolBox-@V@-macOS-arm64.zip`（Apple 芯片）＋ 说明 `FIRST-OPEN-macOS.txt`
           - `EditToolBox-@V@-Windows-x64.zip`（主程序 `编辑部工具箱.exe`，引擎入口
             `SLCNEngine/SLCNEngine.exe`。**解压后请保留原目录结构**）＋ 说明 `FIRST-OPEN-Windows.txt`
-          - `latest.json`：应用启动时比对它，**只提示、不自动替换**
+          - `latest.json`：提供平台下载地址、SHA-256 与文件大小，供应用检查更新和验证安装包。
 
           **运行环境**：「初排转换」编译 PDF 需要系统里有 TeX（`xelatex`/`biber`）；
           合并 PDF、导出原稿 PDF 另外需要 LibreOffice（条件必需：仅合并 / 导出原稿 PDF 需要）。

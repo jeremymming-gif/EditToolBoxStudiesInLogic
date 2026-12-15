@@ -883,9 +883,11 @@ export PYTHONPATH="$PWD:$PWD/vendor"
 - **Release 资产命名建议**（同一 tag 下）：
   `SLCN-<版本>-macOS-arm64.dmg`、`SLCN-<版本>-Windows-x64-setup.exe`、
   `SLCN-<版本>-source.zip`、`latest.json`。
-- **升级提示**：`latest.json` 里放 `{ "version": "1.2.1", "macos": "<url>", "windows": "<url>",
-  "notes": "<一句话>" }`；外壳启动时比对 `__version__`，**只提示、不自动替换**
-  （编辑部机器上自动替换会撞权限与杀软，得不偿失）。
+- **更新检查与安装**：`latest.json` 提供 `version`、`macos` / `windows` 下载地址、`notes`，以及
+  `macos_sha256` / `windows_sha256`（64 位小写十六进制）和 `macos_size` / `windows_size`（字节数）。
+  外壳将版本与 `__version__` 比对；用户可在设置「高级」区点「检查更新」，状态显示「检查中…」「已是最新版本」、
+  「发现新版本 vX.Y.Z」或「检查失败」。发现新版时，内置流程按下载 → SHA-256/大小校验 → 解压 → helper 替换 →
+  重启执行。自动下载安装 macOS 默认开启，Windows 默认关闭但可在设置开启；校验或安装失败时可打开下载页。
 - **签名**：macOS 侧**不买开发者账号**（2026-10-15 决定）⇒ 下载的 `.app` 会被 Gatekeeper 拦，
   所以 mac 资产只发源码/压缩包，正文里写一条 `xattr -dr com.apple.quarantine`；
   Windows 侧未签名 exe 会让 SmartScreen 提示「更多信息 → 仍要运行」。

@@ -10,6 +10,7 @@ import datetime as _dt
 import json
 import os
 import re as _re
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ from services import engine_bridge as EB
 from services import settings_store as SS
 from services import startup_log as SLOG
 from services import update_check as UC
+from services import update_install as UINST
 from ui import assembly as ASM
 from ui import ai_panel as AIP
 from ui import bib_advanced as BA
@@ -257,6 +259,9 @@ def _ago(seconds: float) -> str:
 class HomePage(BasePage):
     key = "home"
     TOOLBAR_TITLE = "工作台"
+    # 自动更新在途标志（v1.7.6）：从确认回调进入 `_start_auto_update` 起为 True，
+    # 结束（成功/失败）在 finally 复位；在途期间重复触发直接忽略，防重复下载。
+    _auto_update_running = False
 
     def toolbar_meta(self) -> str:
         return "引擎就绪 · 本地只读" if self.app.engine_status.ok else "引擎缺失 · 只读"
@@ -315,7 +320,8 @@ class HomePage(BasePage):
         self._kick_bib_stats()
         return panel
 
-    # ── 版本更新提示（A 方案）：只提示 + 打开下载页，不自动替换 ──────────
+    # ── 版本更新提示：可自装时走内置自动更新（下载→校验→安装→关窗重启），
+    #    否则只提示 + 打开下载页，不自动替换 ──────────────────────────────
     def _update_banner_row(self) -> ft.Container:
         """首页顶部新版本提示条；默认隐藏，`show_update_banner` 才显示。
 
@@ -326,6 +332,7 @@ class HomePage(BasePage):
         self._update_banner_button = C.text_button(
             "查看更新", self._open_update_url, t, icon="OPEN_IN_NEW", height=t.px(32))
         self._update_target_url = ""
+        self._update_banner_info = None
         return ft.Container(
             visible=False,
             bgcolor=t.palette.accent_soft,
@@ -344,13 +351,31 @@ class HomePage(BasePage):
             ),
         )
 
+    def _auto_update_ready(self) -> bool:
+        """是否可走内置自动更新：开关开 + frozen 可自装 + 清单带合法 sha256。"""
+        info = getattr(self, "_update_banner_info", None)
+        if not isinstance(info, dict) or not info:
+            return False
+        try:
+            if not UC.auto_install_enabled(self.app.store):
+                return False
+            if not UINST.can_self_install():
+                return False
+            return bool(UC.expected_sha256(info))
+        except Exception:  # noqa: BLE001 判定失败一律按「不可自动更新」，回退下载页
+            return False
+
     def show_update_banner(self, banner) -> None:
         """显示提示条；未挂载时只写值，导航返回时自然可见（同 `_refresh_band`）。"""
         version = str((banner or {}).get("version") or "").strip()
+        self._update_banner_info = banner
         self._update_target_url = UC.download_url(banner)
-        self._update_banner_text.value = f"发现新版本 {version} · 查看更新"
+        auto = self._auto_update_ready()
+        action = "立即更新" if auto else "查看更新"
+        self._update_banner_button.content = action
+        self._update_banner_text.value = f"发现新版本 {version} · {action}"
         self._update_banner.visible = True
-        self.mark("home_update_banner", version=version)
+        self.mark("home_update_banner", version=version, auto_install=auto)
         if getattr(self.app, "current_page_key", "") != self.key:
             return
         try:
@@ -359,7 +384,7 @@ class HomePage(BasePage):
             self.app.mark("home_update_banner_error", error=f"{type(exc).__name__}: {exc}")
 
     async def _open_update_url(self, e=None) -> None:  # noqa: BLE001 事件回调签名
-        """点「查看更新」→ 用系统浏览器打开下载页；失败只记 mark，不弹错。
+        """点「查看更新」/「立即更新」：可自装时先确认再下载安装，否则开下载页。
 
         照 flet 自己的用法（``flet/controls/page.py:1240`` 的 OAuth 分支）：
         `await UrlLauncher().launch_url(url)` 现建现用，不依赖
@@ -367,13 +392,266 @@ class HomePage(BasePage):
         新建的 `Service` 在 `__post_init__` 里自注册到当前页，页面已初始化时即可用；
         用完不缓存，省得留一个可能没挂载的旧实例。
         """
+        if self._auto_update_running:
+            return
+        if self._auto_update_ready():
+            info = self._update_banner_info or {}
+            version = str(info.get("version") or "").strip() if isinstance(info, dict) else ""
+            label = f" {version}" if version else ""
+            C.confirm(
+                self.page, self.t,
+                title="立即更新",
+                message=(f"将下载并安装新版本{label}，校验通过后应用会自动退出并重启。"
+                         "是否继续？"),
+                confirm_label="立即更新",
+                on_confirm=lambda: self.app.page.run_task(self._start_auto_update),
+            )
+            return
         url = getattr(self, "_update_target_url", "") or UC.RELEASES_URL
+        await self._launch_update_url(url)
+
+    async def _launch_update_url(self, url: str) -> None:
+        """用系统浏览器打开下载页；失败只记 mark，不弹错。"""
         try:
             await _new_url_launcher().launch_url(url)
         except Exception as exc:  # noqa: BLE001 打不开浏览器不该打断用户
             self.app.mark("update_open_error", error=f"{type(exc).__name__}: {exc}")
             return
         self.mark("update_open", url=url)
+
+    @staticmethod
+    def _macos_bundle_from_executable(executable) -> Path | None:
+        """从 frozen 进程的 sys.executable 向上找 `.app` 包根。"""
+        try:
+            path = Path(str(executable)).resolve()
+        except (OSError, ValueError, RuntimeError):
+            path = Path(str(executable))
+        for parent in (path, *path.parents):
+            if parent.suffix == ".app":
+                return parent
+        return None
+
+    def _show_auto_update_error(self, info, reason: str) -> None:
+        """自动更新失败：可见错误框 + 原因 + 打开下载页（回退手动下载）。"""
+        t = self.t
+        page = self.page
+        url = UC.download_url(info if isinstance(info, dict) else {})
+        message = f"自动更新未能完成：{reason}\n可以打开下载页手动下载安装，或稍后重试。"
+
+        async def _open_download(e=None) -> None:
+            await self._launch_update_url(url)
+
+        def _close(e=None) -> None:
+            try:
+                C.dismiss_top_dialog(page)
+            except Exception:  # noqa: BLE001
+                pass
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            title=C.text("自动更新失败", t, role="dialog-title"),
+            content=ft.Container(
+                width=t.px(360),
+                content=C.text(message, t, "body", t.palette.text_muted),
+            ),
+            actions=[
+                C.text_button("关闭", _close, t),
+                C.primary_button("打开下载页", _open_download, t),
+            ],
+        )
+        try:
+            C.show_dialog(page, dialog)
+        except Exception as exc:  # noqa: BLE001 弹框失败至少记 mark，不把异常抛给事件循环
+            try:
+                self.app.mark("update_install_dialog_error",
+                              error=f"{type(exc).__name__}: {exc}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def _apply_auto_update_ui(self, status_text, progress_bar, label=None,
+                                    value=None) -> None:
+        """在事件循环里改进度框的状态文本 / 进度条。
+
+        任何异常吞掉：进度显示失败绝不能打断下载/安装。
+        """
+        try:
+            if status_text is not None and label is not None:
+                status_text.value = label
+            if progress_bar is not None and value is not None:
+                progress_bar.value = value
+            for control in (status_text, progress_bar):
+                if control is None:
+                    continue
+                try:
+                    control.update()
+                except Exception:  # noqa: BLE001 控件未挂载/页面已关时不阻塞进度
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _schedule_auto_update_ui(self, status_text, progress_bar, label=None,
+                                 value=None) -> None:
+        """从工作线程把进度框更新调度回事件循环（flet Page.run_task 线程安全）。"""
+        try:
+            runner = getattr(self.page, "run_task", None)
+            if runner is None:
+                return
+            runner(self._apply_auto_update_ui, status_text, progress_bar, label, value)
+        except Exception:  # noqa: BLE001 进度调度失败不能打断下载线程
+            pass
+
+    async def _start_auto_update(self) -> None:
+        """确认后的内置自动更新：下载校验 → 阶段化 → 启动替换 → 关窗重启。
+
+        确认后立即弹模态进度框：下载 % → 校验 → 安装。下载与安装在线程里跑，
+        进度/阶段回调只经 ``page.run_task`` 调度回事件循环改控件；任何失败都
+        先收起进度框再弹可见错误框并留下 `update_install_error`，不静默、不崩。
+        在途标志 `_auto_update_running` 在 finally 复位；重复触发直接忽略。
+        """
+        if getattr(self, "_auto_update_running", False):
+            try:
+                self.mark("update_install_skip", reason="already_running")
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        self._auto_update_running = True
+        page = self.page
+        t = self.t
+        status_text = C.text("准备下载…", t, size="small")
+        progress_bar = ft.ProgressBar(value=0, bar_height=t.px(6))
+        progress_dialog = ft.AlertDialog(
+            modal=True,
+            title=C.text("正在更新", t, role="dialog-title"),
+            content=ft.Container(
+                width=t.px(360),
+                content=ft.Column(
+                    tight=True,
+                    spacing=t.sp("2"),
+                    controls=[status_text, progress_bar],
+                ),
+            ),
+        )
+        progress_shown = False
+
+        def _close_progress() -> None:
+            """收起进度框（只收自己弹的那个）；关框失败只记 mark，不掩盖后续错误。"""
+            if not progress_shown:
+                return
+            try:
+                C.dismiss_top_dialog(page)
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    self.mark("update_install_progress_close_error",
+                              error=f"{type(exc).__name__}: {exc}")
+                except Exception:  # noqa: BLE001
+                    pass
+
+        info = getattr(self, "_update_banner_info", None)
+        version = (str(info.get("version") or "").strip()
+                   if isinstance(info, dict) else "")
+        try:
+            try:
+                C.show_dialog(page, progress_dialog)
+                progress_shown = True
+            except Exception as exc:  # noqa: BLE001 进度框弹不出不该挡住更新本身
+                try:
+                    self.mark("update_install_dialog_error",
+                              error=f"{type(exc).__name__}: {exc}")
+                except Exception:  # noqa: BLE001
+                    pass
+                # C.show_dialog 先入栈再 page.show_dialog；后者失败时自己清掉残留栈项。
+                try:
+                    C.dismiss_top_dialog(page)
+                except Exception:  # noqa: BLE001
+                    pass
+
+            try:
+                if not isinstance(info, dict) or not info:
+                    raise UINST.UpdateInstallError("missing_update_info")
+                if not UINST.can_self_install():
+                    raise UINST.UpdateInstallError("auto_install_unavailable")
+                self.mark("update_install_begin", version=version)
+
+                def _on_progress(done, total=None) -> None:
+                    try:
+                        percent = int(done * 100 / total) if total else None
+                        self.mark("update_download_progress", done=done, total=total,
+                                  percent=percent)
+                        label = (f"下载中 {percent}%" if percent is not None
+                                 else "下载中…")
+                        value = None
+                        if total:
+                            try:
+                                value = max(0.0, min(1.0, float(done) / float(total)))
+                            except (TypeError, ValueError, ZeroDivisionError):
+                                value = None
+                        self._schedule_auto_update_ui(
+                            status_text, progress_bar, label, value)
+                    except Exception:  # noqa: BLE001 进度回调绝不能打断下载线程
+                        pass
+
+                def _on_stage(stage) -> None:
+                    try:
+                        self.mark("update_install_stage", stage=str(stage))
+                        label = {"verify": "校验中…", "extract": "安装中…"}.get(
+                            str(stage))
+                        if label:
+                            self._schedule_auto_update_ui(
+                                status_text, progress_bar, label, None)
+                    except Exception:  # noqa: BLE001 阶段回调绝不能打断下载线程
+                        pass
+
+                staged = await asyncio.to_thread(
+                    UINST.download_and_stage, info,
+                    on_progress=_on_progress, on_stage=_on_stage)
+                self.mark("update_download_done", version=version, staged=str(staged))
+
+                # 下载/校验/解包阶段结束，进入安装：在事件循环里直接改文案（此时不在工作线程）。
+                await self._apply_auto_update_ui(
+                    status_text, progress_bar, "安装中…", 1.0)
+                if sys.platform == "darwin":
+                    bundle = self._macos_bundle_from_executable(sys.executable)
+                    if bundle is None:
+                        raise UINST.UpdateInstallError("app_bundle_not_found")
+                    helper = await asyncio.to_thread(UINST.install_macos, bundle, staged)
+                elif sys.platform == "win32":
+                    helper = await asyncio.to_thread(
+                        UINST.install_windows, sys.executable, staged)
+                else:
+                    raise UINST.UpdateInstallError("unsupported_platform")
+                self.mark("update_install", ok=True, version=version,
+                          staged=str(staged), helper=str(helper))
+            except Exception as exc:  # noqa: BLE001 自动更新失败必须可见且不崩
+                reason = str(exc) or type(exc).__name__
+                detail = (reason if reason.startswith(type(exc).__name__)
+                          else f"{type(exc).__name__}: {reason}")
+                try:
+                    self.mark("update_install_error", error=detail, version=version)
+                except Exception:  # noqa: BLE001
+                    pass
+                _close_progress()   # 先收起进度框，错误框才在栈顶
+                try:
+                    self._show_auto_update_error(info, detail)
+                except Exception as dialog_exc:  # noqa: BLE001
+                    try:
+                        self.app.mark("update_install_dialog_error",
+                                      error=f"{type(dialog_exc).__name__}: {dialog_exc}")
+                    except Exception:  # noqa: BLE001
+                        pass
+                return
+
+            _close_progress()
+            try:
+                await self.app.page.window.close()
+            except Exception as exc:  # noqa: BLE001 关窗异常只记 mark（同 main.auto_close）
+                if "Session closed" in str(exc):
+                    self.mark("update_install_close", ok=True,
+                              note="session closed after request")
+                else:
+                    self.mark("update_install_close_error",
+                              error=f"{type(exc).__name__}: {exc}")
+        finally:
+            self._auto_update_running = False
 
     def _kick_bib_stats(self) -> None:
         """首页数据带要真实引用库条数：首次构建时后台取 bib 统计，取回后就地刷新。
@@ -4193,6 +4471,20 @@ class SettingsPage(BasePage):
         self._content_slot = ft.Container(expand=True)
         self._dirty_slot = ft.Container()
         self._active_view = ""
+        self._update_check_status_text = "—"
+
+    def show_update_check_status(self, text: str) -> None:
+        """刷新「检查更新」状态行（手动检查与后台检查共用同一文案）。"""
+        value = str(text)
+        self._update_check_status_text = value
+        status = getattr(self, "_update_check_status", None)
+        if status is None:
+            return
+        status.value = value
+        try:
+            status.update()
+        except Exception:  # noqa: BLE001 未挂载/离线测试时控件 update 可能抛
+            pass
 
     def _status_rows(self) -> list[tuple[str, str, bool]]:
         """设置页顶部状态行（P08 I-2）：每次调用都从 store/engine 现取，不做构建期快照。

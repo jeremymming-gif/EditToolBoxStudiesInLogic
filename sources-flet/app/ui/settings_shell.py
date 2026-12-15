@@ -18,6 +18,7 @@ import flet as ft
 
 from services import ai_prefs as AI
 from services import engine_bridge as EB
+from services import tls_context
 from services import winplat
 from ui import components as C
 
@@ -887,7 +888,8 @@ def probe_ai_api(base: str, key: str, model: str, timeout: float = 15.0) -> tupl
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(
+                request, timeout=timeout, context=tls_context.default_context()) as response:
             return True, f"已连通（HTTP {response.status}）"
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):

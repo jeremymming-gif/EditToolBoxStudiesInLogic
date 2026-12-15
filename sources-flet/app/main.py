@@ -411,6 +411,7 @@ class App:
         # BibPage owner 读引擎后调用 set_bib_badge(n)（本轮只留接口，不接引擎）。
         self.bib_badge: int | None = None
         self.pages: dict[str, P.BasePage] = {}
+        self._update_check_running = False
         self.engine_status = EB.engine_status()
         self.last_line = ""
         self.line_count = 0
@@ -2901,19 +2902,80 @@ class App:
                     self.mark("auto_close_error", error=f"{type(exc).__name__}: {exc}")
             else:
                 self.mark("auto_close_done", ok=True)
-        # 版本更新提示（A 方案）：只读 GitHub 上一个 public latest.json，
-        # 有新版就在首页顶部提示 + 跳浏览器；任何失败静默，绝不阻塞启动。
-        self.page.run_task(self._update_check_task)
+        # 启动时清理上次更新遗留的暂存目录（只删超过 24 小时的 slcn-update-*）；
+        # 任何异常静默，绝不阻塞启动。
+        try:
+            from services import update_install as UINST
+            UINST.cleanup_stale_staging(24)
+        except Exception:  # noqa: BLE001
+            pass
+        # 版本更新检查：只读 GitHub 上的 public latest.json，有新版就在首页顶部
+        # 提示（可自装时走内置自动更新，否则跳下载页）；任何失败静默，不阻塞启动。
+        # 统一入口 start_update_check(manual=False) 设置 _update_check_running
+        # 防重入，并调度后台检查。
+        self.start_update_check(manual=False)
         SLOG.log("after_boot_done")
 
-    # ── 版本更新提示（A 方案）：检查 / 提示 / 打开下载页 ──────────────────
-    async def _update_check_task(self) -> None:
-        """启动后台检查一次；失败静默。
+    # ── 版本更新提示：检查 / 提示 / 自动更新或打开下载页 ──────────────────
+    @staticmethod
+    def _update_status_text(result: str, latest: str = "") -> str:
+        """把检查结果映射成设置页固定文案（手动检查与后台检查共用）。"""
+        if result == "newer":
+            version = str(latest or "").strip()
+            if version and version[:1] not in ("v", "V"):
+                version = "v" + version
+            return f"发现新版本 {version}".strip()
+        if result == "same":
+            return "已是最新版本"
+        return "检查失败"
+
+    def _show_update_check_result(self, result: str, latest: str = "") -> None:
+        """把状态文本推给设置页（未构建/未挂载时只存值，构建后自然显示）。"""
+        try:
+            settings = self.pages.get("settings")
+            show = getattr(settings, "show_update_check_status", None)
+            if callable(show):
+                show(App._update_status_text(result, latest))
+        except Exception as exc:  # noqa: BLE001 状态刷新失败不该影响检查本身
+            try:
+                self.mark("update_check_status_error",
+                          error=f"{type(exc).__name__}: {exc}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def start_update_check(self, manual: bool = True) -> None:
+        """启动一次检查（手动按钮/后台共用）；防重入，无 run_task 时只记 mark。"""
+        if getattr(self, "_update_check_running", False):
+            return
+        self._update_check_running = True
+        runner = None
+        try:
+            page = getattr(self, "page", None)
+            runner = getattr(page, "run_task", None)
+            if runner is None:
+                raise RuntimeError("page.run_task unavailable")
+            runner(self._update_check_task, manual)
+        except Exception as exc:  # noqa: BLE001 无 run_task 的 stub/离线环境不能崩
+            self._update_check_running = False
+            try:
+                self.mark("update_check_error",
+                          error=f"{type(exc).__name__}: {exc}",
+                          manual=bool(manual))
+            except Exception:  # noqa: BLE001
+                pass
+            App._show_update_check_result(self, "unavailable", "")
+
+    async def _update_check_task(self, manual: bool = False) -> None:
+        """后台检查一次；失败静默。
 
         只 GET `services.update_check.LATEST_URL` 指向的 latest.json（见该模块
         docstring 的隐私承诺），不读稿件、不上传、不自动替换。当前版本从
         `version_info` 来的 `app_version`（形如 `v1.7.3` 或「未知」）；未知就不查，
         免得拿「未知」当 0.0.0 白报一次更新。
+
+        `manual=True` 是用户主动点「检查更新」：忽略 `enabled` 开关（以及未知版本
+        的启动短路），结果照常记 mark 并把状态文案推给设置页；启动检查仍保留开关
+        与版本守卫。
 
         `P2_UPDATE_CHECK_JSON=<文件>` 是证据钩子：读本地 JSON 代替网络请求，仍走
         同一比较与提示路径；mark 里记 `source="fixture"` 以便区分。
@@ -2922,7 +2984,8 @@ class App:
             from services import update_check as UC  # 局部导入：只在启动检查时用到
             enabled = UC.enabled_in(self.store, True)
             current = str(getattr(self, "app_version", "") or "")
-            if not enabled or UC.parse_version(current) is None:
+            valid_current = UC.parse_version(current) is not None
+            if not manual and (not enabled or not valid_current):
                 return
             fixture = os.environ.get("P2_UPDATE_CHECK_JSON") or ""
             if fixture:
@@ -2931,10 +2994,14 @@ class App:
             else:
                 info = await asyncio.to_thread(UC.fetch_latest)
                 source = "network"
-            result = UC.result_of(info, current)
+            result = (UC.result_of(info, current) if valid_current
+                      else UC.RESULT_UNAVAILABLE)
+            latest = str((info or {}).get("version") or "")
             self.mark("update_check", current=current, result=result, source=source,
-                      latest=str((info or {}).get("version") or ""))
-            banner = UC.decide(info, current=current, enabled=enabled)
+                      latest=latest, manual=bool(manual))
+            App._show_update_check_result(self, result, latest)
+            banner = UC.decide(info, current=current,
+                               enabled=(enabled or bool(manual)))
             if banner is None:
                 return
             home = self.pages.get("home")
@@ -2943,7 +3010,11 @@ class App:
             home.ensure_built()
             home.show_update_banner(banner)
         except Exception as exc:  # noqa: BLE001 后台检查绝不许把启动搞挂
-            self.mark("update_check_error", error=f"{type(exc).__name__}: {exc}")
+            self.mark("update_check_error", error=f"{type(exc).__name__}: {exc}",
+                      manual=bool(manual))
+            App._show_update_check_result(self, "unavailable", "")
+        finally:
+            self._update_check_running = False
 
     # ── P3 平台补齐：客户端窗口旁路 / 标题栏 / 拖放探测 / 托盘 / 几何 ────
     async def _bib_query_probe(self, title: str) -> None:

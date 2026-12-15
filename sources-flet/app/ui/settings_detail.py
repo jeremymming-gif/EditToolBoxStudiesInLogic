@@ -133,6 +133,64 @@ def _advanced(page) -> ft.Control:
                   page._update_check_switch],
     )
 
+    # 手动检查：状态行与按钮一起放；点击立即显示「检查中…」，结果经 mark 回写。
+    page._update_check_status_text = getattr(page, "_update_check_status_text", "—")
+    status_text = C.text(page._update_check_status_text, t, "caption",
+                         t.palette.text_muted)
+    page._update_check_status = status_text
+
+    def _manual_check(e=None) -> None:
+        show = getattr(page, "show_update_check_status", None)
+        if callable(show):
+            show("检查中…")
+        else:
+            page._update_check_status_text = "检查中…"
+            status_text.value = "检查中…"
+        try:
+            page.app.start_update_check(manual=True)
+        except Exception as exc:  # noqa: BLE001 起点失败只显示失败，不弹栈
+            if callable(show):
+                show("检查失败")
+            else:
+                page._update_check_status_text = "检查失败"
+                status_text.value = "检查失败"
+            try:
+                page.app.mark("update_check_start_error",
+                              error=f"{type(exc).__name__}: {exc}", manual=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+    page._update_check_button = C.secondary_button(
+        "检查更新", _manual_check, t, icon="REFRESH")
+    manual_check_line = ft.Row(
+        spacing=t.sp("1"),
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        controls=[page._update_check_button, status_text],
+    )
+
+    # 自动安装：默认值由平台决定（macOS 开 / Windows 关），写 options.update_auto_install。
+    auto_enabled = UC.auto_install_enabled(page.app.store)
+
+    def _set_auto_install(e) -> None:
+        value = bool(getattr(getattr(e, "control", None), "value", auto_enabled))
+        try:
+            page.app.set_option(UC.AUTO_INSTALL_OPTION_KEY, value)
+        except Exception as exc:  # noqa: BLE001 写设置失败只记 mark，不弹栈
+            page.app.mark("update_auto_install_toggle_error",
+                          error=f"{type(exc).__name__}: {exc}")
+
+    page._update_auto_switch = C.switch(
+        t, value=auto_enabled, on_change=_set_auto_install)
+    auto_line = ft.Row(
+        spacing=t.sp("1"),
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        controls=[C.text("自动下载并安装更新", t, "caption", t.palette.text_muted),
+                  page._update_auto_switch],
+    )
+    auto_caption = C.text(
+        "macOS 默认开启；Windows 默认关闭；下载后需经确认才会安装，校验不通过不会替换应用。",
+        t, "caption", t.palette.text_faint)
+
     about_rows = [
         ("Flet / Python", f"{page.app.flet_version} · {page.app.python_version}"),
         ("窗口 / DPI", f"{page.app.window_w}×{page.app.window_h} @ {page.app.dpi} "
@@ -142,6 +200,7 @@ def _advanced(page) -> ft.Control:
         ("许可", "专有软件 · © 2026 Jeremymming（第三方许可见 THIRD_PARTY.md）"),
     ]
     about = _block(page, "关于", about_version, update_state, update_line,
+                   manual_check_line, auto_line, auto_caption,
                    *[C.kv_row(t, label, value) for label, value in about_rows])
     return ft.Column(spacing=t.sp("2"), controls=[
         flat(page, SHELL.advanced_card(page), "高级"),

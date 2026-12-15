@@ -1,25 +1,20 @@
-"""版本更新提示（A 方案）：检查源 + 版本比较 + 下载页决策（纯函数，无副作用）。
+"""版本更新：检查 + 内置安装（可选）的版本、发布字段与设置决策。
 
-发版侧每次打 tag 都会把 `latest.json` 作为 Release 资产发布
-（`{"version": "1.7.3", "macos": "<url>", "windows": "<url>", "notes": "..."}`）；
-本模块是 GUI 的另一半：**只 GET 一个 public 文件**，不上传任何本机或稿件信息，
-不写盘、不打印、不下载替换。
-
-设计约束（用户已批准 A 方案）：
-- 免签名 zip 发布形态 → 只提示 + 跳浏览器，不做自动替换（引擎契约
-  `Engine/docs/ENGINE_API.md:886` 同样规定「只提示、不自动替换」）。
-- 离线 / 超时 / HTTP 错 / 坏 JSON / 缺字段 → 一律静默跳过，绝不抛异常、不弹窗。
-- 版本单一来源是 `Engine/slcn/__init__.py` 的 `__version__`（经 `version_info` 读），
-  这里只做字符串比较，不引入第二份版本号。
-
-`urlopen` 可注入，测试用假件覆盖全部失败路径，不联网。
+本模块只 GET public latest.json，不上传本机或稿件信息，不写盘、不打印。
+下载、校验与安装由 update_install 执行；检查失败静默返回 None。
+版本仍以 version_info 为唯一来源，旧 latest.json（不含校验字段）继续可读。
+`urlopen` 可注入，注入路径保持只传 URL 与 timeout，测试不联网。
 """
 from __future__ import annotations
 
 import json
 import os
+import re
+import sys
 import urllib.error
 import urllib.request
+
+from services import tls_context
 
 __all__ = [
     "LATEST_URL",
@@ -38,6 +33,11 @@ __all__ = [
     "result_of",
     "decide",
     "enabled_in",
+    "expected_sha256",
+    "expected_size",
+    "AUTO_INSTALL_OPTION_KEY",
+    "auto_install_default",
+    "auto_install_enabled",
 ]
 
 #: 检查源：固定 URL，便于测试替换，也是「只访问这一个地址」的硬承诺。
@@ -56,6 +56,7 @@ TIMEOUT = 5.0
 
 #: 设置开关的键（`store.get("options.<KEY>")`）。
 OPTION_KEY = "update_check"
+AUTO_INSTALL_OPTION_KEY = "update_auto_install"
 
 RESULT_NEWER = "newer"
 RESULT_SAME = "same"
@@ -110,9 +111,15 @@ def validated(payload) -> dict | None:
 
 def fetch_latest(urlopen=None, timeout: float = TIMEOUT) -> dict | None:
     """GET `LATEST_URL` 并返回 payload；任何失败 → None（不抛、不打印、不写盘）。"""
-    opener = urlopen or urllib.request.urlopen
+    opener = urlopen
     try:
-        with opener(LATEST_URL, timeout=timeout) as response:
+        if opener is None:
+            opener = urllib.request.urlopen
+            response_context = opener(
+                LATEST_URL, timeout=timeout, context=tls_context.default_context())
+        else:
+            response_context = opener(LATEST_URL, timeout=timeout)
+        with response_context as response:
             raw = response.read()
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
             OSError, ValueError, TypeError):
@@ -178,3 +185,40 @@ def decide(info, *, current=None, enabled: bool = True) -> dict | None:
     if not is_newer(payload.get("version"), current):
         return None
     return payload
+
+
+def _platform_key(platform: str | None = None) -> str:
+    value = sys.platform if platform is None else platform
+    return {"darwin": "macos", "macos": "macos",
+            "win32": "windows", "windows": "windows"}.get(value, "")
+
+
+def expected_sha256(info: dict, platform: str | None = None) -> str:
+    """平台包的 SHA-256；缺失或非法时返回空串，禁止自动安装。"""
+    payload = info if isinstance(info, dict) else {}
+    value = payload.get(f"{_platform_key(platform)}_sha256")
+    if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{64}", value.strip()):
+        return value.strip().lower()
+    return ""
+
+
+def expected_size(info: dict, platform: str | None = None) -> int | None:
+    """平台包的正整数字节数；bool、字符串与缺失值不算有效大小。"""
+    payload = info if isinstance(info, dict) else {}
+    value = payload.get(f"{_platform_key(platform)}_size")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def auto_install_default() -> bool:
+    """macOS 默认内置安装；Windows 须由用户主动开启。"""
+    return os.name != "nt"
+
+
+def auto_install_enabled(store) -> bool:
+    """读内置安装选项；旧设置、空值或设置读取失败时采用平台默认。"""
+    default = auto_install_default()
+    try:
+        value = store.get(f"options.{AUTO_INSTALL_OPTION_KEY}", default)
+    except Exception:
+        return default
+    return default if value is None else bool(value)
