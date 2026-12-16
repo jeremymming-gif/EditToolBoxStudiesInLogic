@@ -36,7 +36,7 @@ from __future__ import annotations
 #   · 引用库在侧栏只剩一个叶子（图标保留、右侧待处理徽标）；原来的 3 组视图
 #     与 9 个子行全部移入 Bib 页内的二级导航（BIB_INPAGE_GROUPS），组名由分隔线和首项提示表达；
 #   · 引用库视图在 NAV_TREE 里平铺并带 group，设置 route_only 只服务深链/⌘K；
-#     nav_views() 仍返回 10 项；设置另有 9 个详情视图，路由共 32 条。
+#     nav_views() 仍返回 10 项；B-401 起设置另有 10 个详情视图（含 settings:bib），路由共 33 条。
 NAV_TREE: list[dict] = [
     {"group": "工作区", "entries": [
         {"key": "home", "label": "工作台", "icon": "AUTO_AWESOME"},
@@ -84,6 +84,10 @@ NAV_TREE: list[dict] = [
              {"key": "ai", "label": "AI", "views": [
                  {"key": "ai", "label": "AI 与模型"},
                  {"key": "proxy", "label": "网络代理"},
+             ]},
+             # B-401：「引用库偏好」并入设置壳子视图 settings:bib（不再跳 bib:settings）。
+             {"key": "bib", "label": "引用库", "views": [
+                 {"key": "bib", "label": "引用库偏好"},
              ]},
          ]},
         {"key": "help", "label": "帮助与关于", "icon": "HELP_OUTLINE"},

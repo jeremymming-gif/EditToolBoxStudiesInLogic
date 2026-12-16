@@ -269,6 +269,6 @@ def test_narrow_nav_two_rows_full_titles():
 
 
 def test_rail_does_not_regress_routes_or_tree():
-    assert len(IA.all_routes()) == 32
+    assert len(IA.all_routes()) == 33
     assert IA.issue_step_keys() == ["infocheck", "toc", "order", "refresh", "merge", "cleantemp", "dirpush"]
     assert [view["key"] for view in IA.issue_views()] == ["order", "catalog", "refresh", "merge", "clean", "push"]

@@ -285,7 +285,7 @@ def test_dirpush_failure_without_artifact_shows_reason():
 
 # ── 15. 32 路由 + 现行步骤 alias：落到对应功能页并展开该区块 ──────────
 def test_routes_and_issue_aliases_stay_intact():
-    assert len(IA.all_routes()) == 32
+    assert len(IA.all_routes()) == 33
     assert IA.issue_step_keys() == ["infocheck", "toc", "order", "refresh", "merge", "cleantemp", "dirpush"]
     page = _issue_page()
     for step in IA.issue_step_keys():

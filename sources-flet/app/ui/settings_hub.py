@@ -20,6 +20,7 @@ _ICONS = {
     "language": "LANGUAGE_OUTLINED",
     "ai": "PSYCHOLOGY_OUTLINED",
     "proxy": "NETWORK_CHECK",
+    "bib": "MENU_BOOK",
 }
 
 
@@ -118,7 +119,5 @@ def build(page) -> ft.Control:
             for view in group["views"]
         ]
         groups.append(_group(page, str(group["label"]), rows))
-    groups.append(_group(page, "引用库", [
-        _row(page, "引用库偏好", "bib:settings", "MENU_BOOK", _summary(page, "bib")),
-    ]))
+    # B-401：引用库组由 ia_map.NAV_TREE settings groups 派生，不再手工 append。
     return ft.Column(spacing=t.sp("3"), controls=groups)

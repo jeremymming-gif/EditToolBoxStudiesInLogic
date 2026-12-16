@@ -24,6 +24,7 @@ VIEW_LABELS = {
     "language": "语言与地区",
     "ai": "AI 与模型",
     "proxy": "网络代理",
+    "bib": "引用库偏好",
 }
 
 EXPECTED_ROUTES = {
@@ -34,7 +35,7 @@ EXPECTED_ROUTES = {
     "bib:edit", "bib:dupes", "bib:fieldfix", "bib:health", "bib:settings",
     "settings", "settings:appearance", "settings:engine", "settings:paths",
     "settings:diagnostics", "settings:advanced", "settings:window",
-    "settings:language", "settings:ai", "settings:proxy", "help",
+    "settings:language", "settings:ai", "settings:proxy", "settings:bib", "help",
 }
 
 
@@ -161,7 +162,7 @@ def settings_page(monkeypatch):
 def test_settings_routes_groups_labels_and_exact_route_set(settings_page):
     _app_instance, _page, _root = settings_page
     assert set(IA.all_routes()) == EXPECTED_ROUTES
-    assert len(IA.all_routes()) == 32
+    assert len(IA.all_routes()) == 33
     assert IA.normalize_route("settings") == ("settings", "")
 
     for key, label in VIEW_LABELS.items():
@@ -169,12 +170,13 @@ def test_settings_routes_groups_labels_and_exact_route_set(settings_page):
         assert IA.normalize_route(route) == ("settings", key)
         labels = IA.route_labels(route)
         assert labels["view_label"] == label
-        assert labels["group_label"] == ("AI" if key in {"ai", "proxy"} else "通用")
+        assert labels["group_label"] == (
+            "AI" if key in {"ai", "proxy"} else "引用库" if key == "bib" else "通用")
 
     assert IA.normalize_route("settings:not-a-view") == ("settings", "")
 
 
-def test_hub_rows_navigate_to_nine_details_and_existing_bib_preferences(settings_page):
+def test_hub_rows_navigate_to_ten_details_including_bib_preferences(settings_page):
     app, page, _root = settings_page
     page.activate("")
     hub = page._content_slot.content
@@ -191,11 +193,12 @@ def test_hub_rows_navigate_to_nine_details_and_existing_bib_preferences(settings
         button.on_click(None)
     assert routes == [
         *((f"settings:{key}", "settings") for key in VIEW_LABELS),
-        ("bib:settings", "settings"),
     ]
+    assert routes[-1] == ("settings:bib", "settings")
+    assert ("bib:settings", "settings") not in routes
 
 
-def test_all_nine_views_activate_and_invalid_view_returns_to_hub(settings_page):
+def test_all_ten_views_activate_and_invalid_view_returns_to_hub(settings_page):
     _app_instance, page, _root = settings_page
     assert set(SD._BUILDERS) == set(VIEW_LABELS)
 

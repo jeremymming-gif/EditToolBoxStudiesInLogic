@@ -319,7 +319,7 @@ def test_settings_page_methods_have_no_cards_or_section_titles(tmp_path):
     src = inspect.getsource(P.SettingsPage.build)
     assert "panel=True" in src
     assert "self._group(" not in src
-    assert len(IA.group_views("settings")) == 2
+    assert len(IA.group_views("settings")) == 3  # 通用 / AI / 引用库（settings:bib）
 
 
 def test_engine_display_refresh_keeps_settings_scroller(tmp_path):

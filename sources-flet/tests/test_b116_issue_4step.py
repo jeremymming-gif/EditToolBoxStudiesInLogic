@@ -3,7 +3,7 @@
 锁住的不变量（壳层，不建窗口、不跑引擎）：
 1. rail 6 视图（宽窗 216 栏 / 内容 <880 时 54 高横条），标签、caption、选中态；
 2. 视图状态聚合：任一步 error→红 / 有警告→琥珀 / running→动 / 全完成→绿 / 否则灰；
-3. 7 条 `issue:<step>` 深链 alias 全保留；设置新增九路由后共 32 条；深链落到所属视图的区块；
+3. 7 条 `issue:<step>` 深链 alias 全保留；设置新增十路由后共 33 条；深链落到所属视图的区块；
 4. 同一视图内的区块同屏但**各自有运行入口**（不合并引擎调用、不合并确认）；
 5. 合并页（05）只读「前置页」卡：空态说明 + detect 结果（文件名/页数/缺失），不提供编辑；
 6. D3 起没有「编译成功自动展开/自动运行」：任一步成功后都不切视图、不跑下一步；
@@ -64,9 +64,9 @@ def test_issue_views_are_six_with_labels_and_captions():
     assert P.IssuePage.STEPS[0]["key"] == "infocheck"  # 步骤表本身未动
 
 
-def test_issue_routes_still_32_and_seven_deep_links():
+def test_issue_routes_still_33_and_seven_deep_links():
     routes = IA.all_routes()
-    assert len(routes) == 32, "仅设置增加九个详情路由，其余深链保持不变"
+    assert len(routes) == 33, "仅设置增加十个详情路由（含 settings:bib），其余深链保持不变"
     assert len(IA.ISSUE_ROUTE_STEPS) == 7
     for step in IA.issue_step_keys():
         assert f"issue:{step}" in routes, f"深链 alias 必须保留：issue:{step}"

@@ -375,7 +375,7 @@ def test_focus_after_nav_schedules_focus_and_autofocus_release():
     assert len(app.page.tasks) == 2, "focus + 释放 autofocus 各一个任务"
     assert app.marks and app.marks[0][0] == "nav_focus"
 def test_focus_after_nav_schedules_swallowing_focus_for_stale_control():
-    """F2-12 端到端：focus 目标已离树时，调度任务本身不抛，只落 marker。"""
+    """B-401：focus 目标已离树时，调度任务本身不抛，也不记 nav_focus_error。"""
     async def _fail():
         raise RuntimeError("Control must be added to the page first")
 
@@ -391,12 +391,11 @@ def test_focus_after_nav_schedules_swallowing_focus_for_stale_control():
     asyncio.run(app.page.tasks[0]())
 
     events = [event for event, _ in app.marks]
-    assert events[0] == "nav_focus"
-    assert events[-1] == "nav_focus_error"
+    assert events == ["nav_focus"]
 
 
 def test_focus_target_safely_swallows_detached_control_error():
-    """F2-12：控件已离树时 focus 抛错只落 marker，不再冒泡成未处理异常。"""
+    """B-401：控件已离树时 focus 抛错静默跳过（不记 nav_focus_error），不冒泡。"""
     async def _fail():
         raise RuntimeError("Control must be added to the page first")
 
@@ -407,9 +406,7 @@ def test_focus_target_safely_swallows_detached_control_error():
     asyncio.run(M.App._focus_target_safely(
         app, SimpleNamespace(focus=_fail), "single"))
 
-    assert app.marks
-    assert app.marks[-1][0] == "nav_focus_error"
-    assert "Control must be added" in app.marks[-1][1]["error"]
+    assert app.marks == [], "离树不是错误，不记 nav_focus_error"
 
 
 # ── Q2：普通按键抑制自动 patch，热键照旧分发 ───────────────────────────────

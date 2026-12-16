@@ -1082,6 +1082,16 @@ class Select(ft.PopupMenuButton):
         self._value = "" if value is None else str(value)
         self._sync_chrome()
         self._rebuild_items()
+        # B-401：值变了必须把新 chrome 推给 UI（否则下拉标签停在旧值）；
+        # 尚未挂页（构造期/离线测试）时 update() 抛 RuntimeError，静默跳过。
+        self._push_update()
+
+    def _push_update(self) -> None:
+        # 未挂页/会话断开/控件冻结都可能抛错：推 chrome 失败不得打断选值回调。
+        try:
+            self.update()
+        except Exception:  # noqa: BLE001
+            pass
 
     @property
     def options(self) -> list[ft.DropdownOption]:

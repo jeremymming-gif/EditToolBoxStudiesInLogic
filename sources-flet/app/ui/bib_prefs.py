@@ -214,7 +214,10 @@ class BibPrefsView:
         if not self.stats and not self.busy:
             self._task(self._load)
         else:
+            # B-401 delta：store 可能已被 settings:bib 等入口改写；_load_form 只
+            # 重读值，必须重画一次，树上可见的 Switch 才会显示新值（_dirty 回干净）。
             self._load_form()
+            self._render()
 
     def refresh_running(self) -> None:
         return

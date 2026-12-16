@@ -216,7 +216,7 @@ def test_settings_page_renders_three_groups_and_links_to_bib_preferences(
              and "引用库偏好" in _texts(control)]
     assert len(links) == 1
     links[0].on_click(None)
-    assert app.routes == [("bib:settings", "settings")]
+    assert app.routes == [("settings:bib", "settings")]
 
 
 def test_review_success_banner_links_to_version_sync(monkeypatch, tmp_path):

@@ -123,13 +123,13 @@ def test_nav_tree_views_and_bib_groups_are_three_level() -> None:
 
 def test_all_routes_cover_parent_defaults_and_children() -> None:
     routes = IA.all_routes()
-    assert len(routes) == 32
+    assert len(routes) == 33
     assert set(routes) >= {"home", "settings", "help", "single:convert", "single:proofcheck",
                            "issue:overview", "issue:toc", "bib:overview", "bib:edit",
                            "bib:settings"}   # 设置仅从侧栏移除，深链路由不减少
     assert {f"settings:{key}" for key in (
         "appearance", "engine", "paths", "diagnostics", "advanced", "window",
-        "language", "ai", "proxy",
+        "language", "ai", "proxy", "bib",
     )} <= set(routes)
     assert len(set(routes)) == len(routes)
 
@@ -460,9 +460,9 @@ def test_bib_page_activate_keeps_group_memory() -> None:
 def test_search_index_lists_parents_and_children_with_routes() -> None:
     entries = SI.build_index(nav_tree=IA.NAV_TREE)
     pages = [entry for entry in entries if entry.kind == "page"]
-    # 父项 6 + 单篇 2 + 整期 0 + 引用库 10 + 设置详情 9；
-    # 设置父项仍只在侧栏出现一次，九个详情经搜索可直达。
-    assert len(pages) == 6 + 2 + 0 + 10 + 9
+    # 父项 6 + 单篇 2 + 整期 0 + 引用库 10 + 设置详情 10（含 settings:bib）；
+    # 设置父项仍只在侧栏出现一次，十个详情经搜索可直达。
+    assert len(pages) == 6 + 2 + 0 + 10 + 10
     actions = {entry.action for entry in pages}
     assert "goto:single" in actions
     assert "goto:single:proofcheck" in actions

@@ -1,4 +1,4 @@
-"""Build the nine settings detail views from existing settings controls."""
+"""Build the ten settings detail views from existing settings controls."""
 from __future__ import annotations
 
 import flet as ft
@@ -6,6 +6,7 @@ import flet as ft
 from services import update_check as UC
 from ui import ai_panel as AIP
 from ui import components as C
+from ui.bib_prefs import LOOKUP_HINT
 from ui import settings_shell as SHELL
 from ui.ia_map import route_labels, stats as ia_stats, view_label
 
@@ -228,6 +229,34 @@ def _proxy(page) -> ft.Control:
     return flat(page, SHELL.proxy_card(page), "网络代理")
 
 
+def _bib(page) -> ft.Control:
+    """B-401：引用库偏好纳入设置壳子视图（settings:bib），只放「先查引用库」开关。
+
+    写入 `bibdb.lookup_enabled`（缺省 True）；`bibdb` 不在 TRANSIENT_TOP_KEYS，
+    所以改动直接驱动 B-400 的 `has_unsaved_changes()` 与「立即保存」按钮态。
+    """
+    t = page.t
+    store = page.app.store
+    bibdb = store.get("bibdb", {}) or {}
+    enabled = bool(bibdb.get("lookup_enabled", True)) if isinstance(bibdb, dict) else True
+
+    def _set_lookup(e) -> None:
+        page.app.store.set("bibdb.lookup_enabled", bool(e.control.value))
+        page._refresh_dirty_status()
+
+    page._bib_lookup_switch = C.switch(t, value=enabled, on_change=_set_lookup)
+    return _block(page, "引用库偏好",
+        ft.Row(spacing=t.sp("2"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
+               controls=[
+                   ft.Column(spacing=t.px(2), expand=True, controls=[
+                       C.text("先查引用库", t, "body"),
+                       C.text(LOOKUP_HINT, t, "caption", t.palette.text_muted),
+                   ]),
+                   page._bib_lookup_switch,
+               ]),
+    )
+
+
 _BUILDERS = {
     "appearance": _appearance,
     "engine": _engine,
@@ -238,6 +267,7 @@ _BUILDERS = {
     "language": _language,
     "ai": _ai,
     "proxy": _proxy,
+    "bib": _bib,
 }
 
 

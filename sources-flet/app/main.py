@@ -357,13 +357,38 @@ def _picker_label(dialog_title: str) -> str:
     return title
 
 
+_FOCUS_DETACHED_MESSAGE = "Control must be added to the page first"
+
+
+def _focus_target_detached(target) -> bool:
+    """B-401：Flet 1.0.5 `Control.page` 沿父链找 Page，控件已离树时抛 RuntimeError。
+
+    没有 `page` 属性的测试替身无法预判，返回 False 交给 focus 调用本身判定。
+    """
+    try:
+        page = target.page
+    except AttributeError:
+        return False
+    except RuntimeError as exc:
+        return _FOCUS_DETACHED_MESSAGE in str(exc)
+    except Exception:  # noqa: BLE001 预判失败不阻断 focus
+        return False
+    return page is None
+
+
 async def _run_focus_safely(app, target, page_key: str = "") -> None:
-    """执行一次 focus；控件已离树/会话已断开时只记 marker，不抛未处理异常。"""
+    """执行一次 focus；控件已离树时静默跳过（B-401），真正意外异常仍记 marker。"""
+    if _focus_target_detached(target):
+        return
     try:
         result = target.focus()
         if hasattr(result, "__await__"):
             await result
-    except Exception as exc:  # noqa: BLE001 控件已销毁/会话关闭均属可恢复
+    except Exception as exc:  # noqa: BLE001
+        if (isinstance(exc, RuntimeError)
+                and _FOCUS_DETACHED_MESSAGE in str(exc)):
+            # 预判与 focus 之间控件被重建离树：可恢复的竞态，不当作错误。
+            return
         app.mark("nav_focus_error", page=page_key,
                  error=f"{type(exc).__name__}: {exc}")
 
