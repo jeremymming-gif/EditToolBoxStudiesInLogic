@@ -63,7 +63,7 @@ def _summary(page, key: str) -> str:
     if key == "bib":
         bibdb = store.get("bibdb", {}) or {}
         if "lookup_enabled" in bibdb:
-            return "默认查库已开启" if bool(bibdb["lookup_enabled"]) else "默认查库已关闭"
+            return "旧版核实查库已开启" if bool(bibdb["lookup_enabled"]) else "旧版核实查库已关闭"
         return "引用库稳定偏好"
     return "查看当前设置"
 

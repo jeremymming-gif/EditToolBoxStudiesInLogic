@@ -24,7 +24,7 @@ TITLE = "设置"
 ROLE = "readonly"
 
 LOOKUP_KEY = "bibdb.lookup_enabled"
-LOOKUP_HINT = "核实阶段命中本机已核实库时跳过重复检索。"
+LOOKUP_HINT = "供兼容旧版核实流程使用。普通初排与当前 AI 辅助初排均按各自流程查库。"
 
 
 def _sha8(sha: str) -> str:
@@ -376,8 +376,8 @@ class BibPrefsView:
             if self.receipt else None
         return ft.Column(spacing=0, controls=[
             C.section_label("引用库设置", t), C.hairline(t), *rows, lookup,
-            C.text("此偏好控制核实阶段的查库；普通初排现有的 reference.bib 自动回填仍会照常进行。"
-                   "R3 第一阶段按正文实际引用行准备任务书、不查库，回件后第二阶段再查库并比对。",
+            C.text("普通初排的 reference.bib 自动回填仍会照常进行。"
+                   "AI 辅助初排第一阶段按正文实际引用行准备任务书，不查库。回件后再查库并比对。",
                    t, "caption", t.palette.text_muted, max_lines=4),
             C.text("AI 辅助处理 Bib 的目标是所选独立 .bib 文件或工作副本；中央库入藏、治理和 Git 版本操作是另一条流程。",
                    t, "caption", t.palette.text_muted, max_lines=3),

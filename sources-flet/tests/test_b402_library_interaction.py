@@ -49,6 +49,8 @@ def test_lookup_setting_explains_existing_backfill_and_r3_sequence():
     tree = SETTINGS._bib(page)
     text = " ".join(_texts(tree))
 
+    assert "供兼容旧版核实流程使用" in text
+    assert "普通初排与当前 AI 辅助初排均按各自流程查库" in text
     assert "reference.bib 自动回填仍会照常进行" in text
     assert "第一阶段按正文实际引用行" in text
     assert "回件后再查库并比对" in text

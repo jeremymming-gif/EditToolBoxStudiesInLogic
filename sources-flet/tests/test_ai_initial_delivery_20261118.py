@@ -1128,3 +1128,23 @@ def test_initial_running_task_retains_window_with_feedback(monkeypatch, tmp_path
     App.on_window_event(state, SimpleNamespace(type=ft.WindowEventType.CLOSE))
     assert not state._close_requested
     assert "仍在运行" in view.page.app.toasts[-1]
+
+
+def test_lookup_preference_only_changes_legacy_verification_argv(monkeypatch):
+    """核对最终参数，避免把设置中的 no_bibdb 关键字误当成实际开关。"""
+    page = _single()
+    head = _fake_head(monkeypatch)
+    view = _aiw_view()
+    calls = []
+    for enabled in (True, False):
+        page.app.store.set("bibdb.lookup_enabled", enabled)
+        plain = _tail(page._build_call(), head)
+        initial = _tail(_build_ai_initial(page, view, "/tmp/task"), head)
+        calls.append((plain, initial))
+        assert "--no-bibdb" not in plain and "--no-bibdb" not in initial
+        assert "--verify-refs" not in plain and "--verify-plan" not in plain
+        kwargs = page.initial_ai_inputs()
+        assert kwargs.get("no_bibdb", False) is not enabled
+        legacy = _tail(EB.convert_call(**dict(kwargs, verify_refs=True)), head)
+        assert ("--no-bibdb" in legacy) is not enabled
+    assert calls[0] == calls[1]
