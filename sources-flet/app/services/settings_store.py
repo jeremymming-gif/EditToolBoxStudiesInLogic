@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 import errno
 import json
 import os
@@ -170,6 +171,57 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     return out
 
 
+# ── 「未保存的用户设置改动」判定（B-400） ──────────────────────────────────
+# 背景：`store.dirty` 是 R01 的 sticky 旗标（set/update_options/set_recent 一律置 True，
+# 只有 load/save 清 False），导航进设置页时 main.navigate() 写 last_route/last_page/nav_open
+# 就会把它点亮。设置页「立即保存」按钮要的是「用户可保存设置是否偏离上次落盘的值」，
+# 所以单独做：load()/save() 成功时抓一份**用户设置投影**快照，比较时剔除运行态/暂存键。
+# 说明：新增 store 写点时，若它只是自动/暂存状态（不进用户预期保存），把键加进这里。
+
+#: 整棵忽略的顶层键（自动/暂存写入；值为整块 dict 者连同子键一并忽略）。
+TRANSIENT_TOP_KEYS = frozenset({
+    # 导航/窗口几何/最近路径：main.navigate()、窗口事件、base_page.add_picker() 自动写
+    "last_page", "last_route", "nav_open", "window", "recent",
+    # 引用库视图/焦点/查询态：bib_host、bib_query、bib_overview、bib_dupes、bib_fieldfix 等
+    "bib_view", "bib_group_memory", "bib_focus_key", "bib_nav_origin",
+    "bib_query_mode", "bib_query_text", "bib_dupes_sel", "bib_dupes_sort",
+    "bib_fieldfix_registry", "bib_fieldfix_q",
+    # 引用库 AI 辅助的暂存任务/样式（bib_ai.* 全部）
+    "bib_ai",
+    # 单篇/整期页的运行态
+    "single_flow", "issue_state",
+    # 版本/缩放/时间戳元数据
+    "ui_scale_version", "updated_at", "version",
+    # `form.*` 整体是页面表单暂存（见下方白名单）；非 dict 的坏值也视为运行态
+    "form",
+})
+#: `form.*` 中属于**已落盘用户偏好**（关窗 save_settings 会写盘）的键：白名单放行。
+#: 缺键按界面默认值补齐比较 —— 把改过的偏好改回默认值（如 log_filter="all"）即回干净态。
+PERSISTED_FORM_DEFAULTS = {"log_filter": "all", "log_follow": True}
+#: `options.*` 中的自动/迁移标记键（整期清理预览等），不算用户改动。
+TRANSIENT_OPTION_KEYS = frozenset({"cleantemp_dry_run", "cleantemp_dry_run_migrated"})
+
+
+def _user_settings_view(data: dict) -> dict:
+    """用户可保存设置的规范化投影：剔除运行态/暂存键，供快照比较（纯函数）。"""
+    out: dict = {}
+    if not isinstance(data, dict):
+        return out
+    for key, value in data.items():
+        if key in TRANSIENT_TOP_KEYS:
+            continue
+        if key == "options" and isinstance(value, dict):
+            out[key] = {k: copy.deepcopy(v) for k, v in value.items()
+                        if k not in TRANSIENT_OPTION_KEYS}
+            continue
+        out[key] = copy.deepcopy(value)
+    form = data.get("form")
+    form = form if isinstance(form, dict) else {}
+    out["form"] = {name: copy.deepcopy(form.get(name, default))
+                   for name, default in PERSISTED_FORM_DEFAULTS.items()}
+    return out
+
+
 class SettingsStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path else settings_path()
@@ -178,6 +230,8 @@ class SettingsStore:
         self.exists = False
         #: 有未写盘的改动（R01：内存状态不得冒充已持久化）。
         self.dirty = False
+        #: 用户设置投影在上次 load()/save() 成功时的快照（B-400 按钮态判定）。
+        self._saved_snapshot: dict | None = _user_settings_view(self.data)
         #: 磁盘上 `flet.version` 的读数（None = 旧文件/缺键/坏文件）。
         self.file_version: int | None = None
         #: `current` / `legacy` / `older` / `future` / `missing` / `unreadable`。
@@ -232,6 +286,8 @@ class SettingsStore:
         open_state = self.data.get("nav_open")
         if not isinstance(open_state, dict):
             self.data["nav_open"] = {"page": "", "group": ""}
+        # B-400：加载后的用户设置投影就是「已保存」基线。
+        self._saved_snapshot = _user_settings_view(self.data)
         return self.data, self.exists
 
     def _read_version(self, section, unreadable: bool) -> None:
@@ -360,6 +416,8 @@ class SettingsStore:
         self.raw = payload
         self.exists = True
         self.dirty = False
+        # B-400：只有真的写盘成功才把「已保存」基线前移到当前用户设置。
+        self._saved_snapshot = _user_settings_view(self.data)
         self.last_save_error = ""
         self.file_version = SCHEMA_VERSION
         self.version_status = "current"
@@ -391,6 +449,17 @@ class SettingsStore:
 
     def mark_dirty(self) -> None:
         self.dirty = True
+
+    def has_unsaved_changes(self) -> bool:
+        """是否有「未保存的用户设置改动」（B-400 设置页按钮态的唯一事实来源）。
+
+        与 `dirty` 区分：`dirty` 是 R01 的 sticky 旗标（任何 set 都置 True）；这里按
+        「用户设置投影」与上次 load()/save() 成功时的快照比较 —— 运行态键被忽略、
+        改回原值即回干净态。尚未 load 且无快照时退回 `dirty`。
+        """
+        if self._saved_snapshot is None:
+            return bool(self.dirty)
+        return _user_settings_view(self.data) != self._saved_snapshot
 
     def get(self, dotted: str, default=None):
         node = self.data

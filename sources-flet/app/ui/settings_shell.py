@@ -743,7 +743,7 @@ def logs_card(page) -> ft.Control:
     )
     page.log_follow = C.switch(
         t, value=bool(page.app.store.get("form.log_follow", True)),
-        on_change=lambda e: page.app.store.set("form.log_follow", bool(e.control.value)),
+        on_change=lambda e: _set_log_follow(page, bool(e.control.value)),
     )
     page.log_meta = C.text("", t, "caption", t.palette.text_faint)
     page.log_list = ft.ListView(expand=True, spacing=t.px(1), auto_scroll=True,
@@ -775,9 +775,30 @@ def logs_card(page) -> ft.Control:
     return C.card(ft.Column(spacing=t.sp("1"), controls=controls), t)
 
 
+def _refresh_save_state(page) -> None:
+    """B-400：日志偏好（form.log_filter / form.log_follow）改动后刷新设置页保存按钮态。
+
+    设置页对象可能不在（离线/证据脚本用别的 page 替身）→ 静默跳过。
+    """
+    refresh = getattr(page, "_refresh_dirty_status", None)
+    if callable(refresh):
+        try:
+            refresh()
+        except Exception:  # noqa: BLE001 未挂载时刷新失败不得影响日志操作
+            pass
+
+
 def _set_filter(page, value) -> None:
     page.app.store.set("form.log_filter", str(value or "all"))
+    # B-400：日志级别是落盘用户偏好（白名单 form.log_filter），立即刷新「立即保存」按钮。
+    _refresh_save_state(page)
     render_logs(page)
+
+
+def _set_log_follow(page, value: bool) -> None:
+    page.app.store.set("form.log_follow", bool(value))
+    # B-400：自动跟随同样是落盘用户偏好（白名单 form.log_follow）。
+    _refresh_save_state(page)
 
 
 def _jump(page) -> None:

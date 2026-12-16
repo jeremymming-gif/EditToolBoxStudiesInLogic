@@ -4470,6 +4470,8 @@ class SettingsPage(BasePage):
         self._status_slot = ft.Container(visible=False)
         self._content_slot = ft.Container(expand=True)
         self._dirty_slot = ft.Container()
+        #: 「立即保存」主按钮引用（B-400：按其禁用态与文案同源刷新）。
+        self._save_button: ft.FilledButton | None = None
         self._active_view = ""
         self._update_check_status_text = "—"
 
@@ -4491,6 +4493,7 @@ class SettingsPage(BasePage):
 
         构建期快照会让「未保存改动」「设置文件」停在旧值：环境检查/保存后
         `store.dirty` 已经变了，界面却还写着「有」（P01-4.1-④）。
+        「未保存改动」行的判定与头部文案/按钮同源（`_has_unsaved_changes()`，B-400）。
         """
         engine = self.app.engine_status
         store = self.app.store
@@ -4501,8 +4504,11 @@ class SettingsPage(BasePage):
             ("问题", "；".join(engine.problems) if engine.problems else "无", False),
             ("设置文件", str(store.path), True),
             # P01 R01：有未写盘的改动时如实显示，不让内存状态冒充已持久化。
+            # B-400（CONCERN-1）：与头部文案/「立即保存」按钮同源——只认用户设置的
+            # 未保存改动；store.dirty 是 sticky 的运行态标记，导航进页就为 True，
+            # 不能拿它写这一行（否则导航后状态行说「有」、头部说「已保存」自相矛盾）。
             ("未保存改动", "有（保存后写入设置文件）"
-             if getattr(store, "dirty", False) else "无", False),
+             if self._has_unsaved_changes() else "无", False),
         ]
         # P01 R03/R07：高版本设置文件只读不改写，必须在页面上说清，不静默降级。
         unsupported = getattr(store, "unsupported_version", None)
@@ -4559,10 +4565,11 @@ class SettingsPage(BasePage):
             version.tooltip = self.app.app_version
 
     def _save_settings(self) -> None:
-        """「立即保存」：保存成功才刷新状态行（I-2）。"""
+        """「立即保存」：保存成功才刷新状态行（I-2）；成败都重算按钮态（B-400）。"""
         if self.app.save_settings(toast=True):
             self.refresh_status_rows()
-            self._refresh_dirty_status()
+        # B-400：成功后应回禁用；失败时用户改动仍在内存里 → 保持可用可重试。
+        self._refresh_dirty_status()
 
     def build(self) -> ft.Control:
         t = self.t
@@ -4585,22 +4592,43 @@ class SettingsPage(BasePage):
         self._engine_status_note = None
         self._about_version = None
         self._status_slot.content = status_rows
+        save_button = C.primary_button("立即保存", lambda e: self._save_settings(), t,
+                                       icon="SAVE_OUTLINED")
+        self._save_button = save_button
         header = C.page_header(
             "设置", "按类别查看与维护偏好。", t,
-            actions=[C.primary_button("立即保存", lambda e: self._save_settings(), t,
-                                      icon="SAVE_OUTLINED")],
+            actions=[save_button],
         )
         self._refresh_dirty_status()
         return C.page_body(header, self._status_slot, self._dirty_slot,
                            self._content_slot, t=t, gap=12, panel=True)
 
+    def _has_unsaved_changes(self) -> bool:
+        """按钮态/文案的唯一事实来源（B-400）：store 有值比较判定就用它，stub 退回 dirty。"""
+        store = getattr(self.app, "store", None)
+        checker = getattr(store, "has_unsaved_changes", None)
+        if callable(checker):
+            try:
+                return bool(checker())
+            except Exception:  # noqa: BLE001 判定失败时退回旧旗标，不让刷新炸壳
+                pass
+        return bool(getattr(store, "dirty", False))
+
     def _refresh_dirty_status(self) -> None:
         if self._dirty_slot is None:
             return
-        dirty = bool(getattr(self.app.store, "dirty", False))
+        dirty = self._has_unsaved_changes()
         self._dirty_slot.content = C.inline_note(
             "有未保存改动" if dirty else "所有设置已保存",
             self.t, "warn" if dirty else "ok")
+        button = getattr(self, "_save_button", None)
+        if button is not None:
+            # 干净态禁用（仍可见）；有未保存改动才可点。文案与按钮同源。
+            button.disabled = not dirty
+            try:
+                button.update()
+            except Exception:  # noqa: BLE001 未挂载/证据脚本：吞掉
+                pass
         try:
             self._dirty_slot.update()
         except Exception:  # noqa: BLE001
@@ -4704,6 +4732,8 @@ class SettingsPage(BasePage):
             if warn_ctl is not None:
                 # R1：填成 bib_db 子目录时给提示，但**不阻断保存**（用户可能先填后建）。
                 _sync_warning(warn_ctl, text)
+            # B-400：手输/清空路径后立即重算「立即保存」按钮态（改回原值也回禁用）。
+            self._refresh_dirty_status()
             self.app.mark("path_change", key=key, typed=True)
 
         control = C.path_picker(label, value, hint, self.t, required=False, on_change=_typed,

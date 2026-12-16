@@ -779,6 +779,15 @@ class AiSettings:
         # Flet 传 Event，必须取 e.control.value；只进内存（不落盘），等 on_blur/「立即保存」再写文件。
         value = self._event_text(e)
         self.app.store.set("ai.key", value)
+        # B-400：ai.key 是用户设置，输入即让设置页「立即保存」变可用（无需等失焦）。
+        pages = getattr(self.app, "pages", None)
+        settings_page = pages.get("settings") if isinstance(pages, dict) else None
+        refresh = getattr(settings_page, "_refresh_dirty_status", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:  # noqa: BLE001 页面未挂载时不影响输入
+                pass
         if self._key_label is not None:
             self._key_label.value = AI.mask_key(value)
             self._safe_update(self._key_label)

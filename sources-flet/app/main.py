@@ -368,6 +368,22 @@ async def _run_focus_safely(app, target, page_key: str = "") -> None:
                  error=f"{type(exc).__name__}: {exc}")
 
 
+def _refresh_settings_page_dirty(app) -> None:
+    """B-400：persist() 成败后刷新设置页「立即保存」按钮态（页面存在才刷）。
+
+    模块级函数（不是 App 方法）：`App.persist(fake_self)` 的测试替身没有完整 App 属性，
+    这里只用 `getattr(app, "pages", None)`，缺页面/缺方法一律静默跳过。
+    """
+    pages = getattr(app, "pages", None)
+    page = pages.get("settings") if isinstance(pages, dict) else None
+    refresh = getattr(page, "_refresh_dirty_status", None)
+    if callable(refresh):
+        try:
+            refresh()
+        except Exception:  # noqa: BLE001 页面未挂载/测试替身：不影响保存结果
+            pass
+
+
 class App:
 
     def __init__(self, page: ft.Page) -> None:
@@ -2290,6 +2306,7 @@ class App:
             reason = exc.strerror or str(exc)
             self.mark("settings_save_error", error=reason, version=exc.version)
             self.toast(f"设置未保存：{reason}")
+            _refresh_settings_page_dirty(self)
             return False
         except OSError as exc:
             # 批 109 Wave 0 / S5：保存失败不再静默——给出可读原因（磁盘/权限），
@@ -2297,7 +2314,10 @@ class App:
             self.mark("settings_save_error", error=str(exc))
             reason = exc.strerror or str(exc) or "未知错误"
             self.toast(f"设置保存失败：{reason}（设置未写入，请检查磁盘空间）")
+            _refresh_settings_page_dirty(self)
             return False
+        # B-400：写盘成功后用户设置基线前移 → 按钮回禁用、文案回「所有设置已保存」。
+        _refresh_settings_page_dirty(self)
         return True
 
     def save_settings(self, toast: bool = False) -> bool:
