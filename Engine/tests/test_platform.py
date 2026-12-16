@@ -1285,7 +1285,7 @@ if _IA_MAP_SRC.is_file():
 
     # 批 114 起旧页签集合不再维护 LEGACY_TAB_ORDER（页面/视图全部迁入左侧导航），
     # 契约改为：迁移表 15 行仍在、旧页不重复、新页只落在 4 个一级页面里。
-    _PAGE_SET = {"单篇稿件", "整期装配", "引用库", "设置"}
+    _PAGE_SET = {"初排转换", "整期装配", "引用库", "设置"}
     check("(n1) 迁移表完整：`IA_MAP` 15 行、old_page 无重复、new_page ⊆ 4 个一级页面"
           "（少一行 = 某个旧页的功能没人接；多一行 = 迁移表写了不存在的页）",
           len(_old_pages) == 15 and len(set(_old_pages)) == 15
@@ -1337,7 +1337,7 @@ if _IA_MAP_SRC.is_file():
                             if isinstance(t, _ast.Name) and t.id == "ISSUE_ROUTE_STEPS"), None)
         if _target is not None and _target.id == "ISSUE_ROUTE_STEPS":
             _issue_steps = [s["key"] for s in _ast.literal_eval(_node.value)]
-    _expected_single = {"convert", "proofcheck"}
+    _expected_single = ["convert"]
     _expected_issue_steps = ["infocheck", "toc", "order", "refresh", "merge",
                              "cleantemp", "dirpush"]
     _orphan = sorted(set(_new_pages) - set(_parent_labels))
@@ -1366,12 +1366,13 @@ if _IA_MAP_SRC.is_file():
 
     # 批 116 ISSUE4 → D7：整期（6 步 4 视图）扩为 7 步 6 页签，
     # 新增 order（排序与改名）与 refresh（刷新页码），compileall/produce 只作旧别名。
-    check("(n3) NAV_TREE 树完整性：6 个父项、单篇 2 视图、整期叶子（7 步走 ISSUE_ROUTE_STEPS）、"
+    check("(n3) NAV_TREE 树完整性：6 个父项、初排转换唯一视图、整期叶子（7 步走 ISSUE_ROUTE_STEPS）、"
           "引用库叶子化（10 条 route views；设置 route_only）+ 页内 3 组 9 叶、"
           "整期 6 个页内视图覆盖 7 步、route 唯一、且 `IA_MAP.new_page` 都能落到某个父项"
           "（导航改结构必须同步这张表；批 116 NAV-B/BIB-NAV2/ISSUE4 改结构时同步改本断言）",
           _parent_keys == ["home", "single", "issue", "bib", "settings", "help"]
-          and set(_single) == _expected_single
+          and _single == _expected_single and _by_key["single"].get("default") == "convert"
+          and _by_key["single"].get("label") == "初排转换"
           and not _issue_entry.get("views") and not _issue_entry.get("groups")
           and _issue_steps == _expected_issue_steps
           and not _by_key.get("bib", {}).get("groups")

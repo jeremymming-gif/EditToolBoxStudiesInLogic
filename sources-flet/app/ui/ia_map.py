@@ -6,20 +6,20 @@
 - 对等矩阵：C:\\slcn-work\\b304-2026-10-31\\evidence\\s2\\parity-matrix.md（15/15 PASS）。
 
 新 IA（3 组：工作区 / 引用库 / 系统；侧栏只放目的地，二级视图/步骤进页内）：
-  工作区 · 工作台 / 单篇稿件 / 整期装配（三叶平铺；单篇 2 步为页内 chip，
+  工作区 · 工作台 / 初排转换 / 整期装配（三叶平铺；单篇直达初排，
            整期 6 个页签在页内 chip）
   引用库 · 侧栏一个叶子；页内二级导航 = 3 组（查阅 / 采录 / 治理）+ 9 个 chip
   系统   · 设置 / 帮助与关于
 
 批 116 BIB-NAV2（用户拍板方案 A）：引用库侧栏叶子化，9 个子视图移入页内顶部 chip 导航
 （`BIB_INPAGE_GROUPS`）；工作区/系统保持扁平。侧栏不再出现组 caption 与 9 个子行。
-批 116 NAV-B：单篇的两个视图只作为页内 chip（`single:convert` / `single:proofcheck` 仍是路由）。
+`single:convert` 为唯一单篇视图；旧 `single:proofcheck` 仅导航至初排。
 批 115 D1-115-31/32（IA-B）：引用库设置不再占侧栏组，入口移到页头齿轮；
 `bib:settings` 仍是可深链路由（⌘K/搜索直达），只在 NAV_TREE 的 `views` 中保留。
 
 「取长补短」的两条关键取舍（详见 p1-design.md）：
 1. 「参考文献规范化」随 GUI-06 纯迁到「引用库 → AI 辅助处理 Bib」，与「入藏」同组（采录，
-   内部键 `normalize` 保留）：它核实并改写你选定的 .bib，不改中央库；「单篇稿件」页只留
+   内部键 `normalize` 保留）：它核实并改写你选定的 .bib，不改中央库；「初排转换」页只留
    「去引用库 → AI 辅助处理 Bib」跳转，不再有第三步骤。
 2. 「整期装配」批 114 曾把 6 个步骤全部挂到侧栏；批 115（D1-115-26）起改为一个**单页工作台**：
    侧栏只留「整期装配」叶子；批 118（D7）起页内是 6 个页签（排序与改名 / 生成目录 /
@@ -378,8 +378,8 @@ def route_labels(route: str | None) -> dict:
 
 
 IA_MAP: list[dict] = [
-    {"idx": 0, "old_page": "初排转换", "old_group": "单篇稿件", "new_page": "单篇稿件",
-     "new_view": "步骤「初排转换」", "component": "PathPicker + OptionRow×4 + 运行按钮 + LogConsole",
+    {"idx": 0, "old_page": "初排转换", "old_group": "单篇稿件", "new_page": "初排转换",
+     "new_view": "初排转换", "component": "源稿与输出、预演、转换、AI 工作区与结果",
      "action": "convert（P2 接 Engine/convert.py）", "first_batch": "骨架已实现（模拟运行）"},
     {"idx": 1, "old_page": "参考文献规范化", "old_group": "引用库", "new_page": "引用库",
      "new_view": "视图「AI 辅助处理 Bib」（采录组）", "component": "PathPicker + OptionRow + 运行按钮 + LogConsole",
@@ -387,9 +387,9 @@ IA_MAP: list[dict] = [
     {"idx": 2, "old_page": "合并文件", "old_group": "整期装配", "new_page": "整期装配",
      "new_view": "步骤 4「合并文件」", "component": "步骤行 + 状态徽标 + 运行按钮",
      "action": "merge（P2 接 Engine/mergepdf.py）", "first_batch": "骨架已实现（模拟运行）"},
-    {"idx": 3, "old_page": "一校核查", "old_group": "单篇稿件", "new_page": "单篇稿件",
-     "new_view": "步骤「一校核查」", "component": "PathPicker + 语种下拉 + --fix 开关 + 计数卡/规则表 + 打开报告",
-     "action": "proofcheck（Engine/proofcheck.py；报告 md 摘要 + 契约行计数）", "first_batch": "已实装（W2b）"},
+    {"idx": 3, "old_page": "一校核查", "old_group": "单篇稿件", "new_page": "初排转换",
+     "new_view": "旧地址仅导航至初排转换", "component": "不启动转换或核查",
+     "action": "独立核查仅保留 Engine/proofcheck.py CLI", "first_batch": "已实装（W2b）"},
     {"idx": 4, "old_page": "检查tex信息", "old_group": "整期装配", "new_page": "整期装配",
      "new_view": "步骤 1「检查tex信息」", "component": "期目录 PathPicker + 单步运行 + 10 列结果表 + 摘要/打开报告",
      "action": "infocheck（Engine/infocheck.py --preview JSON）", "first_batch": "已实装（W2b）"},
@@ -476,7 +476,7 @@ def stats() -> dict:
         if row["first_batch"].startswith(("骨架已实现", "已实装"))
     )
     # IA_MAP idx1 从「单篇稿件」迁到「引用库 → AI 辅助处理 Bib」（采录组）后，new_pages 仍是 4 个：
-    # 单篇稿件 / 整期装配 / 引用库 / 设置；15 个旧页的映射总数不变。
+    # 初排转换 / 整期装配 / 引用库 / 设置；15 个旧页的映射总数不变。
     pages = sorted({row["new_page"] for row in IA_MAP})
     p3_done = sum(1 for row in IA_MAP if row.get("p3_status") == "done")
     p3_readonly = sum(1 for row in IA_MAP if row.get("p3_status") == "readonly")

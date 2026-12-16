@@ -1,18 +1,12 @@
 #!/usr/bin/env python3
 """SLCN 稿件转换器 · 正式命令行入口。
 
-与 run_poc.py / corpus.py 的区别
---------------------------------
-那两者是**测试台**，会自动扫描 original/ 去找源文件——那对回归测试是必要的。
-本脚本是**给编辑用的正式工具**，按用户要求：
-
-  1. **源文件必须由用户显式提供**（--source），不做任何自动发现，也不默认填充。
-     找不到、读不出作者时**直接报错**，把选择权交回用户，绝不猜。
+  1. 使用 --source 显式指定源文件。找不到、读不出作者时直接报错，不自动选稿。
   2. **输出目录按规范命名**：作者「李雷」→ 生成 `Lei_Li/Lei_Li.tex`
      （多作者只取第一个）。见 slcn/naming.py。
 
-     同时建立 `Lei_Li/original/` 并把源稿归档进去，命名与往期各期一致
-     （实测全库 92 篇文章都用 `original/`）。可用 --no-original 关闭。
+     同时建立 `Lei_Li/original/` 并把源稿归档进去，命名与往期各期一致。
+     可用 --no-original 关闭。
 
      本工具**只负责初排环节**，因此目录名**不带序号前缀**。按编辑部流程，
      序号（如 `10 Lei_Li` 的 `10`）是在三校 / 蓝样校对阶段、文章目录顺序
@@ -69,22 +63,10 @@ from slcn.convert_bib import (  # noqa: E402
 )
 
 
-def _desktop_result(stage, **fields):
-    """可选的单次桌面回执。默认 CLI 不增加任何输出，保留 stdout 末行。"""
-    token = os.environ.get("SLCN_CONVERT_RECEIPT", "")
-    if len(token) != 32 or not token.isalnum():
-        return
-    import json
-    try:
-        print(f"SLCN-CONVERT/{token} " + json.dumps(dict(stage=stage, **fields)),
-              file=sys.stderr, flush=True)
-    except (ValueError, TypeError, OSError):
-        pass  # 附加显示信息不应改变转换结果
-
-
 def main() -> int:
     # 第 86 条：Windows 的 stdout 默认是控制台代码页（cp936），中文日志会被管道接走后
     # 乱码甚至 UnicodeEncodeError 崩在半路。这里**第一步**就切到 UTF-8（mac 上是空操作）。
+    from slcn import convert_receipt as receipt
     _plat.utf8_stdio()
     if "--ai-workflow" in sys.argv[1:]:  # §8 的 7 个操作：独立子命令，先于 --source 必填校验
         from slcn import ai_workflow_cli as _awc  # noqa: PLC0415 — 只在这个分支才导入
@@ -429,7 +411,7 @@ def main() -> int:
             source_desc=os.path.basename(source),
         )
     except N.AuthorNameError as e:
-        _desktop_result("name")
+        receipt.report("name")
         die(str(e))
     print(f"第一作者  {author or '（未从源读到）'}  ← {author_why or '用户指定'}")
     print(f"输出名    {name}  ← {name_why}")
@@ -694,16 +676,9 @@ def main() -> int:
         from slcn.compilefix.l1 import maybe_staged_repair
         ok, info, repair_capture = maybe_staged_repair(ok, info, out_dir, stem, source=source, capture=repair_capture, enabled=getattr(args, "compile_multiround", True) and not args.coop_taskbook_only)
         if ok:
-            compiled_pdf = os.path.abspath(info)
+            compiled_pdf = info
             repaired = not succeeded_before_staging or bool(repair_capture and repair_capture.get("l1_repaired"))
-            size = os.path.getsize(info) // 1024
-            print(f"   ✅ {os.path.basename(info)}（{size} KB）")
-            n_pages = pdf_page_count(info)
-            if n_pages:
-                if args.pages:
-                    print(f"   PDF 共 {n_pages} 页（--pages 给的是 {args.pages}）")
-                else:
-                    print(f"   PDF 共 {n_pages} 页 → 补 --pages <首页>-<末页> 可自动填好页眉与页数")
+            receipt.print_pdf_summary(info, args.pages, pdf_page_count)
         else:
             print(f"   ❌ 编译未通过：{info}")
             print("      产物 .tex 已保留，可人工排查后重编。")
@@ -759,21 +734,14 @@ def main() -> int:
     if args.clean:
         print("   已清理编译中间文件；.log 按 EditToolBox 惯例保留，便于排查问题。")
     print("═" * 74)
-    if os.environ.get("SLCN_CONVERT_RECEIPT") and not (args.verify_refs or args.verify_plan or _ai_mode.get("ai_mode")):
-        _desktop_result(
-            "compile_failed" if compile_failed else "generated",
-            directory=os.path.abspath(out_dir), tex=os.path.abspath(res.tex_path), pdf=compiled_pdf,
-            compiled=bool(args.compile), repaired=repaired,
-            unrecognized=[label for label, _ in res.undetected_fields],
-            warnings=len(res.warnings), fixes=sum(res.rule_hits.values()),
-            applied=len(bibdb_info.get("applied") or ()) if bibdb_info.get("done") else None,
-        )
+    if not (args.verify_refs or args.verify_plan or _ai_mode.get("ai_mode")):
+        receipt.report("compile_failed" if compile_failed else "generated", result=res,
+                       directory=out_dir, pdf=compiled_pdf, compiled=args.compile,
+                       repaired=repaired, bibdb=bibdb_info)
     # 契约行必须是 stdout 的最后一行（INVARIANTS 三.3）。
     print(f"完成。产物目录：{out_dir}")
     if compile_failed:
         # 编译失败在 stderr 报告并退出 2，stdout 保持契约末行。
-        # 外壳仅将退出 0 判作完成。
-        # 消息按 die() 的口径走 stderr。
         print(f"\n❌ 转换已完成，但 ⑨ 编译未通过（退出码 2）：{compile_failed}", file=sys.stderr)
         return 2
     return 0
