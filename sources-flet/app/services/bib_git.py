@@ -41,7 +41,7 @@ WRITE_TIMEOUT = 30.0
 PUSH_TIMEOUT = 60.0
 
 IDENTITY_ERROR = ("git 未配置 user.name/email：已写库，"
-                  "未生成提交；配置好后再写库即可补上。")
+                  "未生成提交；配置好后可在版本与同步页手动提交。")
 
 
 # ── 路径发现 ────────────────────────────────────────────────────────────
@@ -157,13 +157,13 @@ def locate_repo(db: str) -> dict:
         return {"ok": False, "error": f"引用库文件不存在：{db_abs}"}
     git = find_git()
     if not git:
-        return {"ok": False, "error": "找不到 git：已写库，未生成提交。"}
+        return {"ok": False, "error": "找不到 git：无法读取版本状态或生成提交。"}
     directory = os.path.dirname(db_abs) or os.curdir
     code, out, err = _run(git, ["rev-parse", "--show-toplevel"], cwd=directory)
     if code != 0:
         return {"ok": False,
-                "error": ("引用库不在 git 仓库内：已写库，"
-                          "未生成提交。" + (" " + _one_line(err) if err else ""))}
+                "error": ("引用库不在 git 仓库内：无法读取版本状态或生成提交。"
+                          + (" " + _one_line(err) if err else ""))}
     repo_root = os.path.realpath(os.path.abspath(out.strip()))
     if not repo_root or not os.path.isdir(repo_root):
         return {"ok": False, "error": f"git 返回的仓库根目录不可用：{_one_line(out)}"}

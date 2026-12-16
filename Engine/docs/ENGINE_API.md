@@ -201,6 +201,8 @@ CLI 全兼容；「文献回读校验」页（第 62 批页顶标题「回读/�
 非空且 `.blg` 无 ERROR，否则按「编译未通过」exit 2（stderr 带 `.blg` 的 ERROR 行）；
 无 cite（无 `.bcf`）稿仍容忍非零退出码，照旧出稿（不误伤无参考文献稿）。
 
+**桌面普通初排回执（可选）**：外壳为每次普通转换单独设置 `SLCN_CONVERT_RECEIPT`（32 位随机十六进制串），引擎向 stderr 写一行 `SLCN-CONVERT/<串> <JSON>`。`stage` 为 `name`（命名失败）、`generated`（退出 0）或 `compile_failed`（已转换、编译失败、退出 2）。后两者含 `directory`、`tex`、`pdf`（只含本轮成功编译的正文，否则空串）、`compiled`（请求编译）、`repaired`、`unrecognized`、`warnings`、`fixes`（规则命中数）、`applied`（引用库回填数或 null）。取消、没有有效回执或路径不符时不得凭目录中旧 PDF 或退出码推断本轮编译结果。默认 CLI 输出及退出码不变。
+
 **biber 排序 locale 守卫（B-377 R02，判据在 `slcn/sortlocale.py`）**：`--compile` 的第 2 步仍是
 `biber -l=zh_pinyin`（`compileall.py` 共用同一个 `compile_pdf`）。判定逻辑外提为独立模块
 `slcn/sortlocale.py`（`blg_locale_verdict()` 五态判定 + `guard_after_biber()` 删 PDF/返回错误文案；

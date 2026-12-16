@@ -92,12 +92,12 @@ def test_nav_tree_has_three_sections_and_six_parents() -> None:
     assert groups == ["工作区", "引用库", "系统"]
     parents = [(entry["key"], entry["label"])
                for section in IA.NAV_TREE for entry in section["entries"]]
-    assert parents == [("home", "工作台"), ("single", "单篇稿件"), ("issue", "整期装配"),
+    assert parents == [("home", "工作台"), ("single", "初排转换"), ("issue", "整期装配"),
                        ("bib", "引用库"), ("settings", "设置"), ("help", "帮助与关于")]
 
 
 def test_nav_tree_views_and_bib_groups_are_three_level() -> None:
-    assert [view["key"] for view in IA.nav_views("single")] == ["convert", "proofcheck"]
+    assert [view["key"] for view in IA.nav_views("single")] == ["convert"]
     # 批 115 D1-115-26：整期装配侧栏叶子化，6 步只在页内步骤栏（不再是子项）。
     assert IA.nav_views("issue") == []
     assert IA.issue_step_keys() == ["infocheck", "toc", "order", "refresh", "merge", "cleantemp", "dirpush"]
@@ -135,7 +135,7 @@ def test_all_routes_cover_parent_defaults_and_children() -> None:
 
 
 @pytest.mark.parametrize("route, expected", [
-    ("single:proofcheck", ("single", "proofcheck")),
+    ("single:proofcheck", ("single", "convert")),
     ("issue:toc", ("issue", "toc")),
     ("bib:edit", ("bib", "edit")),
     # 批 115 D1-115-26：裸 issue 与旧 issue:overview 静态回落到默认步。
@@ -163,8 +163,8 @@ def test_route_labels_give_breadcrumb_and_child_title() -> None:
     settings = IA.route_labels("bib:settings")
     assert settings["crumb"] == "引用库 / 设置" and settings["group"] == ""
     single = IA.route_labels("single:proofcheck")
-    assert single["crumb"] == "单篇稿件 / 一校核查"
-    assert single["title"] == "一校核查"
+    assert single["crumb"] == "初排转换"
+    assert single["title"] == "初排转换"
     # 批 115 D1-115-26：整期没有总览屏，静态默认步也要带步骤名（不再只显示父页名）。
     issue = IA.route_labels("issue")
     assert issue["view"] == "infocheck"
@@ -337,16 +337,17 @@ def test_settings_bad_route_migrates_once(tmp_path) -> None:
                                          "single_flow": "proofcheck"}}),
                     encoding="utf-8")
     data, _ = SS.SettingsStore(path).load()
-    assert data["last_route"] == "single:proofcheck"
+    assert data["last_route"] == "single:convert"
 
 
 # ── E. 页面侧：activate / 页头 / 进度带 ────────────────────────────────────
-def test_single_page_activate_switches_flow_with_page_chips() -> None:
+def test_single_page_activate_safely_redirects_legacy_proofcheck() -> None:
     page = object.__new__(P.SinglePage)
     app = FakeApp()
     page.app = app
     page.flow_key = "convert"
-    page._flow_box = ft.Column()
+    retained = ft.Text("retained form")
+    page._flow_box = ft.Column(controls=[retained])
     page._result = type("_Result", (), {"reset": lambda self: None})()
     page._ai = None
     page._crumb = ft.Text("单篇稿件")
@@ -358,19 +359,13 @@ def test_single_page_activate_switches_flow_with_page_chips() -> None:
     page._safe_update = lambda *controls: None
     page.mark = lambda event, **fields: app.marks.append((event, fields))
     P.SinglePage.activate(page, "proofcheck", source="test")
-    assert page.flow_key == "proofcheck"
-    assert app.store.get("single_flow") == "proofcheck"
-    assert page._flow_box.controls[0].value == "proofcheck"
-    # 批 119：单篇不再有侧栏子项，convert/proofcheck 变成页内 28 高 chip，
-    # 与整期/引用库共用 C.page_nav（选中态统一 nav_sel）。
-    assert [chip.content.value for chip in page._flow_chips] == [
-        "初排转换", "一校核查"]
-    assert page._flow_chips[0].bgcolor is None
-    assert page._flow_chips[1].bgcolor == app.t.palette.nav_sel
+    assert page.flow_key == "convert"
+    assert app.store.get("single_flow") in (None, "convert")
+    assert page._flow_box.controls == [retained]
+    # activate 只归一流程状态并保留已建控件，不重建初排表单。
     build_src = inspect.getsource(P.SinglePage.build)
-    assert "_build_flow_chips()" in build_src
-    assert "C.chip(" not in build_src  # nav chip 只在共享 helper 里构建
-    assert "C.page_nav(" in inspect.getsource(P.SinglePage._build_flow_chips)
+    assert "_flow_box.controls = [self._flow_builder(self.flow_key)()]" in build_src
+    assert "_build_flow_chips" not in build_src
     assert "_sync_header()" in build_src
     assert "_child_title" in build_src and "_flow_desc" in build_src
     assert "_crumb" not in build_src
@@ -462,10 +457,10 @@ def test_search_index_lists_parents_and_children_with_routes() -> None:
     pages = [entry for entry in entries if entry.kind == "page"]
     # 父项 6 + 单篇 2 + 整期 0 + 引用库 10 + 设置详情 10（含 settings:bib）；
     # 设置父项仍只在侧栏出现一次，十个详情经搜索可直达。
-    assert len(pages) == 6 + 2 + 0 + 10 + 10
+    assert len(pages) == 6 + 1 + 0 + 10 + 10
     actions = {entry.action for entry in pages}
     assert "goto:single" in actions
-    assert "goto:single:proofcheck" in actions
+    assert "goto:single:proofcheck" not in actions
     assert "goto:issue" in actions
     assert "goto:issue:toc" not in actions  # 步骤不再是页面子项
     assert "goto:issue:overview" not in actions  # 也没有「流水线总览」第二入口

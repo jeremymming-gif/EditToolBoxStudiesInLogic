@@ -300,16 +300,15 @@ def test_missing_and_warnings_are_shown_with_warn_color(tmp_path, monkeypatch) -
     nodes = _text_nodes(page._merge_result())
     texts = [str(node.value) for node in nodes]
     warn = page.t.palette.warn
-    muted = page.t.palette.text_muted
-    assert any("合并完成 · 5 页" in text for text in texts)
+    assert any("合并文件已生成 · 5 页" in text and "整期未齐备" in text for text in texts)
     assert any("缺 2 篇：01_a.pdf、02_b.pdf" in text for text in texts)
     assert any("warning 2 条" in text for text in texts)
     assert any("· 第 3 篇页数为 0" in text for text in texts)
     for keyword in ("缺 2 篇", "warning 2 条", "· 第 3 篇页数为 0", "· 封面缺页"):
         node = next(node for node in nodes if keyword in str(node.value))
         assert node.color == warn, f"{keyword} 应使用 warn 色，实际 {node.color}"
-    success = next(node for node in nodes if "合并完成 · 5 页" in str(node.value))
-    assert success.color == muted
+    partial = next(node for node in nodes if "整期未齐备" in str(node.value))
+    assert partial.color == warn and not any("合并完成" in text for text in texts)
 
 
 def test_rc1_says_manual_check_and_never_merge_complete(tmp_path, monkeypatch) -> None:

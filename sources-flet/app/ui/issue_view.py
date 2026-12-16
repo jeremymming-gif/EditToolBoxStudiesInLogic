@@ -531,22 +531,25 @@ def _merge_result(self) -> ft.Control:
         pages = int(info.get("pages") or 0)
     except (TypeError, ValueError):
         pages = 0
+    try:
+        missing = int(info.get("missing") or 0)
+    except (TypeError, ValueError):
+        missing = 0
     path = str(info.get("path") or "")
     if pages <= 0:
         return self._merge_shell([
-            C.inline_note("没有可合并的 PDF：先完成编译，或用「先检查」"
-                          "确认期目录里的 PDF 是否可读。", t, "warn"),
+            C.inline_note("当前没有可读的篇目 PDF。合并可按现有文件继续并生成 PDF，"
+                          "但该文件不代表整期齐备；请先在「刷新页码」编译，再核对缺篇提示。",
+                          t, "warn"),
         ], path=path)
     # R04：只有 rc=0 才能说「合并完成」；rc=1 显示「需人工核对」。
     rows: list = []
     if run.get("code") == 1:
         rows.append((f"需人工核对 · {pages} 页", "warn"))
+    elif missing:
+        rows.append((f"合并文件已生成 · {pages} 页；缺 {missing} 篇，整期未齐备", "warn"))
     else:
         rows.append((f"合并完成 · {pages} 页", ""))
-    try:
-        missing = int(info.get("missing") or 0)
-    except (TypeError, ValueError):
-        missing = 0
     if missing:
         rows.append((f"缺 {missing} 篇：{info.get('names', '')}", "warn"))
     # P04-O2：引擎的 ⚠️ 会在文本开头留下 U+FE0F，渲染前统一清掉。
@@ -608,7 +611,8 @@ def _merge_previous_card(self, run: dict) -> ft.Control:
             ("本次没有重新合并；旧路径没有改写。", ""),
         ]))
     return self._empty_result("还没有运行记录。",
-                              "第 5 步还没跑 —— 先在「刷新页码」编译，合并才不会缺篇。")
+                              "先在「刷新页码」编译并核对范围；合并可能跳过缺失 PDF，"
+                              "生成文件不等于整期材料齐备。")
 
 
 def _prep_card(self) -> ft.Control:

@@ -63,10 +63,13 @@ def _build(app=None):
     return page, root
 
 
-def _install_run(monkeypatch, page, code):
+def _install_run(monkeypatch, page, code, receipt=None):
     async def fake_run_call(call, *, on_line=None, on_proc=None, api=None,
                             notes="", stdin_text=None, **kwargs):
         page.app.last_line = ""
+        if receipt and call.receipt_token:
+            import json
+            on_line(f"SLCN-CONVERT/{call.receipt_token} " + json.dumps(receipt))
         return code
 
     monkeypatch.setattr(EB, "run_call", fake_run_call)
@@ -99,13 +102,13 @@ def test_plain_compile_fix_entry_absent_before_failure():
 
 
 # ── RED 2：普通转换退出码 2 才出现；成功不出现 ──────────────────────────
-def test_plain_convert_rc2_reveals_entry(monkeypatch):
+def test_plain_convert_rc2_without_evidence_hides_entry(monkeypatch):
     page, _root = _build()
-    _install_run(monkeypatch, page, 2)
+    _install_run(monkeypatch, page, 2, {"stage": "compile_failed", "directory": "/tmp", "tex": "/tmp/nonexistent-b402.tex", "pdf": "", "repaired": False, "unrecognized": [], "warnings": 0, "fixes": 0})
     asyncio.run(page._run(page._build_call()))
-    assert page._plain_compile_failed is True
-    assert page._plain_fix_row.visible is True
-    assert page._plain_fix_row.controls
+    assert page._plain_compile_failed is False
+    assert page._plain_fix_row.visible is False
+    assert page._plain_fix_row.controls == []
 
 
 def test_plain_convert_rc0_keeps_entry_hidden(monkeypatch):
@@ -165,3 +168,18 @@ def test_help_content_points_to_real_entry_and_settings():
     assert "设置 → AI 与模型" in entry[1], entry[1]
     assert "AI 辅助初排" in entry[1], entry[1]
     assert "页下方 AI 面板" not in entry[1], entry[1]
+
+
+def test_plain_compile_failure_reveals_entry_only_with_current_tex(tmp_path, monkeypatch):
+    page, _ = _build()
+    page.set_field("single_out", str(tmp_path))
+    directory = tmp_path / "sample"
+    directory.mkdir()
+    tex = directory / "sample.tex"
+    tex.write_text("test")
+    tex.with_suffix(".pdf").write_bytes(b"stale")
+    _install_run(monkeypatch, page, 2, {"stage": "compile_failed", "compiled": True,
+                 "directory": str(directory), "tex": str(tex), "pdf": ""})
+    asyncio.run(page._run(page._build_call()))
+    assert page._plain_compile_failed and page._plain_fix_row.visible
+    assert page._plain_fix_row.controls and page._open_tex.visible and not page._open_pdf.visible

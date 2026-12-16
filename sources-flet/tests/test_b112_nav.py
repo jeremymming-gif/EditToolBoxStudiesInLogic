@@ -115,18 +115,16 @@ def test_switch_is_legacy_alias_for_set_view() -> None:
 def test_single_switch_persists_flow() -> None:
     source = inspect.getsource(P.SinglePage._switch_flow)
     assert "navigate(f\"single:{key}\"" in source
-    assert "self.activate(key, source=" in source
     activate = inspect.getsource(P.SinglePage.activate)
     assert 'store.set("single_flow"' in activate
-    assert "_flow_builder(view)" in activate
+    assert "保留已挂载表单与本轮结果" in activate
+    assert "_flow_builder" not in activate
 
 
 def test_single_build_restores_flow_not_hardcoded_convert() -> None:
     source = inspect.getsource(P.SinglePage.build)
-    assert "self._flow_builder(self.flow_key)()" in source
-    assert "[self._build_convert()]" not in source
-    # 批 116 NAV-B：单篇步骤改成页内 chip，由 helper 构建（build 里不写 C.chip）。
-    assert "_build_flow_chips()" in source
+    assert "self._flow_box.controls = [self._flow_builder(self.flow_key)()]" in source
+    assert "_build_flow_chips" not in source
 
 
 def test_rebuild_shell_calls_on_show_on_new_instance() -> None:
@@ -145,13 +143,13 @@ def test_after_boot_has_p2_bib_view_hook() -> None:
 
 
 def test_bib_and_issue_build_keep_chips_out_single_uses_flow_chip_row() -> None:
-    # 批 116 NAV-B：只有单篇的步骤 chip 合法（页内导航）；引用库/整期仍不建 chip。
+    # 单篇没有独立步骤 chips；Bib/issue 的既有页内导航仍按各自结构维护。
     bib_build = inspect.getsource(P.BibPage.build)
     assert "_sync_header()" in bib_build
     assert "C.chip(" not in bib_build
     assert "_chips_row" not in bib_build
     single_build = inspect.getsource(P.SinglePage.build)
-    assert "_build_flow_chips()" in single_build
+    assert "_build_flow_chips()" not in single_build
     issue_build = inspect.getsource(P.IssuePage.build)
     assert "_step_row(" not in issue_build  # 步骤卡列表已删，改导航子页
 
@@ -225,7 +223,7 @@ def _make_single(data: dict | None = None) -> tuple[P.SinglePage, FakeApp]:
 
 def test_single_flow_restored_from_store() -> None:
     page, _ = _make_single({"single_flow": "proofcheck"})
-    assert page.flow_key == "proofcheck"
+    assert page.flow_key == "convert"
 
 
 @pytest.mark.parametrize("bad", ["", "nope", None, "CONVERT"])
@@ -239,9 +237,11 @@ def test_switch_flow_persists_and_builds_selected(monkeypatch) -> None:
     monkeypatch.setattr(P.CK, "on_flow_switch", lambda page: None)
     monkeypatch.setattr(page, "_flow_builder", lambda key: (lambda: ft.Text(key)))
     page._switch_flow("proofcheck")
-    assert page.flow_key == "proofcheck"
-    assert app.store.get("single_flow") == "proofcheck"
-    assert page._flow_box.controls[0].value == "proofcheck"
+    assert page.flow_key == "convert"
+    assert not app.marks  # proofcheck 不是可切换流程
+    P.SinglePage.activate(page, "proofcheck", source="test")
+    assert app.store.get("single_flow") == "convert"
+    assert app.marks[-1] == ("single_flow", {"flow": "convert", "source": "test"})
     page._switch_flow("convert")
     assert app.store.get("single_flow") == "convert"
 
@@ -255,10 +255,10 @@ def test_flow_builder_maps_every_flow() -> None:
 
 
 def test_rebuild_restores_single_flow_through_constructor() -> None:
-    """族 B 链路：store 里是 proofcheck → 新实例的 __init__ 必须直接恢复。"""
+    """旧 proofcheck 偏好在新实例中只恢复初排页。"""
     page, _ = _make_single({"single_flow": "proofcheck"})
-    assert page.flow_key == "proofcheck"
-    assert P.SinglePage.FLOWS[page.flow_key]["label"] == "一校核查"
+    assert page.flow_key == "convert"
+    assert set(P.SinglePage.FLOWS) == {"convert"}
 
 
 def test_tokens_are_importable_without_window() -> None:

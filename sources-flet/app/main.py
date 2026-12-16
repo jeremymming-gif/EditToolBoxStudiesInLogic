@@ -6,7 +6,7 @@
 P2 自动化钩子（证据脚本用，生产环境不设即无副作用）：
   P2_MARKER / P2_SETTINGS / P2_THEME(light|dark) / P2_PAGE / P2_DPI(96|120|144|192)
   P2_ZOOM / P2_WINSIZE(WxH) / P2_AUTO_CLOSE_MS / P2_AUTORUN / P2_CANCEL_MS / P2_OPEN_PICKER(dir|file)
-  P2_BIB_VIEW(view) / P2_SINGLE_FLOW(convert|proofcheck) / P2_AUTORUN_LEGACY=1
+  P2_BIB_VIEW(view) / P2_SINGLE_FLOW(convert|proofcheck; navigation only) / P2_AUTORUN_LEGACY=1
   P2_DEMO_SINGLE_SOURCE / P2_DEMO_SINGLE_OUT / P2_DEMO_BIB / P2_DEMO_PROOF_TEX
   P2_DEMO_ISSUE / P2_DEMO_TOC / P2_SELFTEST(theme|zoom)
   注：批 115 P0-1 起 P2_DPI 只作诊断/截图元数据，不参与缩放（DPI 交给 Flutter/OS）。
@@ -825,7 +825,7 @@ class App:
                 self.mark("toolbar_meta_error", page=self.current_page_key,
                           error=f"{type(exc).__name__}: {exc}")
         if not meta:
-            meta = "引擎就绪 · 本地只读" if self.engine_status.ok else "引擎不可用 · 只读"
+            meta = "引擎就绪 · 本地处理" if self.engine_status.ok else "引擎不可用"
         action = None
         reader = getattr(page, "toolbar_action", None)
         if callable(reader):
@@ -1177,8 +1177,8 @@ class App:
                 self.stop_run()
                 return
             elif action == "new.single":
-                self.goto("single")
-                self.toast("已打开「单篇稿件」")
+                self.navigate("single:convert", source="search")
+                self.toast("已打开「初排转换」")
                 return
             elif action in ("zoom.in", "zoom.out", "zoom.reset"):
                 if action == "zoom.reset":
@@ -1268,7 +1268,7 @@ class App:
         )
         self.toast_slot = ft.Container(
             padding=C._pad(self.t, 24, 12, 24, 0), alignment=ft.Alignment.TOP_CENTER,
-            left=0, right=0, top=0, content=self.toast_ctl.root,
+            left=0, right=0, top=0, ignore_interactions=True, content=self.toast_ctl.root,
         )
         # 批 114：搜索结果下拉（Overlay 层，位于页面内容之上、toast 之下）。
         self._search_slot = ft.Container(
@@ -1377,13 +1377,11 @@ class App:
                 "collapsed": False}
 
     def _nav_default_route(self, page_key: str) -> str:
-        """进入父项时打开的默认视图（旧行为：单篇/引用库记住上次视图）。"""
+        """进入父项时的默认视图；单篇固定初排，引用库/整期保留各自记忆。"""
         defaults = IA.page_defaults()
         view = defaults.get(page_key, "")
         if page_key == "single":
-            saved = str(self.store.get("single_flow", "") or "")
-            if saved in {item["key"] for item in IA.nav_views("single")}:
-                view = saved
+            view = "convert"
         elif page_key == "bib":
             saved = str(self.store.get("bib_view", "") or "")
             if saved in {item["key"] for item in IA.nav_views("bib")}:
@@ -1506,7 +1504,7 @@ class App:
                     nav_items.append(self._bib_sidebar_leaf(t, active))
                     continue
                 # 批 116 NAV-B（方案 B）：侧栏只放目的地，工作区/系统一律叶子，
-                # 无 chevron、无子行。单篇的 convert/proofcheck 改页内 chip，
+                # 无 chevron、无子行。单篇仅保留初排入口，旧 proofcheck 路由兼容回落，
                 # 整期的 6 个页签在页内 chip；点击单篇沿用上次视图。
                 leaf = C.nav_parent(
                     str(entry["icon"]), str(entry["label"]), t, active=active,
@@ -1660,7 +1658,7 @@ class App:
                           error=f"{type(exc).__name__}: {exc}")
 
     def navigate(self, route: str, *, source: str = "nav") -> None:
-        """唯一路由入口：`single:proofcheck` / `issue:toc` / `bib:edit`（用户 m03256）。
+        """唯一路由入口：旧 `single:proofcheck` 兼容归一；整期/引用库详情按原路由激活。
 
         - 无冒号的 route 走页面默认视图；非法 route 回落工作台（不静默丢用户）。
         - 同一页面内切换二级视图也要 activate + 重建侧栏（展开态/高亮随 route 变）。
@@ -1676,6 +1674,9 @@ class App:
         if page_key not in getattr(self, "pages", {}):
             return
         same_page = page_key == self.current_page_key
+        toast = getattr(self, "toast_ctl", None)
+        if isinstance(toast, C.Toast):
+            toast.dismiss()
         t0 = time.monotonic()
         self.current_page_key = page_key
         self.current_route = route_str
@@ -1734,7 +1735,10 @@ class App:
         nav_target = getattr(page, "nav_focus_target", None)
         if callable(nav_target):
             try:
+                # 页面显式返回 None 表示当前没有可见的输入目标。
                 target = nav_target()
+                if target is None:
+                    return None
             except Exception as exc:  # noqa: BLE001
                 self.mark("nav_focus_target_error", page=getattr(page, "key", ""),
                           error=f"{type(exc).__name__}: {exc}")
@@ -1779,6 +1783,8 @@ class App:
         返回 None（默认实现）表示该页不需要改焦点，直接不动。
         """
         if target is None:
+            if callable(getattr(page, "nav_focus_target", None)):
+                return  # 尊重页面在 patch 前给出的无焦点决定
             hook = getattr(page, "focus_after_nav", None)
             if not callable(hook):
                 return
@@ -1830,8 +1836,8 @@ class App:
         """状态栏右侧只留一句人话：不写 DPI / Flet 版本 / 缩放等实现细节。"""
         version = str(getattr(self, "app_version", "") or "")
         if not version:
-            return "本地只读"
-        return f"本地只读 · {version if version.startswith('v') else 'v' + version}"
+            return "本地运行"
+        return f"本地运行 · {version if version.startswith('v') else 'v' + version}"
 
     # ── 主题 / 缩放 / 设置 ──────────────────────────────────────────────
     def on_theme_switch(self, e) -> None:
@@ -2866,13 +2872,13 @@ class App:
                 self.mark("bib_view_hook", view="overview", source="env_fallback")
             else:
                 self.mark("bib_view_error", view=bib_view, reason="no_bib_page")
-        # 批 112 S3a2：单篇页只剩 convert/proofcheck 两步，启动即可直达。
+        # 单篇页仅有初排转换；旧流程启动参数只兼容为导航。
         single_flow = _env_str("P2_SINGLE_FLOW")
         if single_flow:
             single_page = self.pages.get("single")
-            if single_page is not None and single_flow in single_page.FLOWS:
-                self.navigate(f"single:{single_flow}", source="env")
-                self.mark("single_flow_hook", flow=single_flow, source="env")
+            if single_page is not None and single_flow in ("convert", "proofcheck"):
+                self.navigate("single:convert", source="env")
+                self.mark("single_flow_hook", flow=single_flow, route="single:convert", source="env")
             elif single_page is not None:
                 self.mark("single_flow_invalid", flow=single_flow, reason="unknown_flow")
         await self._apply_demo_hooks()
@@ -3233,7 +3239,13 @@ class App:
             await self._autorun_normalize()
             await asyncio.sleep(0.2)  # 让 run_task 的 begin_run 先落地
             normalize_redirect = True
-        elif target in ("convert", "proofcheck"):
+        elif target == "proofcheck":
+            # 旧自动运行 flag 绝不能把一校请求转成初排运行。
+            self.navigate("single:convert", source="autorun_legacy")
+            self.mark("autorun_legacy_navigation", target=target, route="single:convert")
+            self.mark("autorun_end", target=target, code_seen=self.line_count)
+            return
+        elif target == "convert":
             page = self.pages.get("single")
             if page is None:
                 self.mark("autorun_error", error="no single page")

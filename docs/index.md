@@ -34,20 +34,22 @@ hero:
 ## 我当前要做的事
 
 <div class="doc-cards doc-cards-2">
-  <a class="doc-card" href="/EditToolBoxStudiesInLogic/features/single"><strong>处理一篇稿件</strong><span>初排转换、一校核查、AI 辅助编译修复：编译失败先本机自修，修不好才需要你逐篇点「确认并发送一次」。</span></a>
+  <a class="doc-card" href="/EditToolBoxStudiesInLogic/features/single"><strong>处理一篇稿件</strong><span>从初排转换开始，初排执行受支持的自动修正；人工一校由编辑线下完成。AI 辅助初排与编译修复保留材料审阅和授权步骤。</span></a>
   <a class="doc-card" href="/EditToolBoxStudiesInLogic/features/assembly"><strong>装配一整期</strong><span>整期工作台六个页签：排序与改名、生成目录、刷新页码、合并 PDF、清理临时文件、生成推送文案，用 ⌘1–⌘6 / Ctrl+1–Ctrl+6 切换；排序稿可写到任意可写目录，「刷新页码」是唯一的正文编译动作，旧「编译全部」已并入；转换时把源稿整个文件夹归档到 original/。</span></a>
   <a class="doc-card" href="/EditToolBoxStudiesInLogic/features/bibdb"><strong>治理引用库</strong><span>查库、入藏、AI 辅助处理 Bib、字段归位与字段差异批量套用：全选库值或全选 AI 值，一次改一整列。</span></a>
-  <a class="doc-card" href="/EditToolBoxStudiesInLogic/features/settings"><strong>调整设置</strong><span>设置中心九个页面：外观、引擎与环境、路径、AI 与模型、网络代理、日志与诊断、高级与关于、窗口与托盘、语言与地区。</span></a>
+  <a class="doc-card" href="/EditToolBoxStudiesInLogic/features/settings"><strong>调整设置</strong><span>设置中心十项：外观、引擎与环境、路径、日志与诊断、高级与关于、窗口与托盘、语言与地区、AI 与模型、网络代理、引用库偏好。</span></a>
 </div>
+
+工作台的「最近使用」可直接打开仍存在的上次初排 PDF 或产物目录，也可返回最近的源稿、整期目录或引用库位置；已经不存在的初排产物不会列出。
 
 想直接找某个功能？按 `⌘K` / `Ctrl+K` 打开命令面板，支持按平台搜索，不必一层层翻菜单。
 
 ## 为什么用它
 
 <div class="steps">
-  <div class="step"><strong>稿件与产物留在你本机</strong><span>转换、核查、装配都在本机完成，应用不上传稿件、不自动联网。</span></div>
+  <div class="step"><strong>稿件与产物留在你本机</strong><span>常规稿件处理在本机进行；启动时可检查更新，网络 AI 功能按其页面说明与授权流程执行。</span></div>
   <div class="step"><strong>按本刊规范可配置</strong><span>模板、样式文件、参考文献体例与投稿检查清单随附，规则可核对、可替换。</span></div>
-  <div class="step"><strong>离线可跑，AI 需授权</strong><span>需要联网的 AI 核实默认关闭；开启后也只在你的授权范围内发送必要片段。</span></div>
+  <div class="step"><strong>离线可跑，AI 需授权</strong><span>AI 任务材料随所选范围而异；提交前请查看披露并按对应流程确认。Chat 任务书由编辑自行转交。</span></div>
 </div>
 
 ## 开始之前

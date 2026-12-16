@@ -41,10 +41,9 @@ NAV_TREE: list[dict] = [
     {"group": "工作区", "entries": [
         {"key": "home", "label": "工作台", "icon": "AUTO_AWESOME"},
         # 批 116 NAV-B：views 只作页内 chip/路由/上次视图记忆，侧栏不再展开。
-        {"key": "single", "label": "单篇稿件", "icon": "DESCRIPTION_OUTLINED",
+        {"key": "single", "label": "初排转换", "icon": "DESCRIPTION_OUTLINED",
          "default": "convert",
-         "views": [{"key": "convert", "label": "初排转换"},
-                   {"key": "proofcheck", "label": "一校核查"}]},
+         "views": [{"key": "convert", "label": "初排转换"}]},
         # 批 115 D1-115-26：整期装配 = 单页工作台，侧栏只留叶子父项（无 views/groups）；
         # 6 个页签由页内 chip 切换，default 只作无记忆时的静态兜底。
         {"key": "issue", "label": "整期装配", "icon": "VIEW_AGENDA_OUTLINED",
@@ -322,6 +321,9 @@ def all_routes() -> list[str]:
             routes.append(page)
         routes.extend(f"{page}:{view['key']}" for view in views
                       if view["key"] != default)
+    # 旧深链保留为导航别名；normalize_route 会把它归一到唯一的初排路由。
+    if "single:convert" in routes:
+        routes.append("single:proofcheck")
     return routes
 
 
@@ -335,6 +337,9 @@ def normalize_route(route: str | None) -> tuple[str, str]:
     if page == "issue":
         # D7：旧步骤/页签别名在 IA 单一位置归一，导航/搜索/最近/demo 共用。
         view = _ISSUE_ROUTE_ALIASES.get(view, view)
+    elif page == "single" and view == "proofcheck":
+        # 旧一校路由只负责导航，不再暴露独立步骤或动作。
+        view = "convert"
     # 页面默认视图不一定是侧栏子项（整期装配的功能页在页内 chip），
     # 但它是合法页面状态，因此用 route_views 并入允许集合。
     default = defaults[page]
@@ -360,7 +365,7 @@ def route_labels(route: str | None) -> dict:
     label = view_label(page, view)
     group_key = group_of_view(page, view)
     group = group_label(page, group_key)
-    if not view or not label:
+    if not view or not label or page_label == label:
         # 无子项页面的父页状态（如工作台/设置/帮助）→ 只显示父页名。
         crumb, title = page_label, page_label
     elif group:

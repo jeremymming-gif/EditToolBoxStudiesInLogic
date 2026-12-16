@@ -1019,7 +1019,7 @@ def test_cleanup_protected_rows_default_collapsed_and_preserve_selection(tmp_pat
     assert state["selected"] == {"keepable.aux"}
 
     expand = next(control for control in _walk(ft.Column(controls=controls))
-                  if isinstance(control, ft.IconButton) and control.tooltip == "展开")
+                  if isinstance(control, ft.IconButton) and control.tooltip == "展开受保护")
     expand.on_click(None)
     assert body.visible is True
     expanded_text = _texts(ft.Column(controls=controls))

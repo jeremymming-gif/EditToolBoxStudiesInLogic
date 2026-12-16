@@ -229,9 +229,13 @@ def test_overview_empty_library_keeps_header_and_action(monkeypatch):
     host.view_obj = OV.OverviewView(host)
     _load(host)
     tree, texts = _labels(host)
-    assert "库里还没有条目；导入 .bib 后列出待办。" in texts
+    assert any("中央引用库目前为空" in text and "粘贴 BibTeX" in text for text in texts)
+    assert any("常用入口" in text and "独立 Bib" in text for text in texts)
     assert any(isinstance(node, ft.FilledButton) and node.content == "入藏新条目"
                for node in _walk(tree))
+    button_types = (ft.Button, ft.OutlinedButton, ft.TextButton)
+    assert {node.content for node in _walk(tree) if isinstance(node, button_types)} >= {
+        "入藏 Bib…", "查库", "治理工具：库健康"}
 
 
 def test_overview_narrow_has_no_horizontal_scroll(monkeypatch):

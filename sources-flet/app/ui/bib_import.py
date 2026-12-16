@@ -907,6 +907,9 @@ class BibImportView:
                        color=t.palette.text_muted),
                 C.text("· 1 个文件", t, "caption", t.palette.text_faint),
             ])))
+        controls.append(C.text(
+            "这里写入中央引用库 bib_db/bibliography.jsonl；与 AI 辅助处理 Bib 选择的独立 .bib 文件分开。",
+            t, "caption", t.palette.text_muted, max_lines=3))
         busy = self.state == "loading"
         preview_label = "运行中" if busy else "预览（不写库）"
         preview_btn = (C.primary_button if self.payload is None
@@ -922,7 +925,7 @@ class BibImportView:
         ]))
         controls.append(C.text_button("清空表单", self._clear, t))
         controls.append(C.text(
-            "预览不写库；写入前校验库指纹。",
+            "先预览变化，再确认写入中央引用库；写入前校验库指纹。写入成功与本地版本提交分别显示。",
             t, "caption", t.palette.text_faint, max_lines=3))
         if not narrow:
             controls.append(C.text("", t, "caption", t.palette.text_faint))

@@ -695,7 +695,7 @@ class AiSettings:
                           height=t.control_h()),
         ])
         self._protocol_row = ft.Row(spacing=t.sp("1"), controls=self._protocol_controls())
-        enabled = C.option_row("AI 功能总开关", "关 = 所有 AI 入口隐藏、零调用", t,
+        enabled = C.option_row("AI 功能总开关", "管理本机 API 配置；关闭后仍可使用 Chat 任务书", t,
                                icon="POWER_SETTINGS_NEW", checked=ai["enabled"],
                                on_change=self._on_enabled)
         self._enabled_row = enabled
@@ -709,7 +709,7 @@ class AiSettings:
             self._text_row("base", "接口地址", ai["base"]),
             self._text_row("model", "模型", ai["model"]),
             self._protocol_row,
-            C.option_row("思考模式", "关 = 显式 SLCN_LLM_THINKING=0（抽取任务更快更省）", t,
+            C.option_row("思考模式", "关闭时请求模型跳过额外思考，具体取决于服务商", t,
                          icon="PSYCHOLOGY_OUTLINED", checked=ai["thinking"],
                          on_change=lambda e: self._save({"thinking": bool(e.control.value)})),
             self._budget_row("article_budget_tokens", "单篇预算 tokens", ai),
@@ -832,7 +832,7 @@ class AiSettings:
         refresh_status = getattr(self.page, "refresh_status_rows", None)
         if callable(refresh_status):
             refresh_status()
-        self.app.toast("AI 功能已" + ("开启" if enabled else "关闭（所有 AI 入口隐藏，零调用）"))
+        self.app.toast("AI 功能已" + ("开启" if enabled else "关闭；仍可手动使用 Chat 任务书"))
 
     def _safe_update(self, *controls) -> None:
         for control in controls:

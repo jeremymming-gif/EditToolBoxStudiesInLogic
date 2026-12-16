@@ -42,7 +42,7 @@ SHORTCUTS = [
     {"keys": "F9", "action": "run", "label": "运行当前步骤"},
     {"keys": "Esc", "action": "stop", "label": "停止运行"},
     {"keys": "Ctrl+Shift+D", "action": "theme", "label": "切换深浅色"},
-    {"keys": "Ctrl+1…6", "action": "page", "label": "切换页面（第 1–6 页；issue 页为页签）"},
+    {"keys": "Ctrl+1…6", "action": "page", "label": "切换页面（在整期装配中切换页签）"},
 ]
 PAGE_KEYS = ("home", "single", "issue", "bib", "settings", "help")
 SETTINGS_CATEGORIES = ("通用", "AI", "引用库")
@@ -112,11 +112,12 @@ def hotkey_action(key: str, ctrl: bool = False, shift: bool = False,
     is_macos = (platform_name or platform.system()).lower() in ("darwin", "macos")
     if name.lower() == "k" and (meta if is_macos else ctrl):
         return "search"
-    if ctrl and shift and name.lower() == "d":
+    modifier = ctrl or (is_macos and meta)
+    if modifier and shift and name.lower() == "d":
         return "theme"
-    if ctrl and name == ",":
+    if modifier and name == ",":
         return "settings"
-    if ctrl and name.isdigit() and 1 <= int(name) <= len(PAGE_KEYS):
+    if modifier and name.isdigit() and 1 <= int(name) <= len(PAGE_KEYS):
         return f"page:{int(name)}"
     if name == "F1":
         return "help"
@@ -240,8 +241,8 @@ def shortcut_rows(t, platform_name: str | None = None) -> list:
     system = (platform_name or platform.system()).lower()
     is_macos = system in ("darwin", "macos")
     return [ft.Row(spacing=t.sp("1"), controls=[
-        C.text(("⌘K" if is_macos else "Ctrl+K") if item["action"] == "search"
-               else item["keys"], t, "small", t.palette.text, weight="semibold"),
+        C.text(item["keys"].replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘")
+               if is_macos else item["keys"], t, "small", t.palette.text, weight="semibold"),
         ft.Container(expand=True),
         C.text(item["label"], t, "small", t.palette.text_muted),
     ]) for item in SHORTCUTS]

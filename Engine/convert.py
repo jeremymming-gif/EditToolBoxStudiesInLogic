@@ -67,6 +67,21 @@ from slcn.convert_bib import (  # noqa: E402
     _NORM_RE, _ref_fingerprint, _bib_fingerprints, _bib_candidates, _pick_bib, bib_search_dirs, find_bib_ex, find_bib, bib_origin, _DECL_BIBADD_RE, _DECL_BIBLIO_RE, declared_bib_path, real_bib_path, bib_entry_structurally_safe, bib_attachment_entries,
     merge_bib_attachment, resolve_bibdb, classify_bibdb, bibdb_log_line, _bibdb_scan_stem, bibdb_readonly_scan, _bibdb_apply_backfill, bibdb_taskbook_hits, resolve_bibdb_apply_store, run_refs_attach, run_verify_refs,
 )
+
+
+def _desktop_result(stage, **fields):
+    """可选的单次桌面回执。默认 CLI 不增加任何输出，保留 stdout 末行。"""
+    token = os.environ.get("SLCN_CONVERT_RECEIPT", "")
+    if len(token) != 32 or not token.isalnum():
+        return
+    import json
+    try:
+        print(f"SLCN-CONVERT/{token} " + json.dumps(dict(stage=stage, **fields)),
+              file=sys.stderr, flush=True)
+    except (ValueError, TypeError, OSError):
+        pass  # 附加显示信息不应改变转换结果
+
+
 def main() -> int:
     # 第 86 条：Windows 的 stdout 默认是控制台代码页（cp936），中文日志会被管道接走后
     # 乱码甚至 UnicodeEncodeError 崩在半路。这里**第一步**就切到 UTF-8（mac 上是空操作）。
@@ -414,6 +429,7 @@ def main() -> int:
             source_desc=os.path.basename(source),
         )
     except N.AuthorNameError as e:
+        _desktop_result("name")
         die(str(e))
     print(f"第一作者  {author or '（未从源读到）'}  ← {author_why or '用户指定'}")
     print(f"输出名    {name}  ← {name_why}")
@@ -668,13 +684,18 @@ def main() -> int:
 
     # ⑨ 编译（**放在 ⑪ 之后**：并进 reference.bib 的 AI 结果要体现在 PDF 里）
     compile_failed = ""
+    compiled_pdf = ""
+    repaired = False
     if args.compile:
         from slcn.compilefix import compile_with_l1, export_failure
         print("\n⑨ 编译")
         ok, info, repair_capture = compile_with_l1(compile_pdf, out_dir, stem, source=source, enabled=not args.coop_taskbook_only, planning_evidence=getattr(res, "planning_evidence", None))
+        succeeded_before_staging = ok
         from slcn.compilefix.l1 import maybe_staged_repair
         ok, info, repair_capture = maybe_staged_repair(ok, info, out_dir, stem, source=source, capture=repair_capture, enabled=getattr(args, "compile_multiround", True) and not args.coop_taskbook_only)
         if ok:
+            compiled_pdf = os.path.abspath(info)
+            repaired = not succeeded_before_staging or bool(repair_capture and repair_capture.get("l1_repaired"))
             size = os.path.getsize(info) // 1024
             print(f"   ✅ {os.path.basename(info)}（{size} KB）")
             n_pages = pdf_page_count(info)
@@ -738,6 +759,15 @@ def main() -> int:
     if args.clean:
         print("   已清理编译中间文件；.log 按 EditToolBox 惯例保留，便于排查问题。")
     print("═" * 74)
+    if os.environ.get("SLCN_CONVERT_RECEIPT") and not (args.verify_refs or args.verify_plan or _ai_mode.get("ai_mode")):
+        _desktop_result(
+            "compile_failed" if compile_failed else "generated",
+            directory=os.path.abspath(out_dir), tex=os.path.abspath(res.tex_path), pdf=compiled_pdf,
+            compiled=bool(args.compile), repaired=repaired,
+            unrecognized=[label for label, _ in res.undetected_fields],
+            warnings=len(res.warnings), fixes=sum(res.rule_hits.values()),
+            applied=len(bibdb_info.get("applied") or ()) if bibdb_info.get("done") else None,
+        )
     # 契约行必须是 stdout 的最后一行（INVARIANTS 三.3）。
     print(f"完成。产物目录：{out_dir}")
     if compile_failed:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import sys
 import re
 import time
 from types import SimpleNamespace
@@ -1550,6 +1551,7 @@ class CollapsibleSection:
         self._toggle_btn = icon_button(
             "EXPAND_LESS" if self.expanded else "EXPAND_MORE",
             "收起" if self.expanded else "展开", self.toggle, t)
+        self._toggle_btn.tooltip = ("收起" if self.expanded else "展开") + title
         header_controls: list = [self.title_label]
         if self._note is not None:
             header_controls.append(self._note)
@@ -1567,7 +1569,7 @@ class CollapsibleSection:
         self.expanded = bool(value)
         self.body.visible = self.expanded
         self._toggle_btn.icon = ic("EXPAND_LESS" if self.expanded else "EXPAND_MORE")
-        self._toggle_btn.tooltip = "收起" if self.expanded else "展开"
+        self._toggle_btn.tooltip = ("收起" if self.expanded else "展开") + self.title_label.value
         try:
             self.root.update()
         except Exception:  # noqa: BLE001 构建期/未挂载（证据脚本）
@@ -1741,12 +1743,13 @@ def path_picker(label: str, value: str, hint: str, t: Tokens, *, on_change=None,
     field._value_tooltip = True
     field.tooltip = _full_value_tooltip(field.value)
     browse = secondary_button("浏览…", on_browse, t, icon="FOLDER_OPEN")
+    browse.tooltip = f"选择{label}"
     controls: list[ft.Control] = [
         # 输入框 48（浮动标签）→ 浏览按钮跟随 48（用户 m02816：不能高矮不齐）。
         field_row(field, browse, t),
     ]
     if show_note:
-        controls.append(text("可直接粘贴路径（⌘V），或点「浏览…」选择",
+        controls.append(text("可直接粘贴路径（" + ("⌘V" if sys.platform == "darwin" else "Ctrl+V") + "），或点「浏览…」选择",
                              t, "caption", t.palette.text_faint))
     return ft.Column(spacing=t.sp("half"), controls=controls)
 
@@ -1811,7 +1814,7 @@ def option_row(label: str, desc: str, t: Tokens, *, icon: str | None = None,
     # 造成同栏大/小字之间出现大空隙（用户 m02238）。固定 20 盒 + compact density。
     title_row.append(ft.Container(
         width=t.px(20), height=t.px(20), alignment=ft.Alignment.CENTER,
-        content=ft.Checkbox(value=checked, on_change=on_change,
+        content=ft.Checkbox(value=checked, on_change=on_change, semantics_label=label,
                             visual_density=ft.VisualDensity.COMPACT,
                             splash_radius=0),
     ))
@@ -2461,7 +2464,8 @@ class StatusBar:
 class Toast:
     def __init__(self, t: Tokens) -> None:
         self.t = t
-        self.text_ctl = text("", t, "small", t.palette.on_accent_soft)
+        self._generation = 0
+        self.text_ctl = text("", t, "small", t.palette.on_accent_soft, expand=True)
         self.root = ft.Container(
             visible=False,
             bgcolor=t.palette.accent_soft,
@@ -2469,7 +2473,7 @@ class Toast:
             border_radius=t.radius("pill"),
             padding=_pad(t, 14, 8, 14, 8),
             content=ft.Row(spacing=t.sp("1"), controls=[
-                ft.Icon(ic("CHECK_CIRCLE_OUTLINE", "CHECK"), size=t.px(16),
+                ft.Icon(ic("INFO_OUTLINE", "INFO"), size=t.px(16),
                         color=t.palette.on_accent_soft),
                 self.text_ctl,
             ]),
@@ -2482,11 +2486,18 @@ class Toast:
             self.root.update()
         except Exception:  # noqa: BLE001
             pass
-        page.run_task(self._hide_later)
+        self._generation += 1
+        page.run_task(self._hide_later, self._generation)
 
-    async def _hide_later(self) -> None:
-        await asyncio.sleep(2.2)
+    def dismiss(self):
+        self._generation += 1
         self.root.visible = False
+
+    async def _hide_later(self, generation) -> None:
+        await asyncio.sleep(2.2)
+        if generation != self._generation:
+            return
+        self.dismiss()
         try:
             self.root.update()
         except Exception:  # noqa: BLE001
@@ -2596,6 +2607,7 @@ class ResultBanner:
         self.t = t
         self.on_open = on_open
         self.on_copy = on_copy
+        self.artifact = ""
         self.icon = ft.Icon(ic("INFO_OUTLINE", "INFO"), size=t.px(18), color=t.palette.text_muted)
         self.title = text("尚未运行", t, role="body-strong")
         self.detail = text("", t, role="small", color=t.palette.text_muted)
@@ -2617,11 +2629,11 @@ class ResultBanner:
 
     def _open(self, e) -> None:
         if self.on_open:
-            self.on_open((self.detail.value or "").strip())
+            self.on_open(self.artifact)
 
     def _copy(self, e) -> None:
         if self.on_copy:
-            self.on_copy((self.detail.value or "").strip())
+            self.on_copy(self.artifact)
 
     def show(self, result: str, detail: str = "", level: str = "info", artifact: str = "") -> None:
         color = {
@@ -2630,10 +2642,13 @@ class ResultBanner:
             "error": self.t.palette.error,
         }.get(level, self.t.palette.text_muted)
         self.icon.color = color
+        self.icon.icon = ic({"ok": "CHECK_CIRCLE_OUTLINE", "error": "ERROR_OUTLINE",
+                             "warn": "WARNING_AMBER_ROUNDED"}.get(level, "INFO_OUTLINE"), "INFO")
         self.title.value = result
         self.title.color = color
-        self.detail.value = artifact or detail
-        self.open_btn.visible = bool(artifact)
+        self.artifact = artifact or ""
+        self.detail.value = detail or artifact
+        self.open_btn.visible = bool(artifact and self.on_open)
         self.copy_btn.visible = bool(artifact)
         self.root.visible = True
         self._update()
@@ -2643,6 +2658,7 @@ class ResultBanner:
         self.title.value = "尚未运行"
         self.title.color = self.t.palette.text
         self.detail.value = ""
+        self.artifact = ""
         self._update()
 
     def _update(self) -> None:

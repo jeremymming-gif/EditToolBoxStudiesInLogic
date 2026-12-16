@@ -135,7 +135,7 @@ def test_advanced_params_visible_outside_metadata_section():
     labels = {_field_label(ctl) for ctl in _walk(root)
               if isinstance(ctl, ft.TextField)}
     labels.discard(None)
-    required = {"卷", "期", "年份", "页码", "收稿日期", "作者", "篇名", "基金"}
+    required = {"卷", "期", "年份", "页码", "收稿日期", "作者", "输出名称", "基金"}
     assert required <= labels, f"高级参数未直接出现在主流程: 缺 {required - labels}"
     # 高级参数不在元数据折叠区里；且整页不再有 ExpansionTile（改用 CollapsibleSection）。
     assert not [ctl for ctl in _walk(root) if isinstance(ctl, ft.ExpansionTile)]
@@ -194,8 +194,10 @@ def test_log_dock_is_stacked_on_top_and_collapsed_by_default():
     # 批 115 P3-C1：底部 spacer 按截图实测改为 40（原 64 是旧 overlay_reserve；
     # 实测收起 dock 26.0 逻辑px ≈ 设计 39，见 impl-single/reserve-measure.txt）。
     assert isinstance(last, ft.Container) and last.height == page.t.px(52)
-    # 运行入口必须自动展开浮层（源码契约，运行时再截图复核）。
-    assert "_log.expand()" in inspect.getsource(P.SinglePage._run)
+    # 每次单篇运行前收起日志，避免日志遮挡结果。
+    run_source = inspect.getsource(P.SinglePage._run)
+    assert "self._log.collapse()" in run_source
+    assert "self._log.expand()" not in run_source
 
 
 # ── 4. LogConsole 接口不变；非 dock 用法保持旧布局（IssuePage 整期日志）────

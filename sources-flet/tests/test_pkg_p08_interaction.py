@@ -747,11 +747,12 @@ def test_missing_artifact_line_never_offers_open(tmp_path, monkeypatch):
 
     asyncio.run(page._run(page._build_call()))
 
-    assert "完成" in str(page._result.title.value)
+    assert "无法核实" in page._result.title.value
+    assert not EB.artifact_path(page.app.last_line)
     assert page._result.open_btn.visible is False
     assert page._result.copy_btn.visible is False
     # detail 不能落成父目录（旧行为是 /tmp/ 这类目录）
-    assert page._result.detail.value == ""
+    assert not page._result.artifact and "日志" in page._result.detail.value
     assert page._artifact_row.visible is False
 
 
@@ -767,8 +768,11 @@ def test_existing_artifact_line_still_offers_open(tmp_path, monkeypatch):
 
     asyncio.run(page._run(page._build_call()))
 
-    assert page._result.detail.value == str(real)
-    assert page._result.open_btn.visible is True
+    # 非初排契约行解析仍可用；初排不应仅据末行认领文件。
+    assert EB.artifact_path(page.app.last_line) == str(real)
+    assert "无法核实" in page._result.title.value
+    assert not page._result.open_btn.visible and not page._result.copy_btn.visible
+    assert not page._artifact_row.visible and not page._result.artifact
 
 
 # ── D2：导航后焦点落在首个已注册输入框 ────────────────────────────────────
@@ -836,10 +840,11 @@ def test_missing_hidden_artifact_line_never_offers_open(tmp_path, monkeypatch):
 
     asyncio.run(page._run(page._build_call()))
 
-    assert "完成" in str(page._result.title.value)
+    assert "无法核实" in page._result.title.value
+    assert not EB.artifact_path(page.app.last_line)
     assert page._result.open_btn.visible is False
     assert page._result.copy_btn.visible is False
-    assert page._result.detail.value == ""
+    assert not page._result.artifact and "日志" in page._result.detail.value
     assert page._artifact_row.visible is False
 
 
@@ -856,9 +861,10 @@ def test_missing_artifact_under_paren_dir_never_offers_open(tmp_path, monkeypatc
 
     asyncio.run(page._run(page._build_call()))
 
-    assert "完成" in str(page._result.title.value)
+    assert "无法核实" in page._result.title.value
+    assert not EB.artifact_path(page.app.last_line)
     assert page._result.open_btn.visible is False
-    assert page._result.detail.value == ""
+    assert not page._result.artifact and "日志" in page._result.detail.value
     assert page._artifact_row.visible is False
 
 
@@ -874,10 +880,11 @@ def test_existing_directory_artifact_line_offers_open(tmp_path, monkeypatch):
 
     asyncio.run(page._run(page._build_call()))
 
-    assert page._result.detail.value == str(out)
-    assert page._result.open_btn.visible is True
-    assert page._result.copy_btn.visible is True
-    assert page._artifact_row.visible is True
+    # 非初排契约行解析仍可用；初排不应仅据末行认领文件。
+    assert EB.artifact_path(page.app.last_line) == str(out)
+    assert "无法核实" in page._result.title.value
+    assert not page._result.open_btn.visible and not page._result.copy_btn.visible
+    assert not page._artifact_row.visible and not page._result.artifact
 
 
 # ── MC-03 返工：日志中其他现存目录不得当成声明产物（GUI 级） ────────────────
@@ -897,10 +904,11 @@ def test_logdir_line_with_missing_report_never_offers_open(tmp_path, monkeypatch
 
     asyncio.run(page._run(page._build_call()))
 
-    assert "完成" in str(page._result.title.value)
+    assert "无法核实" in page._result.title.value
+    assert not EB.artifact_path(page.app.last_line)
     assert page._result.open_btn.visible is False
     assert page._result.copy_btn.visible is False
-    assert page._result.detail.value == ""
+    assert not page._result.artifact and "日志" in page._result.detail.value
     assert page._artifact_row.visible is False
 
 
@@ -921,10 +929,11 @@ def test_logdir_line_with_real_report_opens_declared_report(tmp_path, monkeypatc
 
     asyncio.run(page._run(page._build_call()))
 
-    assert page._result.detail.value == str(report)
-    assert page._result.open_btn.visible is True
-    assert page._result.copy_btn.visible is True
-    assert page._artifact_row.visible is True
+    # 非初排契约行解析仍可用；初排不应仅据末行认领文件。
+    assert EB.artifact_path(page.app.last_line) == str(report)
+    assert "无法核实" in page._result.title.value
+    assert not page._result.open_btn.visible and not page._result.copy_btn.visible
+    assert not page._artifact_row.visible and not page._result.artifact
 
 
 # ── MC-03 返工第 3 轮：一行两个标签时「打开」必须指向声明报告（GUI 级） ──────
@@ -942,6 +951,8 @@ def test_two_label_line_opens_declared_report_not_dir(tmp_path, monkeypatch):
 
     asyncio.run(page._run(page._build_call()))
 
-    assert page._result.detail.value == str(report)
-    assert page._result.open_btn.visible is True
-    assert page._result.copy_btn.visible is True
+    # 非初排契约行解析仍可用；初排不应仅据末行认领文件。
+    assert EB.artifact_path(page.app.last_line) == str(report)
+    assert "无法核实" in page._result.title.value
+    assert not page._result.open_btn.visible and not page._result.copy_btn.visible
+    assert not page._artifact_row.visible and not page._result.artifact

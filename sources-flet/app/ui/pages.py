@@ -1,4 +1,4 @@
-"""P3 页面：工作台 / 单篇稿件（2 步）/ 整期装配（6 页签）/ 引用库（10 视图）/ 设置 / 帮助与关于。
+"""P3 页面：工作台 / 初排转换/ 整期装配（6 页签）/ 引用库（10 视图）/ 设置 / 帮助与关于。
 
 页面只做三件事：取值（输入控件）→ 拼参数（services.engine_bridge）→ 显示日志（LogConsole）。
 不复制任何引擎判定逻辑；长任务走 asyncio 子进程，不阻塞 UI 线程。
@@ -10,6 +10,7 @@ import datetime as _dt
 import json
 import os
 import re as _re
+import secrets
 import sys
 import tempfile
 import time
@@ -19,6 +20,7 @@ import flet as ft
 
 from services import ai_prefs as AI
 from services import engine_bridge as EB
+from services.convert_result import Conversion, Result
 from services import settings_store as SS
 from services import startup_log as SLOG
 from services import update_check as UC
@@ -264,10 +266,10 @@ class HomePage(BasePage):
     _auto_update_running = False
 
     def toolbar_meta(self) -> str:
-        return "引擎就绪 · 本地只读" if self.app.engine_status.ok else "引擎缺失 · 只读"
+        return "引擎就绪 · 本机运行" if self.app.engine_status.ok else "引擎缺失 · 请检查设置"
 
     def toolbar_action(self):
-        return ("新建", "ADD", lambda e: self.app.goto("single"))
+        return ("打开初排", "DESCRIPTION_OUTLINED", lambda e: self.app.goto("single"))
 
     # ── 取数：只用真实值（不写死 6 / 3 / 2 / 135）──────────────────────
     def _bib_value(self) -> str:
@@ -306,15 +308,14 @@ class HomePage(BasePage):
         t = self.t
         self._band_slot = ft.Container(content=self._band())
         self._update_banner = self._update_banner_row()
+        self._recent_slot = ft.Container(content=self._continue_rows())
         panel = C.page_body(
             self._band_slot,
             self._update_banner,
-            self._section("继续上次", trailing=self._trailing("全部记录", "single")),
-            self._continue_rows(),
-            self._section("工作入口", note="单篇 → 整期 → 引用库"),
-            self._entries(),
-            self._section("最近活动", trailing=self._activity_link()),
-            self._activity_rows(),
+            self._section("开始工作"), self._entries(),
+            self._section("最近使用", note="保留本机最近使用的路径"),
+            self._recent_slot,
+            *([link] if (link := self._activity_link()) is not None else []),
             t=t, pad=(24, 12, 24, 10), panel=True,
         )
         self._kick_bib_stats()
@@ -709,7 +710,6 @@ class HomePage(BasePage):
         values = (
             ("引擎", "就绪" if engine_ok else "缺失"),
             ("版本", str(self.app.app_version)),
-            ("页面", str(len(self.app.pages))),
             ("引用库", self._bib_value()),
         )
         cells: list = []
@@ -729,7 +729,7 @@ class HomePage(BasePage):
         right = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
                        controls=[
                            C.status_dot("ok" if engine_ok else "error", t),
-                           C.text("本地只读 · 数据不外传", t, "caption", t.palette.text_muted),
+                           C.text("普通初排可离线使用", t, "caption", t.palette.text_muted),
                            C.text_button("打开设置", lambda e: self.app.goto("settings"), t),
                        ])
         return ft.Container(
@@ -738,15 +738,25 @@ class HomePage(BasePage):
                            controls=[*cells, ft.Container(expand=True), right]),
         )
 
+    def on_show(self) -> None:
+        slot = getattr(self, "_recent_slot", None)
+        if slot is not None:
+            slot.content = self._continue_rows()
+            self._refresh_band()
+
     def _continue_rows(self) -> ft.Column:
         t = self.t
         recent = self.app.store.get("recent", {}) or {}
         specs = (
-            ("单篇", "single_source", "single", "初排转换 / 一校核查"),
+            ("源稿", "single_source", "single", "返回初排"),
             ("整期", "issue_dir", "issue", "目录 / 合刊 / 清理"),
-            ("引用库", "bib_out", "bib", "查库 · 入藏 · AI 辅助处理 Bib"),
         )
         rows: list = []
+        for key, title in (("initial_pdf", "打开上次初排 PDF"), ("initial_dir", "打开上次初排目录")):
+            path = str(recent.get(key) or "")
+            if path and (os.path.isfile(path) if key == "initial_pdf" else os.path.isdir(path)):
+                rows.append(C.text_button(f"{title} · {_basename(path)}",
+                                          lambda e, value=path: self.app.open_path(value), t))
         for tag, key, target, meta in specs:
             value = str(recent.get(key) or "")
             if not value:
@@ -756,8 +766,8 @@ class HomePage(BasePage):
             rows.append(ft.Container(
                 padding=C._pad(t, 0, 6, 0, 6),
                 content=C.empty_line(
-                    "还没有最近记录 — 先打开单篇稿件", t,
-                    action=C.text_button("打开单篇", lambda e: self.app.goto("single"), t)),
+                    "还没有最近记录", t,
+                    action=C.text_button("打开初排", lambda e: self.app.goto("single"), t)),
             ))
         return ft.Column(spacing=0, controls=rows)
 
@@ -765,10 +775,7 @@ class HomePage(BasePage):
         t = self.t
 
         def _go(e) -> None:
-            if target == "bib":
-                self.app.open_bib_view("query", source="home")
-            else:
-                self.app.goto(target)
+            self.app.goto(target)
 
         return ft.Container(
             height=t.px(32), on_click=_go, border=ft.Border(bottom=C._side(t)),
@@ -788,7 +795,7 @@ class HomePage(BasePage):
         """3 列 / 2 列 / 1 列断点，竖发丝线分隔，无卡片底。"""
         t = self.t
         items = (
-            ("DESCRIPTION_OUTLINED", "单篇稿件", "初排转换 · 一校核查", "single"),
+            ("DESCRIPTION_OUTLINED", "初排转换", "Word / LaTeX · AI 辅助", "single"),
             ("VIEW_AGENDA_OUTLINED", "整期装配", "目录 · 合刊 · 清理", "issue"),
             ("LIBRARY_BOOKS_OUTLINED", "引用库", "查库 · 入藏 · AI 辅助处理 Bib", "bib"),
         )
@@ -822,7 +829,7 @@ class HomePage(BasePage):
         path = SLOG.log_path()
         if path is None or not Path(path).exists():
             return None
-        return C.text_button("打开日志", lambda e: self.app.open_path(str(path)), self.t)
+        return C.text_button("打开启动日志", lambda e: self.app.open_path(str(path)), self.t)
 
     def _activity_rows(self) -> ft.Column:
         t = self.t
@@ -988,12 +995,7 @@ class SinglePage(BasePage):
         "convert": {
             "label": "初排转换",
             "icon": "DESCRIPTION_OUTLINED",
-            "desc": "LaTeX / Word → 初排 tex",
-        },
-        "proofcheck": {
-            "label": "一校核查",
-            "icon": "SEARCH",
-            "desc": "初排 tex 一校核查，输出报告。",
+            "desc": "选择 Word 或 LaTeX 来稿，按本刊模板生成初排稿。",
         },
     }
 
@@ -1042,18 +1044,14 @@ class SinglePage(BasePage):
         t = self.t
         self._log = C.LogConsole(t, height=200, title="运行日志", dock=True,
                                 toast=self.app.toast, mark=self.mark)
-        self._result = C.ResultBanner(t, on_open=self.app.open_path,
+        self._result = C.ResultBanner(t, on_open=None,
                                       on_copy=lambda path: self.app.copy_text(path))
-        self._proof = CK.single_card(self)
         # 批 116 SINGLE-FN：结果卡下方的产物动作行（有产物才显示；见 _sync_artifact_actions）。
         self._artifact_row = self._build_artifact_actions()
         self._run_btn = C.primary_button("运行", self._on_run, t, icon="PLAY_ARROW",
                                          disabled=not self.app.engine_status.ok)
         self._stop_btn = C.secondary_button("停止", self._on_stop, t, icon="STOP", disabled=True)
         self._sync_header()
-        # 批 119：convert/proofcheck 的页内子导航与整期/引用库共用 C.page_nav；
-        # 放在页头下、内容面板顶部（28 高 chip，选中 nav_sel）。
-        self._chip_row = self._build_flow_chips()
         # 批 115 P1-2：页头只有 h1 + 说明（crumb 已去）；列存起来供测试核对。
         self._title_col = ft.Column(spacing=t.sp("xs"), expand=True,
                                     controls=[self._child_title, self._flow_desc])
@@ -1064,7 +1062,6 @@ class SinglePage(BasePage):
         header = ft.Row(spacing=t.sp("2"), vertical_alignment=ft.CrossAxisAlignment.START,
                         controls=[self._title_col, self._header_run_actions])
         self._flow_box.controls = [self._flow_builder(self.flow_key)()]
-        self._proof.root.visible = False
         self._norm_jump_btn = C.secondary_button(
             "去引用库 → AI 辅助处理 Bib", self._goto_normalize, t, icon="FACT_CHECK")
         # 批 115：入口搬出页头胶囊行，落到输入区末尾（结果区之前），功能不变。
@@ -1074,10 +1071,10 @@ class SinglePage(BasePage):
         self._norm_row = norm_row
         # 普通转换的结果与 AI 工作区各有自己的结果呈现，切换时保留其内部状态。
         # task-3：结果区末尾挂一条默认隐藏的编译修复引导行，只在普通转换
-        # 退出码 2 时才显示（见 _sync_plain_compile_fix）。
+        # 引擎确认本轮编译失败时才显示（见 _sync_plain_compile_fix）。
         self._plain_fix_row = ft.Column(spacing=t.sp("1"), visible=False, controls=[])
         self._ordinary_results = ft.Column(spacing=t.sp("2"), controls=[
-            self._result.root, self._artifact_row, self._proof.root,
+            self._result.root, self._artifact_row,
             self._plain_fix_row,
         ])
         status = ft.Row(spacing=t.sp("2"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1090,8 +1087,7 @@ class SinglePage(BasePage):
         # 自己的底部 spacer 按 LogConsole 实际高度（收起/展开/拖拽）动态让位。
         self._log_spacer = ft.Container(height=t.px(52))
         self._log.on_layout_change = self._sync_log_reserve
-        body = C.page_body(header, self._chip_row, status, self._flow_box, norm_row,
-                           self._ordinary_results,
+        body = C.page_body(header, status, self._ordinary_results, self._flow_box, norm_row,
                            t=t, gap=10,
                            overlay=self._log.dock_root, overlay_reserve=0,
                            panel=True, tail=self._log_spacer)
@@ -1126,69 +1122,26 @@ class SinglePage(BasePage):
             pass
 
     def _flow_builder(self, key: str):
-        """按 flow_key 选构建器（重建 shell 后恢复上次步骤也走这里）。"""
-        return {
-            "convert": self._build_convert,
-            "proofcheck": self._build_proofcheck,
-        }.get(key, self._build_convert)
+        return self._build_convert
 
     def _sync_header(self) -> None:
-        """页头 h1 固定「单篇稿件」；子步骤只换说明（批 116 NAV-B）。"""
+        """初排是单篇的唯一入口。"""
         t = self.t
         flow = self.FLOWS[self.flow_key]
         if self._child_title is None:
-            self._child_title = C.text("单篇稿件", t, role="page-title")
+            self._child_title = C.text("初排转换", t, role="page-title")
         if self._flow_desc is None:
             self._flow_desc = C.text(flow["desc"], t, "small", color=t.palette.text_muted)
-        self._child_title.value = "单篇稿件"
+        self._child_title.value = "初排转换"
         self._flow_desc.value = flow["desc"]
 
-    def _build_flow_chips(self) -> ft.Container:
-        """页内步骤导航条（批 119：与整期/引用库共用 C.page_nav 唯一实现）。"""
-        t = self.t
-        groups = [[{"key": key, "label": flow["label"]}
-                   for key, flow in self.FLOWS.items()]]
-        nav = C.page_nav(
-            t, groups=groups, active=self.flow_key,
-            on_click=self._switch_flow,
-            # 页体已有 24 内边距；条内不再叠加，chip 左缘与页头对齐。
-            bar_pad=(0, 0, 0, 0),
-            palette_getter=lambda: self.t.palette)
-        self._flow_chips = list(nav._page_nav_chips)
-        return nav
-
-    def _sync_chips(self) -> None:
-        """activate 后原地换导航 chip 的选中态（条壳保留，不重建整页）。"""
-        bar = getattr(self, "_chip_row", None)
-        if bar is None:
-            return
-        fresh = self._build_flow_chips()
-        bar.content = fresh.content
-        self._safe_update(bar)
-
     def activate(self, view: str, *, source: str = "nav") -> None:
-        """导航切到 convert/proofcheck（本页唯一二级视图入口）。"""
-        if view not in self.FLOWS:
+        """旧一校入口只重定向，不触发写入。返回页面时保留已挂载表单与本轮结果。"""
+        if view not in ("convert", "proofcheck"):
             return
-        if self.app.running and view != getattr(self, "flow_key", ""):
-            self.app.toast("运行中不能切换步骤，先停止")
-            return
-        self.flow_key = view
-        self.app.store.set("single_flow", view)
-        # 轻量 provider 随流程切换重建（旧 AiPanel 不再渲染，但运行链仍需要它）。
-        self._ai = AIP.AiPanel(self)
-        if getattr(self, "_flow_box", None) is not None:
-            self._flow_box.controls = [self._flow_builder(view)()]
-            if self._result is not None:
-                self._result.reset()
-            self._sync_artifact_actions("")
-            CK.on_flow_switch(self)
-        self._sync_header()
-        self._sync_chips()
-        self._sync_ai_workspace_chrome()
-        self._safe_update(self._flow_box, self._child_title, self._flow_desc,
-                          getattr(self, "_chip_row", None))
-        self.mark("single_flow", flow=view, source=source)
+        self.flow_key = "convert"
+        self.app.store.set("single_flow", self.flow_key)
+        self.mark("single_flow", flow=self.flow_key, source=source)
 
     def _switch_flow(self, key: str) -> None:
         """兼容旧调用（GUI 钩子/老测试）：与导航共用一条路由。"""
@@ -1208,10 +1161,6 @@ class SinglePage(BasePage):
         静默丢弃。这里按用户真正要填的输入顺序选：源稿件 → 输出根目录，其余交给
         基类（已挂载的第一个字段）。
 
-        FIX2R2-4 F2-12：`fields` 是跨子步骤累积的；切到「一校核查」后旧「源稿件」
-        仍留在字典里，若继续把它当落点，会在该框已从控件树移除后发 focus 往返，
-        客户端收到失效控件的方法调用并断开 session（表现为整页重建循环）。因此
-        落点必须按 `flow_key` 限定在本步骤自己的字段里。
         """
         if (getattr(self, "flow_key", "") == "convert"
                 and getattr(self, "_aiw_open", False)
@@ -1220,7 +1169,6 @@ class SinglePage(BasePage):
             return None
         keys = {
             "convert": ("single_source", "single_out"),
-            "proofcheck": ("proof_tex",),
         }.get(getattr(self, "flow_key", ""), ())
         for key in keys:
             ref = self.fields.get(key) or []
@@ -1238,33 +1186,41 @@ class SinglePage(BasePage):
             t, title="元数据（可选）", content=self._build_metadata_section(),
             expanded=True,
         )
+        metadata.root.key = ft.ScrollKey("convert-metadata")
         self._meta_section = metadata
         self._convert_inputs = ft.Column(spacing=t.sp("2"), controls=[
             C.section_label("源稿与输出", t), C.hairline(t),
             self.add_picker("源稿件", "single_source",
                             "作者来稿 .tex / .docx", kind="file"),
             self.add_picker("输出根目录", "single_out",
-                            "产物写到该目录下的 <作者>/ 里", kind="dir", show_note=False),
+                            "通常选择期目录，稿件按输出名称分文件夹保存", kind="dir", show_note=False),
         ])
+        self._convert_inputs.controls.append(C.text(
+            "将归档源稿所在文件夹。请用只含本稿材料的文件夹；重跑可能更新已有产物。",
+            t, "small", color=t.palette.text_muted))
         self._convert_common_options = ft.Column(spacing=t.sp("1"), controls=[
             C.section_label("输出选项", t),
             self._convert_option_checks(options, common=True),
         ])
         more_output = C.CollapsibleSection(
-            t, title="更多输出选项", expanded=False,
+            t, title="更多输出选项",
+            expanded=bool(options.get("convert_force") or options.get("convert_source_pdf")),
             content=self._convert_option_checks(options, common=False),
         )
         self._convert_more_output = more_output
         self._convert_supplement = C.CollapsibleSection(
-            t, title="稿件信息、附件与元数据（可选）", expanded=False,
+            t, title="稿件信息、附件与元数据（可选）",
+            expanded=any(self.app.store.get(f"form.{key}", "")
+                         for key in (*_ADVANCED_TEXT_KEYS, *_ADVANCED_SELECT_KEYS))
+                     or self._meta_panel.form.has_any_value(),
             content=ft.Column(spacing=t.sp("2"), controls=[
-                C.text("仅源稿与输出必填；以下内容按需补充。", t, "caption",
+                C.text("输出名称用于文件夹与文件名。请用字母开头，只含字母、数字、下划线。", t, "caption",
                        color=t.palette.text_muted),
                 self._advanced_title(), C.hairline(t), advanced, metadata.root,
             ]),
         )
         self._convert_options = ft.Column(spacing=t.sp("2"), controls=[
-            self._convert_common_options, more_output.root, self._convert_supplement.root,
+            self._convert_common_options, more_output.root, self._convert_supplement.root,  # AI 与普通转换共用
         ])
         self._convert_form = ft.Column(spacing=t.sp("2"), controls=[
             self._convert_inputs, self._convert_options,
@@ -1276,7 +1232,8 @@ class SinglePage(BasePage):
         self._convert_parameters._toggle_btn.on_click = self._toggle_ai_parameters
         self._convert_run_actions = ft.Row(
             spacing=t.sp("1"), wrap=True,
-            controls=[self._stop_btn, self._run_btn],
+            controls=[self._stop_btn, self._run_btn,
+                      C.text_button("预演转换", self._on_dry_run, t, icon="VISIBILITY_OUTLINED")],
         )
         self._convert_root = ft.Column(spacing=t.sp("2"))
         self._compose_convert_workspace()
@@ -1285,11 +1242,11 @@ class SinglePage(BasePage):
     def _convert_option_checks(self, options: dict, *, common: bool) -> ft.Control:
         """保留现有 option 键，标签与原生勾选共同构成可点击区域。"""
         specs = (("编译 PDF", "convert_compile", True,
-                  "生成初排稿后编译 PDF"),
+                  "先在本机编译，遇到可修复的问题自动重试"),
                  ("清理临时文件", "convert_clean", False,
-                  "编译后删除 .aux、.log 等临时文件")) if common else (
+                  "删除编译中间文件，保留 .log")) if common else (
             ("导出原稿 PDF", "convert_source_pdf", False,
-             "另存原稿 PDF 以备查阅"),
+             "仅 Word 稿，需安装 LibreOffice"),
             ("强制覆盖已有产物", "convert_force", False,
              "目标已存在时覆盖，请先确认输出位置"),
         )
@@ -1320,8 +1277,8 @@ class SinglePage(BasePage):
         if not self._aiw_open:
             # 可选配置保持折叠，普通转换与 AI 分支紧接同一份短表单。
             self._convert_root.controls = [
-                self._convert_inputs, self._convert_options,
-                self._convert_run_actions, self._ai_workflow_section(),
+                self._convert_inputs, self._convert_common_options, self._convert_more_output.root,
+                self._convert_run_actions, self._ai_workflow_section(), self._convert_supplement.root,
             ]
         else:
             source = self.field("single_source")
@@ -1349,7 +1306,7 @@ class SinglePage(BasePage):
     def _sync_ai_workspace_chrome(self) -> None:
         convert = self.flow_key == "convert"
         active = convert and getattr(self, "_aiw_open", False)
-        # AI 阶段拥有自己的运行与结果动作；普通转换动作在输入之后，一校沿用页头。
+        # AI 阶段拥有自己的运行与结果动作；普通转换动作在输入之后。
         for name in ("_run_btn", "_stop_btn", "_norm_row", "_ordinary_results"):
             control = getattr(self, name, None)
             if control is not None:
@@ -1411,8 +1368,7 @@ class SinglePage(BasePage):
         t = self.t
         label = "返回普通转换" if self._aiw_open else "使用 AI 辅助初排"
         toggle = C.text_button(label, self._toggle_ai_workflow, t, height=28)
-        toggle.tooltip = ("按类别执行 AI、按类别采纳；写目标 Bib 由引擎完成，"
-                          "先备份可撤销；源稿与正文永不回写")
+        toggle.tooltip = "使用同一份源稿与输出选项。执行与采纳分开，未确认不发送。"
         toggle._bib_ai_toggle = True
         head = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
                       controls=[toggle])
@@ -1439,6 +1395,9 @@ class SinglePage(BasePage):
         self._aiw_box = ft.Container(content=content, visible=self._aiw_open,
                                      expand=self._aiw_open,
                                      padding=ft.Padding(left=0, top=0, right=0, bottom=0))
+        if not self._aiw_open:
+            head.controls.append(C.text("核实文献、检查初排或纠正文字。先准备任务，再审阅决定是否采纳。",
+                                        t, "small", color=t.palette.text_muted, expand=True))
         return ft.Column(spacing=t.sp("1"), expand=self._aiw_open,
                          controls=[title, C.hairline(t), head, self._aiw_box])
 
@@ -1480,7 +1439,8 @@ class SinglePage(BasePage):
             row.controls.append(C.inline_note(
                 "本机 AI 辅助编译修复未开启或无 API Key（需同时打开两个开关并填本机密钥）。",
                 t, tone="warn",
-                action=C.text_button("去设置", lambda e: self.app.goto("settings"), t)))
+                action=C.text_button("去设置", lambda e: self.app.navigate("settings:ai")
+                                     if hasattr(self.app, "navigate") else self.app.goto("settings"), t)))
             return
 
         # 开关齐全：普通转换仍不产出可发送的签名证据，不能自行进入
@@ -1543,9 +1503,6 @@ class SinglePage(BasePage):
                 C.secondary_button("预览元数据", self._on_metadata_preview, t, icon="PREVIEW"),
             ]),
         ])
-
-    def _build_proofcheck(self) -> ft.Control:
-        return CK.proofcheck_section(self)
 
     def _adv_input(self, key: str, label: str, hint: str, *, input_filter=None,
                    validator=None) -> ft.Control:
@@ -1616,7 +1573,7 @@ class SinglePage(BasePage):
         self.app.toast("已清空高级参数（处理选项与元数据未动）")
 
     def _adv_path_input(self, key: str, label: str, hint: str, *, kind: str) -> ft.Control:
-        """引擎附加文件：路径输入 + 「浏览…」（bib/refs/sty 选文件、skeleton 选目录）。
+        """引擎附加文件：路径输入 + 「浏览…」（bib/refs/sty 选文件、skeleton 选 .tex 文件）。
 
         复用 path_picker 的版式（描边浮动标签 + 同行等高的描边按钮）；标签带「（可空）」，
         输入方式统一为「可粘贴路径（⌘V）或点『浏览…』」——flet 1.0.5 没有系统级文件
@@ -1661,7 +1618,7 @@ class SinglePage(BasePage):
         ]
         cells_info = [
             ft.Container(expand=True, content=self._adv_input("convert_author", "作者", "如 周礼全")),
-            ft.Container(expand=True, content=self._adv_input("convert_name", "篇名", "稿件标题")),
+            ft.Container(expand=True, content=self._adv_input("convert_name", "输出名称", "如 Lei_Li（字母开头）")),
             ft.Container(expand=True, content=self._adv_input(
                 "convert_received", "收稿日期", "如 2025-09-19",
                 input_filter=_DATE_FILTER, validator=_valid_date)),
@@ -1677,7 +1634,7 @@ class SinglePage(BasePage):
             ft.Container(expand=True, content=self._adv_path_input(
                 "convert_sty", "样式文件", "如 SLCN-MIX.sty", kind="file")),
             ft.Container(expand=True, content=self._adv_path_input(
-                "convert_skeleton", "模板骨架", "如 templates/slcn", kind="dir")),
+                "convert_skeleton", "模板骨架 .tex", "如 CN_template.tex", kind="file")),
         ]
         wide = self._design_w() >= 1120
         blocks: list[ft.Control] = []
@@ -1885,9 +1842,9 @@ class SinglePage(BasePage):
         """处理选项 2 列卡片网格（内容宽 <900 才降单列）；替代原先一列四行的紧凑列表。"""
         t = self.t
         specs = (
-            ("编译 PDF", "生成正文 PDF；日志实时滚动",
+            ("编译 PDF", "先在本机编译，遇到可修复的问题自动重试",
              "PICTURE_AS_PDF_OUTLINED", "convert_compile", True, "主要"),
-            ("清理临时文件", "删除 .aux / .log 等中间文件",
+            ("清理临时文件", "删除编译中间文件，保留 .log",
              "CLEANING_SERVICES", "convert_clean", False, None),
             ("导出原稿 PDF", "保留原始稿件并另存一份 PDF 备查",
              "PICTURE_AS_PDF_OUTLINED", "convert_source_pdf", False, None),
@@ -1912,7 +1869,20 @@ class SinglePage(BasePage):
                          controls=[ft.Row(controls=[tile]) for tile in tiles])
 
     # ── 运行 ───────────────────────────────────────────────────────────
+    def _on_dry_run(self, e=None) -> None:
+        if self._aiw_open or _reject_when_running(self, "single_preview"):
+            return
+        try:
+            call = EB.convert_call(**self._convert_kwargs(), dry_run=True)
+        except (ValueError, RuntimeError) as exc:
+            self.app.toast(str(exc))
+            return
+        self.page.run_task(self._run, call)
+
     def _on_run(self, e=None) -> None:
+        if getattr(self, "_aiw_open", False):
+            self.app.toast("请使用 AI 工作区内当前步骤的按钮，或返回普通转换。")
+            return
         if _reject_when_running(self, "single_run"):
             return
         try:
@@ -1939,7 +1909,7 @@ class SinglePage(BasePage):
         if _reject_when_running(self, "metadata_preview", "预览元数据"):
             return
         preview_path = os.path.join(tempfile.gettempdir(),
-                                    f"slcn_metadata_preview_{os.getpid()}.json")
+                                    f"slcn_metadata_preview_{secrets.token_hex(12)}.json")
         try:
             call = self._build_call(preview_path=preview_path)
         except ValueError as exc:
@@ -2031,134 +2001,137 @@ class SinglePage(BasePage):
                 bibdb = SS.bibdb_convert_args(self.app.store.data)
                 return self._ai.build_call(**kwargs, **bibdb)
             return EB.convert_call(**kwargs)
-        tex = self.field("proof_tex")
-        if not tex:
-            raise ValueError("请先选择初排 tex")
-        options = self.app.store.get("options", {}) or {}
-        return EB.proofcheck_call(
-            tex=tex, lang=self.field("proof_lang"),
-            fix=bool(options.get("proofcheck_fix", False)),
-        )
+        raise ValueError("请返回初排转换重新选择稿件")
 
     async def _run(self, call: EB.EngineCall, stdin_text: str | None = None,
                    preview_path: str = "") -> None:
         page = self.page
         # 批 116 SINGLE-FN：预演标记取自已拼好的 argv（tile → _build_call → --dry-run）。
         dry_run = self.flow_key == "convert" and "--dry-run" in call.argv
-        self._sync_artifact_actions("")
-        # task-3：普通转换编译失败引导行每次运行先复位，末尾按退出码决定是否显示。
-        self._plain_compile_failed = False
-        self._sync_plain_compile_fix()
         if self.app.begin_run(call) is False:
             self.mark("run_rejected", entry="single_run", reason="running")
             return
+        self._sync_artifact_actions("")
+        self._plain_compile_failed = False
+        self._sync_plain_compile_fix()
+        run = Conversion(call, preview_path)
         self._result.reset()
         self._log.clear()
-        self._log.expand()      # 运行即展开底部日志浮层（VSCode 输出面板式）
-        CK.before_run(self)
-        CK.on_proof_log(self)
+        self._log.collapse()
         panel = self._ai if self.flow_key == "convert" else None
         if panel is not None:
             panel.reset_run()
         try:
-            code = await EB.run_call(call, on_line=self._on_line, on_proc=self.app.track_proc,
+            def on_line(line: str) -> None:
+                if not run.consume(line):
+                    self._on_line(line)
+
+            code = await EB.run_call(call, on_line=on_line, on_proc=self.app.track_proc,
                                      api=panel.api_env() if panel is not None else None,
                                      notes=self.app.notes_repo, stdin_text=stdin_text)
         except Exception as exc:  # noqa: BLE001 - 引擎缺失/启动失败一律给中文提示
             self.app.finish_run(call, -1)
+            self._cleanup_meta_temp()
+            if preview_path:
+                MF.remove_temp(preview_path)
             text = f"失败 · 无法启动任务：{exc}"
             self._result.show(text, level="error")
             self.app.toast(f"任务启动失败：{exc}")
             self.mark("run_start_error", error=f"{type(exc).__name__}: {exc}")
             return
+        cancelled = self.app.cancel_requested
         self.app.finish_run(call, code)
-        level = "warn" if self.app.cancel_requested else EB.result_level(call.entry, code)
-        text = "已取消" if self.app.cancel_requested else EB.result_text(call.entry, code)
+        notice = panel.budget_notice() if panel else ""
         if panel is not None:
-            notice = panel.budget_notice()
-            if notice:
-                text, level = notice, "error"
             panel.after_run(call, code)
-        artifact = EB.artifact_path(self.app.last_line)
-        text, level = CK.after_proof_run(self, call, code, artifact, text, level)
+        result = Result(EB.result_text(call.entry, code), EB.result_level(call.entry, code), run.reason)
+        if cancelled:
+            result = Result("已取消", "warn", "如已写入部分文件，请先核对输出目录。")
+        elif notice:
+            result = Result(notice, "error")
+        elif preview_path:
+            if code == 0 and self._show_metadata_preview(preview_path):
+                result = Result("元数据预览完成（只读：未建产物目录、未写产物）", "info")
+            else:
+                result = Result("元数据预览失败", "error", run.reason or "请检查输入并展开运行日志。")
+        elif dry_run and code == 0:
+            result = Result("预演完成（只读：未建产物目录、未写产物）", "ok", run.plan)
+        elif run.ordinary:
+            result = run.result(code)
         if preview_path:
-            self._show_metadata_preview(preview_path)
-            if not self.app.cancel_requested:
-                text, level = "元数据预览完成（只读：未建产物目录、未写产物）", "info"
-                artifact = ""
-        elif dry_run and code == 0 and not self.app.cancel_requested:
-            # 批 116 SINGLE-FN（F1 P0-1）：预演只读。引擎会打印「将创建…」的路径，
-            # 但那些路径尚未落盘；显式清空 artifact，也不写最近记录。
-            text, level = "预演完成（只读：未建产物目录、未写产物）", "ok"
-            artifact = ""
-        self._result.show(text, level=level, artifact=artifact)
-        self._sync_artifact_actions(artifact)
-        # task-3：只有普通转换、真实跑（非预演/非元数据预览）、退出码 2、
-        # 且非用户取消时才认作编译失败并露出引导行；其余一律保持隐藏。
-        self._plain_compile_failed = (
-            self.flow_key == "convert" and not dry_run and not preview_path
-            and code == 2 and not self.app.cancel_requested)
+            MF.remove_temp(preview_path)
+        if run.ordinary and result.directory:
+            self.app.store.set("recent.initial_pdf", result.pdf)
+            self.app.store.set_recent("initial_dir", result.directory)
+        self._result.show(result.title, detail=result.detail, level=result.level, artifact=result.directory)
+        self._sync_artifact_actions(result.directory, result.tex, result.pdf, result.needs_metadata)
+        self._plain_compile_failed = result.failed_compile
         self._sync_plain_compile_fix()
-        if artifact:
-            self.app.store.set_recent(self._artifact_recent_key(), artifact)
         self._cleanup_meta_temp()
-        try:
-            page.update()
-        except Exception:  # noqa: BLE001
-            pass
+        if result.needs_name:
+            self._convert_supplement.set_expanded(True)
+        self._safe_update(page)
+        if getattr(self.app, "current_page_key", None) == self.key and not self._aiw_open:
+            try:
+                if result.needs_name:
+                    await self.fields["convert_name"][0].focus()
+                else:
+                    await self._single_scroll_body.scroll_to(offset=0)
+            except (RuntimeError, TimeoutError, AssertionError):
+                self.mark("result_focus_unavailable")
 
     def _build_artifact_actions(self) -> ft.Row:
-        """结果卡下方的产物动作行：打开产物目录（与卡内「打开产物」并存）。
-
-        批 116 SINGLE-FN：没有 artifact 时整行隐藏（visible=False，不占布局）；
-        初排成功后才由 _sync_artifact_actions 显示。
-        """
         t = self.t
         self._open_dir_btn = C.secondary_button(
             "打开产物目录", self._on_open_artifact_dir, t, icon="FOLDER_OPEN")
-        return ft.Row(spacing=t.sp("2"), alignment=ft.MainAxisAlignment.END,
-                      vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                      visible=False, controls=[self._open_dir_btn])
+        self._open_tex = C.secondary_button("打开 TeX", lambda e: self.app.open_path(self._tex), t)
+        self._fill_metadata = C.secondary_button("补填信息", self._on_fill_metadata, t, icon="EDIT")
+        self._open_pdf = C.primary_button("查看初排 PDF", lambda e: self.app.open_path(self._pdf), t)
+        return ft.Row(spacing=t.sp("2"), wrap=True, alignment=ft.MainAxisAlignment.END,
+                      visible=False, controls=[self._open_dir_btn, self._open_tex, self._fill_metadata, self._open_pdf])
 
-    def _sync_artifact_actions(self, artifact: str) -> None:
-        """有产物才显示目录动作行；同时记住当前 artifact 供按钮使用。"""
-        self._artifact = artifact or ""
-        row = getattr(self, "_artifact_row", None)
-        if row is None:
-            return
-        row.visible = bool(self._artifact) and self.flow_key == "convert"
-        self._safe_update(row)
+    async def _on_fill_metadata(self, e=None) -> None:
+        self._convert_supplement.set_expanded(True)
+        self._meta_section.set_expanded(True)
+        try:
+            await self._single_scroll_body.scroll_to(scroll_key=ft.ScrollKey("convert-metadata"), duration=180)
+        except (RuntimeError, TimeoutError, AssertionError):
+            self.app.toast("请在下方的稿件信息中补填元数据。")
+
+    def _sync_artifact_actions(self, artifact: str, tex="", pdf="", needs_metadata=False) -> None:
+        self._fill_metadata.visible = needs_metadata
+        self._artifact, self._tex, self._pdf = artifact, tex, pdf
+        self._open_tex.visible = bool(tex)
+        self._open_pdf.visible = bool(pdf)
+        self._artifact_row.visible = bool(artifact)
+        self._safe_update(self._artifact_row)
 
     def _on_open_artifact_dir(self, e=None) -> None:
         """在文件管理器里打开产物所在目录（只读动作，不改任何文件）。"""
         artifact = getattr(self, "_artifact", "")
         if not artifact:
             return
-        ok, error = EB.open_path(os.path.dirname(artifact))
+        ok, error = EB.open_path(artifact if os.path.isdir(artifact) else os.path.dirname(artifact))
         if not ok:
             self.app.toast(error)
 
-    def _show_metadata_preview(self, path: str) -> None:
+    def _show_metadata_preview(self, path: str) -> bool:
         payload = None
         try:
             with open(path, encoding="utf-8") as handle:
                 payload = json.load(handle)
         except (OSError, ValueError):
             payload = None
-        MF.remove_temp(path)
+        if not isinstance(payload, dict) or not payload:
+            return False
         if self._meta_panel is not None:
             self._meta_panel.show_preview(payload)
+        return True
 
     def _cleanup_meta_temp(self) -> None:
         if self._meta_temp:
             MF.remove_temp(self._meta_temp)
             self._meta_temp = ""
-
-    def _artifact_recent_key(self) -> str:
-        return {
-            "convert": "single_out",
-            "proofcheck": "proof_tex",
-        }[self.flow_key]
 
     def _on_line(self, line: str) -> None:
         self.app.record_line(line)
@@ -2191,15 +2164,14 @@ class SinglePage(BasePage):
     # 证据钩子 ─────────────────────────────────────────────────────────
     def prefill(self, *, flow: str = "convert", source: str = "", out: str = "", bib: str = "",
                 proof_tex: str = "") -> None:
-        if flow in self.FLOWS:
-            self.flow_key = flow
+        if flow not in self.FLOWS:
+            return
+        self.flow_key = flow
         self.set_field("single_source", source)
         if out:
             self.set_field("single_out", out)
         if bib:
-            self.set_field("bib_returned", bib)
-        if proof_tex:
-            self.set_field("proof_tex", proof_tex)
+            self.set_field("convert_bib", bib)
         self.mark("demo_prefill", flow=self.flow_key, source=source, out=out, bib=bib)
 
     def run_demo(self) -> None:

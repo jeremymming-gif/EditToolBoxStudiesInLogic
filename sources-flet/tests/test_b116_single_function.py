@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import flet as ft
@@ -76,14 +77,18 @@ def _make_page(tmp_path, app=None):
     return page, root
 
 
-def _install_run(monkeypatch, page, code, last_line=""):
-    """桩掉 EB.run_call：记录调用、按需设置最后一行（artifact 探测用）。"""
+def _install_run(monkeypatch, page, code, last_line="", receipt=None):
+    """桩掉 EB.run_call；可模拟本轮结构化回执，不依赖旧末行猜路径。"""
     calls: list[EB.EngineCall] = []
+    if receipt:
+        page.app.set_option("convert_compile", False)
 
     async def fake_run_call(call, *, on_line=None, on_proc=None, api=None,
                             notes="", stdin_text=None, **kwargs):
         calls.append(call)
         page.app.last_line = last_line
+        if receipt and call.receipt_token:
+            on_line(f"SLCN-CONVERT/{call.receipt_token} " + json.dumps(receipt))
         return code
 
     monkeypatch.setattr(EB, "run_call", fake_run_call)
@@ -139,7 +144,7 @@ def test_dry_run_result_is_readonly_and_clears_artifact(tmp_path, monkeypatch):
     assert "--dry-run" in call.argv
 
     # 即使磁盘上真有一个看起来像产物的路径，预演也不得把它当产物。
-    artifact = tmp_path / "out" / "Jingru_Kou.tex"
+    artifact = tmp_path / "out" / "sample" / "sample.tex"
     artifact.parent.mkdir(parents=True)
     artifact.write_text("stub", encoding="utf-8")
     _install_run(monkeypatch, page, 0, str(artifact))
@@ -190,17 +195,21 @@ def test_artifact_row_hidden_without_artifact(tmp_path):
 
 def test_successful_convert_shows_dir_action_and_opens_dirname(tmp_path, monkeypatch):
     page, _root = _make_page(tmp_path)
-    artifact = tmp_path / "out" / "Jingru_Kou.tex"
+    artifact = tmp_path / "out" / "sample" / "sample.tex"
     artifact.parent.mkdir(parents=True)
     artifact.write_text("stub", encoding="utf-8")
-    _install_run(monkeypatch, page, 0, str(artifact))
+    _install_run(monkeypatch, page, 0, receipt={
+        "stage": "generated", "compiled": False, "directory": str(artifact.parent), "tex": str(artifact),
+        "pdf": "", "repaired": False, "unrecognized": [], "warnings": 0, "fixes": 1,
+    })
 
     asyncio.run(page._run(page._build_call()))
 
-    assert page._result.detail.value == str(artifact)
-    assert page._result.open_btn.visible is True
+    assert "规则命中 1 项" in page._result.detail.value
+    assert page._result.artifact == str(artifact.parent)
+    assert page._result.copy_btn.visible and page._open_tex.visible and not page._open_pdf.visible
     assert page._artifact_row.visible is True
-    assert page.app.store.get("recent.single_out") == str(artifact)
+    assert page.app.store.get("recent.initial_dir") == str(artifact.parent)
 
     opened: list[str] = []
 
@@ -213,33 +222,41 @@ def test_successful_convert_shows_dir_action_and_opens_dirname(tmp_path, monkeyp
     assert opened == [str(artifact.parent)]
 
 
-def test_dir_action_with_directory_artifact_opens_its_parent(tmp_path, monkeypatch):
-    """真实引擎的末行是产物目录（out/<作者>），按契约打开它的 dirname。"""
+def test_dir_action_opens_product_directory_itself(tmp_path, monkeypatch):
+    """真实引擎的末行是产物目录（out/<作者>），直接打开该目录。"""
     page, _root = _make_page(tmp_path)
     product_dir = tmp_path / "out" / "Jingru_Kou"
     product_dir.mkdir(parents=True)
-    _install_run(monkeypatch, page, 0, str(product_dir))
+    tex = product_dir / "Jingru_Kou.tex"
+    tex.write_text("stub", encoding="utf-8")
+    _install_run(monkeypatch, page, 0, receipt={
+        "stage": "generated", "compiled": False, "directory": str(product_dir), "tex": str(tex),
+        "pdf": "", "repaired": False, "unrecognized": [], "warnings": 0, "fixes": 0,
+    })
     asyncio.run(page._run(page._build_call()))
 
-    assert page._result.detail.value == str(product_dir)
+    assert page._result.artifact == str(product_dir)
     assert page._artifact_row.visible is True
     opened: list[str] = []
     monkeypatch.setattr(EB, "open_path", lambda path: (opened.append(path) or (True, "")))
     page._on_open_artifact_dir()
-    assert opened == [str(product_dir.parent)]
+    assert opened == [str(product_dir)]
 
 
-def test_artifact_row_hides_again_on_flow_switch(tmp_path, monkeypatch):
+def test_artifact_row_survives_legacy_redirect(tmp_path, monkeypatch):
     page, _root = _make_page(tmp_path)
-    artifact = tmp_path / "out" / "A.tex"
+    artifact = tmp_path / "out" / "A" / "A.tex"
     artifact.parent.mkdir(parents=True)
     artifact.write_text("stub", encoding="utf-8")
-    _install_run(monkeypatch, page, 0, str(artifact))
+    _install_run(monkeypatch, page, 0, receipt={
+        "stage": "generated", "compiled": False, "directory": str(artifact.parent), "tex": str(artifact),
+        "pdf": "", "repaired": False, "unrecognized": [], "warnings": 0, "fixes": 0,
+    })
     asyncio.run(page._run(page._build_call()))
     assert page._artifact_row.visible is True
 
     page.activate("proofcheck")
-    assert page._artifact_row.visible is False
+    assert page._artifact_row.visible is True  # legacy one校 route only redirects; result stays available
 
 
 def test_open_dir_without_artifact_is_noop(tmp_path, monkeypatch):
@@ -250,7 +267,7 @@ def test_open_dir_without_artifact_is_noop(tmp_path, monkeypatch):
     assert opened == []
 
 
-# ── 5. exit1 = warn（黄），proofcheck 文案指向报告 ────────────────────────
+# ── 5. exit1 = warn（黄），旧 CLI 结果文案保持兼容 ─────────────────────
 def test_exit1_is_warn_for_proofcheck_and_convert():
     assert EB.result_level("proofcheck.py", 1) == "warn"
     assert EB.result_level("convert.py", 1) == "warn"

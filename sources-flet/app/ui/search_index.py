@@ -29,11 +29,12 @@ KIND_LABELS = {"page": "页面", "command": "命令", "recent": "最近", "path"
 
 #: `recent` 键 → 人话标签；未知键给通用兜底，保证以后新增的最近记录也能被搜到。
 RECENT_LABELS = {
+    "initial_dir": "最近初排目录",
+    "initial_pdf": "最近初排 PDF",
     "single_source": "最近源稿",
     "single_out": "最近输出根目录",
     "issue_dir": "最近期目录",
     "toc_report": "最近目录报告",
-    "proof_tex": "最近待核查 tex",
     "bib_returned": "最近 returned 文档",
     "bib_original": "最近原始稿",
     "bib_tex": "最近 bib tex",
@@ -56,7 +57,7 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("zoom.in", "放大界面", "外观", ("放大", "缩放", "zoom in")),
     ("zoom.out", "缩小界面", "外观", ("缩小", "缩放", "zoom out")),
     ("zoom.reset", "恢复 100% 缩放", "外观", ("缩放", "重置", "100%", "zoom reset")),
-    ("new.single", "新建单篇（打开单篇稿件页）", "命令", ("新建", "单篇", "稿件", "new")),
+    ("new.single", "打开初排转换", "命令", ("新建", "单篇", "稿件", "初排", "new")),
 )
 
 
@@ -86,8 +87,7 @@ class SearchEntry:
 def nav_entries(nav_tree=()) -> list[SearchEntry]:
     """一级页面 + 二级视图 → 可导航结果（批 114：视图全部进导航后的搜索直达）。
 
-    父项用页面默认路由（`goto:single` → main.goto 落到 `single:convert`），子项用
-    显式路由（`goto:single:proofcheck` / `goto:bib:edit` / `goto:issue:toc`）。
+    单篇父项固定落到 `single:convert`；其它视图用显式路由（如 `goto:bib:edit`）。
     """
     entries: list[SearchEntry] = []
     for section in nav_tree or ():
@@ -113,7 +113,7 @@ def nav_entries(nav_tree=()) -> list[SearchEntry]:
                     keywords.append(view["group"])
                 entries.append(SearchEntry(
                     kind="page", key=f"{key}:{view_key}",
-                    label=f"{label} · {view_label}",
+                    label=view_label if label == view_label else f"{label} · {view_label}",
                     detail=f"{group} · 视图",
                     keywords=tuple(keywords),
                     action=f"goto:{key}:{view_key}",
@@ -158,6 +158,9 @@ def recent_entries(recent, paths=None) -> list[SearchEntry]:
     entries: list[SearchEntry] = []
     if isinstance(recent, dict):
         for key, value in recent.items():
+            # 旧一校页的 recent.proof_tex 不再代表可继续的单篇工作。
+            if str(key) == "proof_tex":
+                continue
             if not isinstance(value, str) or not value.strip():
                 continue
             label = RECENT_LABELS.get(str(key), f"最近记录 · {key}")
@@ -227,4 +230,13 @@ def match_entries(entries, query: str, *, limit: int = DEFAULT_LIMIT) -> list[Se
         score += kind_boost.get(entry.kind, 0)
         scored.append((-score, index, entry))
     scored.sort(key=lambda item: (item[0], item[1]))
-    return [entry for _score, _index, entry in scored[:max(1, int(limit))]]
+    # 页面直达与旧“新建单篇”命令表达同一导航意图，只显示一条。
+    deduped: list[SearchEntry] = []
+    seen_single = False
+    for _score, _index, entry in scored:
+        if entry.action == "new.single" or entry.action in ("goto:single", "goto:single:convert"):
+            if seen_single:
+                continue
+            seen_single = True
+        deduped.append(entry)
+    return deduped[:max(1, int(limit))]

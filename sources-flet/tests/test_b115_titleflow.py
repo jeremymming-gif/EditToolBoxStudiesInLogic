@@ -64,19 +64,19 @@ def test_single_header_has_only_h1_and_desc():
     page, root = _build(P.SinglePage)
     assert page._crumb is None, "页头 crumb 只保留属性兼容，不应再创建"
     assert page._title_col.controls == [page._child_title, page._flow_desc]
-    # 批 116 NAV-B：h1 固定「单篇稿件」，不再靠父级 crumb 标识页面。
-    assert _texts(root).count("单篇稿件") == 1, "页头应固定一个「单篇稿件」h1"
+    # B-402：一级页与唯一流程同名，旧一校标签不再出现在导航。
+    assert _texts(root).count("初排转换") == 1, "页头应固定一个「初排转换」h1"
     titles = [ctl for ctl in _walk(root)
               if isinstance(ctl, ft.Text) and ctl.value == page._child_title.value]
     assert len(titles) == 1, "页头只能有一个同名 h1（toolbar 标题已隐藏）"
     assert titles[0] is page._child_title
-    # 切子页只换说明与 chip 选中态，h1 不变；crumb 不复活（批 116 NAV-B）。
+    # 旧深链兼容归一到唯一流程，不创建/切换一校子页。
     page.activate("proofcheck")
-    assert page._child_title.value == "单篇稿件"
+    assert page.flow_key == "convert"
+    assert page._child_title.value == "初排转换"
     assert page._title_col.controls == [page._child_title, page._flow_desc]
-    assert [chip.content.value for chip in page._flow_chips] == [
-        "初排转换", "一校核查"]
-    assert page._flow_chips[1].bgcolor == page.app.t.palette.nav_sel
+    assert "一校核查" not in _texts(root)
+    assert not getattr(page, "_flow_chips", [])
     assert page._crumb is None
 
 

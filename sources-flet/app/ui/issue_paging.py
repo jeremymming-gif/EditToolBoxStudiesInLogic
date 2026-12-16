@@ -90,6 +90,10 @@ class PagingPanel:
         self.only_input = C.text_field(t, hint_text="如 01,03", expand=True,
                                        value=self.only, on_change=self._only_changed)
         self.order_note = C.text("", t, "caption", t.palette.text_muted)
+        self.range_note = C.text(
+            "范围按当前编号目录读取；已确认的排除清单会沿用。目录有变或要调整排除项，"
+            "请回「排序与改名」重新核对并确认。",
+            t, "caption", t.palette.text_muted)
         self.selection_view = C.StatusView(t)
         self.preview_view = ft.Column(spacing=t.sp("half"))
         self.result_view = ft.Column(spacing=t.sp("half"))
@@ -97,6 +101,7 @@ class PagingPanel:
         self.view = ft.Column(spacing=t.sp("1"), controls=[
             ft.Row(spacing=t.sp("1"), wrap=True, controls=[self.preview_button, self.toc_checkbox]),
             C.form_field(t, "排序结果 JSON 路径（可选）", self.order_input),
+            self.range_note,
             C.form_field(t, "只编这几篇", self.only_input),
             self.order_note,
             self.selection_view.root,
@@ -218,9 +223,14 @@ class PagingPanel:
                 else:
                     self._set_summary(f"本期按当前 {articles} 个编号目录刷新", "ok")
                     if excluded:
-                        self.summary_text += f"，已排除 {excluded} 个编号目录"
-                if payload.get("order_source") == "saved" and excluded:
-                    self.summary_text += "。已确认的排除清单生效；若目录变化请重新核对排序"
+                        self.summary_text += f"；已排除 {excluded} 个编号目录（沿用已确认清单）"
+                    source = str(payload.get("order_source") or "")
+                    source_text = {
+                        "saved": "已保存的排序确认",
+                        "provided": "所选排序结果 JSON",
+                        "implicit_all": "当前编号目录（未应用排序结果）",
+                    }.get(source, "当前排序来源")
+                    self.summary_text += f"。来源：{source_text}。"
                 verify = str(payload.get("error") or "")
                 if "已确认的编号目录发生变化" in verify or "重新预览整期刷新并核准篇目" in verify:
                     self._set_summary(verify + "；请重新核对排序与排除清单", "warn")

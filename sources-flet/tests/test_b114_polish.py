@@ -62,7 +62,7 @@ def test_redetect_engine_updates_chrome_without_remounting_page():
     assert app.content.content is app.pages["settings"].root is settings
     assert app._toolbar_meta.value == "引擎就绪 · 本地只读"
     assert _texts(app._sidebar_engine_slot) == ["引擎 1.8.0 · 就绪", "本地运行 · 1.8.1"]
-    assert events == ["detect", ("status", "本地只读 · v1.8.1"), "home", "settings",
+    assert events == ["detect", ("status", "本地运行 · v1.8.1"), "home", "settings",
                       "single", "update", "引擎状态已刷新"]
 
 
@@ -613,7 +613,7 @@ def test_single_page_engine_extra_files_have_browse_buttons():
     labels = {"convert_bib": "参考文献 .bib（可空）",
               "convert_refs": "附加参考文献（可空）",
               "convert_sty": "样式文件（可空）",
-              "convert_skeleton": "模板骨架（可空）"}
+              "convert_skeleton": "模板骨架 .tex（可空）"}
     fields = {key: page.fields[key][0] for key in labels}
     for key, shown in labels.items():
         assert fields[key]._form_label == shown

@@ -16,7 +16,7 @@ from ui import tokens as T
 from . import harness as H
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-FLOW_LABELS = ["初排转换", "一校核查"]  # 单篇页两 flow（checkbib 已迁「引用库 → 规范化」）
+FLOW_LABELS = ["初排转换"]  # 独立一校入口已移除；Bib 处理仍在引用库
 BIB_VIEWS = ["overview", "query", "normalize", "import", "review",
              "edit", "dupes", "fieldfix", "health", "settings"]
 BIB_LABELS = ["概况", "查库", "规范化", "入藏", "待处理",
@@ -308,7 +308,7 @@ def s3_theme(ctx: H.RunContext) -> dict:
         return info
 
 
-# ── S4 单篇页两步骤 + 跳转规范化（A + C + D）────────────────────────────
+# ── S4 单篇初排入口 + 跳转规范化（A + C + D）──────────────────────────────
 def s4_single_flows(ctx: H.RunContext) -> dict:
     fixtures = ensure_fixtures()
     env = {
@@ -318,31 +318,14 @@ def s4_single_flows(ctx: H.RunContext) -> dict:
     }
     with ctx.session("s4", page="single", extra_env=env) as session:
         session.settle(0.8)
-        names = ["convert", "proofcheck"]
         rows: list[dict] = []
-        imgs: dict[str, object] = {}
         img = session.screenshot("s4_flow_convert")
-        imgs["convert"] = img
         ev0 = session.wait_event(
             "nav_change", lambda e: e.get("route") == "single:convert", timeout=8.0)
         H.expect(ev0.get("view") == "convert", f"S4 默认路由不是初排转换: {ev0}")
         rows.append({"flow": FLOW_LABELS[0], "route": "single:convert"})
-        ev1 = nav_route_click(session, "single", "proofcheck")
-        H.expect(ev1.get("route") == "single:proofcheck",
-                 f"S4 导航未切到一校核查: {ev1}")
-        img = session.screenshot(f"s4_flow_{names[1]}")
-        imgs["proofcheck"] = img
-        rows.append({"flow": FLOW_LABELS[1], "route": "single:proofcheck"})
-        H.expect(len(rows) == len(FLOW_LABELS) == 2,
-                 f"S4 单篇页应只有 2 个步骤子页，实际 {len(rows)}")
-        # 两个步骤的内容区必须真的不同（高亮 chip 只占一小块）
-        width, height = img.size
-        content = H.regions_for(session, width, height)["content"]
-        left, top, right, bottom = content
-        stats = H.diff_stats(imgs["convert"].crop((left, top, right, bottom)),
-                             imgs["proofcheck"].crop((left, top, right, bottom)))
-        H.expect(stats["mean"] > 0.3,
-                 f"S4 切换 convert→proofcheck 后内容区几乎没变化: {stats}")
+        H.expect(len(rows) == len(FLOW_LABELS) == 1,
+                 f"S4 单篇页应只有初排入口，实际 {len(rows)}")
         # 跳转按钮：单篇页保留入口，点击后落到「引用库 → 规范化」
         jump = _click_until_event(
             session, H.JUMP_BTN, "bib_normalize_jump", timeout=4.0,

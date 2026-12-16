@@ -1,8 +1,8 @@
 """批 116 · UX 修复 FIX-HELP：帮助页 IA 口径（P1-13）+ 目录最近跳转高亮（P2-12）。
 
 锁：
-1. 入口计数由 `ia_map` 现算，不再是「六个入口」：5 个一级页（引用库在侧栏无父行）
-   + 引用库页内导航 3 组 9 个视图 + 页头齿轮进设置；文案同时给出 `bib:settings` 可深链。
+1. 入口计数由 `ia_map` 现算：6 个一级页（包含引用库）+ 引用库页内导航 3 组 9 个视图
+   + 页头齿轮进设置；兼容深链由路由测试验证，不要求帮助文案展示路由字符串。
 2. 旧 IA 名一律不得回流：四组 / 10 视图 / 规范化 / 六个入口 / 「维护」组。
 3. 视图名统一「AI 辅助处理 Bib」；9 叶名称与 `ia_map` 逐一对得上（组名 查阅 / 采录 / 治理）。
 4. 快捷键段仍与外壳同源（`settings_shell.shortcut_rows`），不另抄一份。
@@ -16,6 +16,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import flet as ft
+import main as M
 
 from ui import help_content as HC
 from ui import help_page as HP
@@ -67,7 +68,7 @@ def _joined() -> str:
 
 def _facts() -> dict:
     """帮助页文案必须对齐的导航事实（直接读 ia_map，不抄常量）。"""
-    top = [entry for entry in IA.nav_parent_entries() if entry["key"] != "bib"]
+    top = IA.nav_parent_entries()
     groups = IA.group_views("bib")
     leaves = [view for view in IA.nav_views("bib") if not view.get("route_only")]
     return {"top": len(top), "groups": groups, "leaves": leaves}
@@ -76,7 +77,7 @@ def _facts() -> dict:
 # ── 1. 入口计数按实际导航现算 ─────────────────────────────────────────────
 def test_entry_count_follows_navigation_tree():
     facts = _facts()
-    assert facts["top"] == 5                      # 工作台/单篇/整期/设置/帮助
+    assert facts["top"] == 6                      # 工作台/初排/整期/引用库/设置/帮助
     assert [group["label"] for group in facts["groups"]] == ["查阅", "采录", "治理"]
     assert len(facts["leaves"]) == 9
     assert len({view["key"] for view in facts["leaves"]}) == 9
@@ -85,20 +86,63 @@ def test_entry_count_follows_navigation_tree():
     assert f"侧栏 {facts['top']} 个一级页" in joined
     assert f"引用库 {len(facts['groups'])} 组 {len(facts['leaves'])} 个视图" in joined
     assert "页头齿轮进设置" in joined
-    assert "单篇页里的 AI 面板" in joined
+    assert "初排转换页可选 AI 辅助" in joined
 
 
 def test_entries_entry_documents_three_groups_nine_leaves_and_gear():
     joined = _joined()
     entry = next(detail for name, _where, detail in HC.ENTRIES if name == "引用库")
     assert entry.startswith("3 组 9 个视图：")
-    assert "bib:settings" in entry and "深链" in entry
+    assert "设置走页头齿轮" in entry
+    assert "bib:settings" not in entry  # 内部兼容路由不是面向用户的入口文案。
     for group in _facts()["groups"]:
         assert group["label"] in entry, group["label"]
         for view in group["views"]:
             assert view["label"] in entry, view["label"]
     # 渲染出来的入口说明与常量同一份
     assert entry in joined
+
+
+def test_legacy_bib_settings_deeplink_remains_routable_without_public_copy():
+    class Store:
+        def __init__(self):
+            self.values = {}
+
+        def set(self, key, value):
+            self.values[key] = value
+
+    class Page:
+        def __init__(self):
+            self.activated = []
+
+        def ensure_built(self):
+            return object()
+
+        def activate(self, view, *, source):
+            self.activated.append((view, source))
+
+        def on_show(self):
+            pass
+
+    app = object.__new__(M.App)
+    page = Page()
+    app.pages = {"bib": page}
+    app.current_page_key = "home"
+    app.current_route = "home"
+    app.page_switches = []
+    app.store = Store()
+    app.mark = lambda *_args, **_kwargs: None
+    app._nav_open_for = lambda route: {"route": route}
+    app._sync_toolbar = lambda: None
+    app._prepare_nav_focus = lambda _page: None
+    app._send_nav_update = lambda **_kwargs: None
+
+    M.App.navigate(app, "bib:settings", source="legacy-deeplink")
+
+    assert app.current_route == "bib:settings"
+    assert page.activated == [("settings", "legacy-deeplink")]
+    assert app.store.values["last_route"] == "bib:settings"
+    assert "bib:settings" not in _joined()
 
 
 # ── 2. 旧 IA 名不得回流（渲染文本 + 纯数据文案都查）────────────────────────
@@ -115,7 +159,8 @@ def test_stale_ia_wording_is_gone_from_copy_and_render():
         assert stale not in rendered, stale
         assert stale not in data, stale
     assert "AI 辅助处理 Bib" in rendered
-    assert "AI 辅助处理 Bib" in next(d for _n, _w, d in HC.ENTRIES if "单篇" in _n)
+    initial = next(d for n, _w, d in HC.ENTRIES if n == "初排转换")
+    assert "AI 辅助处理 Bib" in initial
 
 
 def test_navigation_source_comments_match_rendered_bib_navigation():
@@ -128,8 +173,8 @@ def test_navigation_source_comments_match_rendered_bib_navigation():
     assert "页内导航按 3 组排列 9 个视图" in HP.HelpPage._entries_note.__doc__
 
 
-def test_single_page_points_to_intake_group_readback_check():
-    entry = next(detail for name, _where, detail in HC.ENTRIES if name == "单篇稿件")
+def test_initial_conversion_points_to_intake_group_readback_check():
+    entry = next(detail for name, _where, detail in HC.ENTRIES if name == "初排转换")
     assert "「引用库 → 采录 → AI 辅助处理 Bib」" in entry
 
 

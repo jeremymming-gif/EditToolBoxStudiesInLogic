@@ -41,7 +41,7 @@ def test_gui_s3_dark_mode_switch(gui_ctx):
 
 
 def test_gui_s4_single_page_flows(gui_ctx):
-    """S4：单篇稿件三步骤 chip 可见/可切换，内容确实不同。"""
+    """S4：单篇稿件只呈现初排转换入口，并可跳转引用库。"""
     info = S.s4_single_flows(gui_ctx)
     assert [row["flow"] for row in info["flows"]] == S.FLOW_LABELS
 

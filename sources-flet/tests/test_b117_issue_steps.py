@@ -177,7 +177,9 @@ def test_merge_zero_pages_is_warning_not_success():
     page._merge_info = {"pages": 0, "path": "/tmp/out.pdf"}
     labels = _texts(page._merge_result())
     assert not any("✅" in value for value in labels)
-    assert any("没有可合并的 PDF" in value for value in labels)
+    assert any("当前没有可读的篇目 PDF" in value for value in labels)
+    assert any("不代表整期齐备" in value for value in labels)
+    assert any("刷新页码" in value for value in labels)
     page._apply_status("merge", 0, False, 1.2, "/tmp/out.pdf")
     assert page._state_of("merge") == "warn"
     # 正常篇数仍显示成功（防过度收紧）。

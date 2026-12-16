@@ -2,7 +2,7 @@
 
 对应评审 `b115-ux-review2`：
 - P1 #11：11px `text_faint` 浅色白底仅 3.26:1，暗色 #2C2C2E 上 4.27:1；
-- P1 #12：1160×780「单篇稿件」展开后系统段被裁，1000 折叠时不可见；
+- P1 #12：1160×780「初排转换」展开后系统段被裁，1000 折叠时不可见；
 - P2 #11：内容面板右缘贴窗，右上 10px 圆角被裁；
 - P2 #10：⌘K 无面板 —— 当前无用户可见 ⌘K 提示（仅 ia_map 注释），见证据 notes。
 """
@@ -147,11 +147,12 @@ def test_flat_nav_is_scrollable_with_all_rows_at_1160x780() -> None:
     assert isinstance(nav.scroll, ft.Scrollbar)
     assert nav.scroll.thumb_visibility is True, "780 高必须常显滚动条，否则用户不知道下面还有内容"
     labels = _texts(nav)
-    for wanted in ("工作台", "单篇稿件", "整期装配", "引用库",
+    for wanted in ("工作台", "初排转换", "整期装配", "引用库",
                    "系统", "设置", "帮助与关于"):
         assert wanted in labels, f"导航缺少 {wanted}"
+    assert labels.count("初排转换") == 1
     # 单篇/整期/引用库的二级视图都不再出现在侧栏（批 116 NAV-B / BIB-NAV2）。
-    for gone in ("初排转换", "一校核查", "检查tex信息",
+    for gone in ("单篇稿件", "一校核查", "检查tex信息",
                  "查阅", "采录", "治理", "概览", "待处理", "库健康"):
         assert gone not in labels, f"扁平侧栏不应再有子项/组标签 {gone}"
     # 系统段是列表尾部：滚动到底即可见（控件存在，不依赖窗口高度重建）。

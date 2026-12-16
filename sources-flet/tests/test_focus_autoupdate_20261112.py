@@ -337,19 +337,17 @@ def test_single_page_focus_falls_back_to_output_when_source_missing():
     assert page.nav_focus_target() is out
 
 
-def test_single_page_focus_uses_proof_tex_on_proofcheck():
-    """F2-12：切到一校核查后，落点必须是本步骤的 proof_tex，不能复用旧源稿件。"""
+def test_single_page_focus_uses_source_for_only_conversion_flow():
+    """移除独立一校入口后，单篇导航焦点仍落在初排源稿字段。"""
     page = SinglePage.__new__(SinglePage)
-    stale_source, proof_tex = _FocusControl(), _FocusControl()
-    page.flow_key = "proofcheck"
+    source, output = _FocusControl(), _FocusControl()
+    page.flow_key = "convert"
     page.fields = {
-        "single_source": [stale_source],
-        "single_out": [stale_source],
-        "proof_tex": [proof_tex],
+        "single_source": [source],
+        "single_out": [output],
     }
 
-    assert page.nav_focus_target() is proof_tex
-    assert page.nav_focus_target() is not stale_source
+    assert page.nav_focus_target() is source
 
 
 def test_single_page_focus_does_not_reuse_source_without_flow_target():
@@ -360,6 +358,25 @@ def test_single_page_focus_does_not_reuse_source_without_flow_target():
     page.fields = {"single_source": [stale_source]}
 
     assert page.nav_focus_target() is None
+
+
+def test_ai_task_does_not_focus_hidden_parent_fields_before_or_after_navigation():
+    page = SinglePage.__new__(SinglePage)
+    source, volume = _FocusControl(), _FocusControl()
+    page.flow_key = "convert"
+    page._aiw_open = True
+    page._aiw_parameters_open = False
+    page.fields = {"convert_vol": [volume], "single_source": [source]}
+    page.focus_after_nav = lambda: volume
+    scheduled = []
+    app = SimpleNamespace(page=SimpleNamespace(run_task=lambda *args: scheduled.append(args)),
+                          mark=lambda *_args, **_kwargs: None)
+    target = M.App._prepare_nav_focus(app, page)
+    assert target is None
+    M.App._focus_after_nav(app, page, target=target)
+    assert not scheduled
+    page._aiw_parameters_open = True
+    assert M.App._prepare_nav_focus(app, page) is source
 
 
 def test_focus_after_nav_schedules_focus_and_autofocus_release():

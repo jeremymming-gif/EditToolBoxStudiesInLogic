@@ -242,24 +242,13 @@ def test_proof_check_card_result_state_stays_borderless():
     assert len(card.rules_box.controls) == 1
 
 
-def test_single_page_proofcheck_has_no_card_empty_and_result_states(monkeypatch):
-    made: list[ft.Control] = []
-    real_card = C.card
-
-    def spy(*args, **kwargs):
-        ctl = real_card(*args, **kwargs)
-        made.append(ctl)
-        return ctl
-
-    monkeypatch.setattr(C, "card", spy)
+def test_legacy_proofcheck_activate_preserves_controls_without_creating_proof_ui():
     page, root = _build_single()
-    page.activate("proofcheck")  # 空态：还没有核查结果
-    assert page._proof.root.visible is True
-    ids = {id(ctl) for ctl in _walk(root)}
-    assert not any(id(ctl) in ids for ctl in made), "一校核查空态仍有 C.card 控件"
-    page._proof.show(CK.ProofReport(
-        manual=1, fixable=0, total=1, rule_count=1, ok=True,
-        conclusion="有 1 处需要人工处理",
-    ))
-    ids = {id(ctl) for ctl in _walk(root)}
-    assert not any(id(ctl) in ids for ctl in made), "一校核查结果态仍有 C.card 控件"
+    field_controls = {key: tuple(value) for key, value in page.fields.items()}
+    mounted = {id(control) for control in _walk(root)}
+    page.activate("proofcheck", source="legacy")
+    assert page.flow_key == "convert"
+    assert {key: tuple(value) for key, value in page.fields.items()} == field_controls
+    assert {id(control) for control in _walk(root)} == mounted
+    assert not hasattr(page, "_proof")
+    assert "proof_tex" not in page.fields

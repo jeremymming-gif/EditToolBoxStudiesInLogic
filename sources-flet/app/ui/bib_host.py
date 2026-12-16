@@ -57,8 +57,8 @@ BIB_NAV_NARROW_BELOW = 1100
 #: 不能反向 import，故这里保留一份说明文本，改口径时两处一起改）。
 BIB_WRITE_RULES = (
     "W1 写库四步：预览（不写库）→ 确认 → 校验库指纹 → 原子替换。\n"
-    "W2 只本地：写成功后自动提交 1 条，只含 bibliography.jsonl；绝不自动 push。\n"
-    "W3 概览 / 查库只读；AI 辅助处理 Bib 只改你选定的 .bib，不碰中央库。"
+    "W2 只本地：写库后尝试自动提交，仅含 bibliography.jsonl；未变化或提交失败时会如实提示；绝不自动 push。\n"
+    "W3 概览 / 查库只读；AI 辅助处理 Bib 只处理你选定的独立 .bib（或其工作副本），不写中央库。"
 )
 
 #: 旧 BibPage 属性名 → 新路由。`__getattr__` 返回懒实例化后的视图对象；
@@ -571,8 +571,8 @@ class BibHost(BasePage):
             narrow_after = str(groups[split - 1]["views"][-1]["key"])
         payload = [
             [{"key": str(view["key"]), "label": str(view.get("tab_label") or view["label"]),
-              "tooltip": str(group["label"]) if position == 0 else None}
-             for position, view in enumerate(group["views"])]
+              "tooltip": f"{group['label']} · {view.get('label') or view.get('tab_label')}"}
+             for view in group["views"]]
             for group in groups
         ]
 

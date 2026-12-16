@@ -501,6 +501,7 @@ class EngineCall:
     stdin_text: str | None = field(default=None, repr=False)
     explicit_api_only: bool = False
     explicit_ai_key: str = field(default="", repr=False)
+    receipt_token: str = field(default="", repr=False)
 
     @property
     def display(self) -> str:
@@ -2255,6 +2256,9 @@ async def run_call(
         stdin_text = call.stdin_text
     explicit_api_only = getattr(call, "explicit_api_only", False)
     env = env_for_run(None if explicit_api_only else api, notes)
+    env.pop("SLCN_CONVERT_RECEIPT", None)
+    if call.entry == "convert.py" and getattr(call, "receipt_token", ""):
+        env["SLCN_CONVERT_RECEIPT"] = call.receipt_token
     if explicit_api_only:
         for name in tuple(env):
             if name.startswith("SLCN_LLM_") or name in {"SLCN_SEARCH_REFS", "SLCN_COMPILE_FIX_API_KEY"}:

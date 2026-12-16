@@ -167,20 +167,20 @@ class HelpPage(BasePage):
         """入口计数从导航树现算（`ia_map` 是唯一事实来源，不写死「六个入口」）。
 
         引用库在侧栏只有单叶：页内导航按 3 组排列 9 个视图，设置走页头齿轮
-        （`bib:settings` 仅路由）；一级页行 = 工作台 / 单篇 / 整期 / 设置 / 帮助 共 5 行。
+        （`bib:settings` 仅路由）；一级页包含引用库。
         """
-        top = [entry for entry in IA.nav_parent_entries() if entry["key"] != "bib"]
+        top = IA.nav_parent_entries()
         groups = IA.group_views("bib")
         leaves = [view for view in IA.nav_views("bib") if not view.get("route_only")]
         return (f"侧栏 {len(top)} 个一级页；引用库 {len(groups)} 组 {len(leaves)} 个视图"
-                "（页头齿轮进设置）；单篇页里的 AI 面板")
+                "（页头齿轮进设置）；初排转换页可选 AI 辅助")
 
     def _entry_detail(self, name: str, detail: str) -> str:
         if name != "AI 任务书":
             return detail
         enabled = bool(self.app.store.get("ai.enabled", False))
         state = "已启用" if enabled else "已关闭"
-        return f"当前{state}；开启后按预算调用，禁止发送未刊稿。"
+        return f"本机 API 设置当前{state}。Chat 任务书可在本地准备，复制给外部模型前请核对材料，禁止发送未刊稿。"
 
     def _entry(self, name: str, where: str, detail: str) -> ft.Column:
         t = self.t
@@ -304,7 +304,7 @@ class HelpPage(BasePage):
                      else "已关闭"),
             C.kv_row(t, "外壳", f"Flet {app.flet_version} · Python {app.python_version}",
                      mono=True),
-            self._item("页面", "6 个（工作台 / 单篇稿件 / 整期装配 / 引用库 / 设置 / 帮助与关于）"),
+            self._item("页面", "6 个（工作台 / 初排转换 / 整期装配 / 引用库 / 设置 / 帮助与关于）"),
             self._item("许可", HC.LICENSE),
             self._item("第三方", HC.THIRD_PARTY),
         )

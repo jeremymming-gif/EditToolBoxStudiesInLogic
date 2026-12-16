@@ -221,8 +221,8 @@ def test_run_call_accepts_stdin_text():
 
 def test_single_page_flow_renamed_and_merge_not_reintroduced():
     from ui import pages
-    # 批 112 S3a2：交回 .bib 体检已迁到「引用库 → 规范化」，单篇页只剩 2 步。
-    assert set(pages.SinglePage.FLOWS) == {"convert", "proofcheck"}
+    # B-402：GUI 只保留初排；一校 CLI 仍由 engine_bridge 独立承接。
+    assert set(pages.SinglePage.FLOWS) == {"convert"}
     assert "checkbib" not in pages.SinglePage.FLOWS
     assert not hasattr(pages.SinglePage, "_build_checkbib")
     assert not hasattr(pages.SinglePage, "_echo_checkbib_report")
@@ -230,6 +230,8 @@ def test_single_page_flow_renamed_and_merge_not_reintroduced():
     source = open(NR.__file__, encoding="utf-8").read()
     assert "--merge-into" in source  # 仅存于内部 docstring 的并回红线说明；可见文案写「合并到目标记录」
     assert "merge_back" not in source
+    # GUI 去掉一校入口不删除保留的引擎 CLI 契约。
+    assert EB.proofcheck_call(tex="a.tex").entry == "proofcheck.py"
 
 
 # ── NR-010 报告回显 / stdin 守卫迁到 NormalizeView：最小假壳，不建控件、不跑引擎 ──

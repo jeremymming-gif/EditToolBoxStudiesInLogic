@@ -319,10 +319,10 @@ class SettingsStore:
     def _migrate_route(self) -> None:
         """旧键 → last_route / nav_open（仅首次迁移或坏值时调用；不删旧键）。"""
         page = str(self.data.get("last_page") or "home")
-        flow = str(self.data.get("single_flow") or "convert")
+        # 旧 single_flow/proofcheck 配置只恢复到初排页，不迁移成任何运行动作。
         view = str(self.data.get("bib_view") or "overview")
         if page == "single":
-            route = f"single:{flow if flow in ('convert', 'proofcheck') else 'convert'}"
+            route = "single:convert"
         elif page == "issue":
             route = "issue:overview"
         elif page == "bib":

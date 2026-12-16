@@ -19,6 +19,7 @@ import main as M  # noqa: E402
 from services import engine_bridge as EB  # noqa: E402
 from ui import normalize as NR  # noqa: E402
 from ui import pages as P  # noqa: E402
+from ui import search_index as SI  # noqa: E402
 
 APP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
 
@@ -261,12 +262,10 @@ def test_panel_paste_clipboard_fills_paste_box_and_toasts():
 
 # ── 12. _artifact_recent_key / SinglePage 残留面 ──────────────────────────
 def test_artifact_recent_key_has_no_checkbib():
-    page = object.__new__(P.SinglePage)
-    for flow in ("convert", "proofcheck"):
-        page.flow_key = flow
-        assert page._artifact_recent_key() in ("single_out", "proof_tex")
-    assert set(P.SinglePage.FLOWS) == {"convert", "proofcheck"}
-    assert P.SinglePage.FLOWS["proofcheck"]["label"] == "一校核查"
+    assert set(P.SinglePage.FLOWS) == {"convert"}
+    assert "_artifact_recent_key" not in P.SinglePage.__dict__
+    assert SI.RECENT_LABELS["initial_dir"] == "最近初排目录"
+    assert SI.RECENT_LABELS["initial_pdf"] == "最近初排 PDF"
     assert not hasattr(P.SinglePage, "_build_checkbib")
     assert not hasattr(P.SinglePage, "_echo_checkbib_report")
     # 验收硬指标：规范化迁走后 pages.py 不再出现 checkbib 字样。
@@ -276,13 +275,13 @@ def test_artifact_recent_key_has_no_checkbib():
 # ── 10. P2 钩子源码契约（真窗口冒烟在 evidence/smoke 里跑） ───────────────
 def test_p2_hooks_are_wired_in_source():
     source = open(os.path.join(APP_DIR, "main.py"), encoding="utf-8").read()
-    assert "P2_BIB_VIEW(view) / P2_SINGLE_FLOW(convert|proofcheck) / P2_AUTORUN_LEGACY=1" in source
+    assert "P2_BIB_VIEW(view) / P2_SINGLE_FLOW(convert|proofcheck; navigation only) / P2_AUTORUN_LEGACY=1" in source
     assert "def open_bib_view(self, view: str, *, source: str" in source
     assert 'navigate(f"bib:{bib_view}", source="env")' in source
     assert 'self.mark("bib_view_hook", view=bib_view, source="env")' in source
     assert 'source="env_fallback"' in source  # 非法视图回落概况并留证据
-    assert 'navigate(f"single:{single_flow}", source="env")' in source
-    assert 'self.mark("single_flow_hook", flow=single_flow, source="env")' in source
+    assert 'self.navigate("single:convert", source="env")' in source
+    assert 'route="single:convert"' in source
     assert "await self._autorun_normalize()" in source
     assert "normalize_redirect" in source  # 无输入时不再空等 _wait_run_finished
 
@@ -340,6 +339,7 @@ def _autorun_app(monkeypatch, *, bib="", initial_flow="convert"):
             mark=lambda event, **fields: events.append((event, fields)),
         )},
         mark=lambda event, **fields: events.append((event, fields)),
+        navigate=lambda route, source="nav": events.append(("navigate", route, source)),
         open_bib_view=lambda view, **kw: events.append(("open_bib", view, kw)),
         _wait_run_finished=wait_finished,
         run_seen=False, running=False, line_count=0,
@@ -379,12 +379,20 @@ def test_single_autorun_preserves_flow_with_legacy_flag(monkeypatch, flow, legac
 
     asyncio.run(M.App._autorun(app, flow))
 
-    assert ("single_run", flow) in events
-    assert ("wait",) in events
+    if flow == "convert":
+        assert ("single_run", "convert") in events
+        assert ("wait",) in events
+    else:
+        assert not any(event[0] == "single_run" for event in events)
+        assert not any(event[0] == "wait" for event in events)
+        assert ("autorun_legacy_navigation", {"target": "proofcheck", "route": "single:convert"}) in events
     assert not any(event[0] in ("open_bib", "normalize_run") for event in events)
-    assert app.pages["single"].fields["single_source"] == "anonymous.tex"
-    assert app.pages["single"].fields["single_out"] == "anonymous-out"
-    assert app.pages["single"].fields["proof_tex"] == "anonymous-proof.tex"
+    if flow == "convert":
+        assert app.pages["single"].fields["single_source"] == "anonymous.tex"
+        assert app.pages["single"].fields["single_out"] == "anonymous-out"
+        assert "proof_tex" not in app.pages["single"].fields
+    else:
+        assert app.pages["single"].fields == {}
 
 
 @pytest.mark.parametrize("state", ["run_seen", "running"])

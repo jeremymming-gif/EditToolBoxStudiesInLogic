@@ -1437,7 +1437,9 @@ class BibAiAssistView:
             rows.append(row)
         note = ""
         if self._is_library_page():
-            note = "引用库仅执行文献核实。"
+            note = "仅处理所选独立 Bib；不接收正文，也不写中央库。任务书范围与回件字段按本次设置展示。"
+        elif self._r3:
+            note = "第一阶段按生成稿正文实际引用行准备任务书；未引用条目不纳入。此阶段不查库，回件后第二阶段再查库并比对。"
         if self.scope_frozen and not self._r3:
             note = "执行范围在任务书生成后冻结；如需更改，请再出任务书。"
         controls: list[ft.Control] = [
@@ -1473,7 +1475,8 @@ class BibAiAssistView:
             S.section(t, "采纳范围（生成拟应用结果时生效）"),
             ft.Row(wrap=True, spacing=t.sp("2"), controls=rows),
             *self._text_item_checks(),
-            self._caption("引用库仅采纳文献核实结果。") if self._is_library_page()
+            self._caption("预览会生成候选；对比并确认后才写回所选独立 Bib 或工作副本。"
+                          "不写中央引用库，也不生成中央库 Git 提交。") if self._is_library_page()
             else self._caption("文字纠错默认不采纳。"),
         ])
 
@@ -3375,7 +3378,8 @@ class BibAiAssistView:
         scope = AI.r3_task_scope(text)
         if not scope["known"]:
             return scope["warning"]
-        caption = f"本次正文引用任务书：预计委派 {scope['count']} 条；未引用条目不纳入范围。"
+        caption = (f"本次正文引用任务书：预计委派 {scope['count']} 条；未引用条目不纳入范围。"
+                   "首阶段不查引用库；回件后第二阶段再查库并比对。")
         return caption + (f" {scope['warning']}" if scope["warning"] else "")
 
     async def _read_current_taskbook(self, *, force: bool = False) -> str:
@@ -4835,12 +4839,14 @@ class BibAiAssistView:
         if external:
             titles["waiting"] = "选择完整外部 Bib 来源"
         descriptions = {
-            "prepare": "确认文件、处理方式和执行范围，再生成任务书。",
+            "prepare": ("先选希望 AI 检查的内容。生成任务书只在本机进行，不会自动采纳建议。"
+                        if self.channel == "chat" else "先在本机生成任务书。发送前核对材料和预算，调用 API 可能产生费用。"),
             "waiting": ("使用本机配置请求 API，取回结果后再审阅。" if self.channel == "api" else
                         "先把任务书交给 AI，再将完整回复粘贴回来。"),
             "review": ("检查差异与采用值，确认后写入结果。" if ready else
-                       "默认保留原稿；生成拟应用结果不会改动目标文件。"),
-            "done": "本次处理已经结束，可打开结果或查看采用记录。",
+                       "默认保留原稿；生成拟应用结果不会改动目标文件。改选后需重新预览。"),
+            "done": ("请核实交付状态，再决定是否重试。" if initial and not self.delivery_ok else
+                     "本次处理已经结束，可打开结果或查看采用记录。"),
         }
         if external:
             descriptions["waiting"] = "重新选择完整 Bib 文件或粘贴其全部正文；本步不会使用之前隐藏的 AI 回复。"

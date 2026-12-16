@@ -447,7 +447,8 @@ class OverviewView:
         rows: list = []
         if self.loaded and (self.detail.get("records") or 0) == 0:
             rows.append(S.empty_row(
-                t, "库里还没有条目；导入 .bib 后列出待办。",
+                t, "中央引用库目前为空。先从已有 .bib 入藏；没有 Bib 时可粘贴 BibTeX。"
+                   "入藏会先预览，再由你确认写入中央库。",
                 action=C.text_button("入藏新条目", lambda e: self._goto("import"), t,
                                      height=28)))
         else:
@@ -497,6 +498,18 @@ class OverviewView:
     def _body_controls(self, narrow: bool) -> list[ft.Control]:
         t = self.t
         parts: list = []
+        if self.loaded and self.detail.get("records") == 0:
+            parts.append(C.notice_bar(
+                "常用入口：入藏已有 Bib · 查库检索中央库 · AI 辅助处理 Bib 只处理所选独立 Bib。",
+                t, "info"))
+            parts.append(ft.Row(spacing=t.sp("1"), wrap=True, controls=[
+                C.primary_button("入藏 Bib…", lambda e: self._goto("import"), t,
+                                 icon="LIBRARY_ADD", height=30),
+                C.secondary_button("查库", lambda e: self._goto("query"), t,
+                                   icon="SEARCH", height=30),
+                C.secondary_button("治理工具：库健康", lambda e: self._goto("health"), t,
+                                   icon="HEALTH_AND_SAFETY", height=30),
+            ]))
         if self.error and self.loaded:
             parts.append(self._error_bar())
         if self.cancelled:

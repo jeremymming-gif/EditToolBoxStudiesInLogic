@@ -121,6 +121,8 @@ class BibVersionSyncView:
             self._run(self.ensure_loaded())
         t = self.t
         body = ft.Column(spacing=t.sp("2"), scroll=C.scrollbar(t), expand=True, controls=[
+            C.notice_bar("本页只读取版本状态；看到提交记录或未推送数量，不表示本次操作已写库或已生成提交。",
+                         t, "info"),
             self._target_card(), self._status_card(), self._actions_card(),
             *[C.notice_bar(message, t, tone) for tone, message in self.notices],
         ])
@@ -187,7 +189,8 @@ class BibVersionSyncView:
             controls.append(C.section_title("最近库提交", t))
             controls.extend(C.text(item, t, "small", t.palette.text) for item in recent[:3])
         controls.append(C.text(
-            "本页没有 diff 查看能力；不会执行 pull、fetch、冲突解决、force 或覆盖。",
+            "版本状态只反映 Git 记录；只有明确执行入藏/编辑等写库操作才会改中央库。"
+            "本页不会执行 pull、fetch、冲突解决、force 或覆盖。",
             t, "caption", t.palette.text_muted))
         return C.card(ft.Column(spacing=t.sp("half"), controls=controls), t)
 

@@ -204,7 +204,7 @@ def test_sidebar_bib_section_is_one_leaf_with_badge_and_no_captions() -> None:
     assert labels.count("引用库") == 1
     for caption in CAPTIONS:
         assert caption not in labels
-    assert labels[:5] == ["工作区", "工作台", "单篇稿件", "整期装配", "引用库"]
+    assert labels[:5] == ["工作区", "工作台", "初排转换", "整期装配", "引用库"]
     assert labels.index("系统") > labels.index("引用库")
     assert "157" in labels
 
@@ -260,15 +260,12 @@ def test_inpage_nav_nine_chips_two_dividers_and_single_row(monkeypatch) -> None:
     rows = [c for c in nav.content.content.controls if isinstance(c, ft.Row)]
     assert [row.spacing for row in rows] == [host.t.px(4)] * 3
 
-    # 语义补偿：每组第一个 chip 的 tooltip = 组名；其它 chip 无 tooltip。
+    # 组名与完整视图名都可从每个 chip 的提示中获知，治理入口无需猜测分组。
     groups = IA.group_views("bib")
-    first_keys = {str(group["views"][0]["key"]) for group in groups}
     for group in groups:
-        first = next(chip for chip in _chips(nav)
-                     if chip._bib_nav_key == group["views"][0]["key"])
-        assert first.tooltip == group["label"]
-    assert all(chip.tooltip is None for chip in _chips(nav)
-               if chip._bib_nav_key not in first_keys)
+        for view in group["views"]:
+            chip = next(chip for chip in _chips(nav) if chip._bib_nav_key == view["key"])
+            assert chip.tooltip == f"{group['label']} · {view['label']}"
 
 
 def test_inpage_nav_marker_has_empty_captions_and_rendered_divider_count(
@@ -360,10 +357,10 @@ def test_narrow_window_wraps_to_two_rows_with_all_nine_chips(monkeypatch) -> Non
     # 行 1 有 read|intake 一条线；行 2 只有 treat 组，行间不画多余分隔符。
     assert len(_dividers(rows[0])) == 1
     assert _dividers(rows[1]) == []
-    # 每组第一个 chip 的 tooltip 在各自行内保留。
-    assert _chips(rows[0])[0].tooltip == "查阅"
-    assert _chips(rows[0])[2].tooltip == "采录"
-    assert _chips(rows[1])[0].tooltip == "治理"
+    # 窄窗下组名与完整视图提示仍保留。
+    assert _chips(rows[0])[0].tooltip == "查阅 · 概览"
+    assert _chips(rows[0])[2].tooltip == "采录 · 入藏"
+    assert _chips(rows[1])[0].tooltip == "治理 · 待处理"
 
 
 def test_nav_attaches_when_view_wraps_page_shell_in_root_container(monkeypatch) -> None:

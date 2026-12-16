@@ -52,13 +52,14 @@
 5. **产物布局与文件名是契约的一部分**（`<out>/<作者名>/…`、`reference.bib.ai前`、`_文献核实.md`、`_回读校验报告.md`），不许改。
    位置：`Engine/docs/ENGINE_API.md` 二「产物」、十.3。
    第 57 批起协同交付还多 `<名>.tex.ai前`（低置信 META/FN 建议改写输出 `.tex` 前的备份）：与 bib 备份同构——有写入才复制、随原子交付进最终目录、`--clean` 不删（不在 `Engine/slcn/clean.py` 的中间文件后缀表里）；bib 用 `slcn/coop.py` 的 `restore_bib_backup()` 复原、`.tex` 用 `restore_tex_backup()`；两份备份各自只代表「本次之前」。
-6. **引用库只读比对只增日志**（第 58 批）：初排默认（未执行核实）在默认库存在时多打一行
-   `引用库比对：命中 X / 候选 Y / 未命中 Z（只读，不改产物）`；不改 `.tex`/`reference.bib`/任务书/状态/argv，无库静默，`--no-bibdb-verify` / `--no-bibdb` 关闭。
-   位置：`Engine/convert.py` 的 `bibdb_readonly_scan()`；`Engine/tests/test_batch58_bibdb_auto.py`。
-7. **全文附三是可选通道、默认关**（第 59 批）：`--coop-fulltext {context,full}` 只配合 `--coop-taskbook-only`，只把正文/引用上下文写进任务书「附三」（context 4 万 / full 8 万字符只是**超长提示阈值**；批63 起**不截断**、整篇发送，日志/任务书如实提示）；默认不带 flag 时任务书/产物/stdout 与批 58 逐字节相同。
+6. **普通初排的引用库回填只改生成稿**：默认对安全命中条目应用库内字段到生成的 `reference.bib`；不改源稿或共享库，候选/未命中不动。`--no-bibdb-apply` 是旧 CLI 的只读比对模式；`--no-bibdb-verify` / `--no-bibdb` 关闭普通通道。GUI「先查引用库」偏好不控制普通回填，也不控制 R3 AI 工作流。
+   位置：`Engine/slcn/bibpipeline.py` 的 `bibdb_readonly_scan()` / `_bibdb_apply_backfill()`；`Engine/convert.py` 的普通转换分支；`sources-flet/app/ui/bib_prefs.py`。
+7. **R3 AI 材料按入口限定**：单篇初排任务书依正文可识别引用范围准备材料，不读共享引用库；无可识别引用时不得把未引用条目原文扩展给 AI。独立 Bib 入口以用户选定 Bib 的有效条目及依赖为范围，不要求正文材料。
+   位置：`Engine/slcn/ai_workflow_taskbook.py` 的 `build_context()`；`Engine/slcn/ai_workflow_convert.py` 的源侧证据准备；`Engine/tests/` 的 AI 工作流任务书范围测试。
+8. **旧 CLI 全文附三是可选通道、默认关**：`--coop-fulltext {context,full}` 只配合 `--coop-taskbook-only`，只把正文/引用上下文写进任务书「附三」（context 4 万 / full 8 万字符只是**超长提示阈值**；现行 CLI 不截断，日志/任务书如实提示）；默认不带 flag 时任务书/产物/stdout 与旧默认 CLI 行为相同。
    state schema 仍 1、`fulltext` 仅启用时写且**不入 fingerprint**，协同记录只记 mode/字数/截断/估算、**不落正文**。
    位置：`Engine/convert.py` 的 `--coop-fulltext`、`Engine/slcn/coop.py` 的 `extract_fulltext()`；`Engine/tests/test_batch59_coop_fulltext.py`。
-8. **直连 API 全文核查是 report-only 的可选通道**（第 60 批）：`--llm-fulltext` 默认关、只配合 `--verify-refs`
+9. **旧 CLI 直连 API 全文核查是可选通道**：`--llm-fulltext` 默认关、只配合 `--verify-refs`
    的 ⑪ 直连路径（未配置端点 / 与 `--verify-plan` / 两段式同用 → exit 2 且零请求）；只生成
    `<名>_AI全文复核.md`（逐条建议/分片，**不落正文全文**）；**批63 起默认把通过批57安全闸的 BIB/META/FN 建议
    自动应用到产物**（改前备份 `.ai前`、`.ai前` 已存在不覆盖、0 条不写、冲突/漂移拒绝、逐条记录），
@@ -66,12 +67,12 @@
    单片失败 fail-soft（标「AI 建议不可用」，退出码 0）；预算闸超限 exit 2 零请求。
    位置：`Engine/convert.py` 的 `--llm-fulltext` / `render_llm_fulltext_report()`；`Engine/tests/test_batch60_llm_fulltext.py`。
 
-9. **人工元数据只经 `--metadata-json`**（第 63b 批；B-287 起两段式同用）：GUI「填写元数据…」→ 临时 JSON → 该参数；**不传时产物/argv/stdout 与批 63 逐字节相同**，
+10. **人工元数据只经 `--metadata-json`**（第 63b 批；B-287 起两段式同用）：GUI「填写元数据…」→ 临时 JSON → 该参数；**不传时产物/argv/stdout 与批 63 逐字节相同**，
    空值不覆盖、缺字段仍写占位；**两段式第一段写进暂存 `.tex` 并在状态 `structured_metadata` 记 sha256（schema 仍 1）**，第二段不带 JSON、照旧从暂存状态继承；
    第二段显式带 JSON 必须 sha256 相同，不同 / 旧状态无该键 → exit 2（请重跑第一段）；`.doc/.docx` 自动元数据识别已取消，`.docx` 仅 CLI 高级兜底。
    位置：`Engine/convert.py` 的 `load_metadata_json()` / `--metadata-json`；`Engine/slcn/coop.py` 的 `make_structured_metadata()` / `check_structured_metadata()`；`Engine/slcn/build.py` 的 `structured_fields()`；`Engine/tests/test_batch63b_metadata_json.py`、`Engine/tests/test_b287_coop_metadata.py`。
 
-10. **编号清单标号五括号并列 + biber 成功判据**（B-290）：编号清单标号认 `[N]`/`（N）`/`(N)`/`〔N〕`/`【N】`/`［N］`/`N.`，同一条目解析结果一致，ASCII 通道产物逐字节不变；`--compile` 的 biber 步在有 `.bcf` 时要求 `.bbl` 非空且 `.blg` 无 ERROR（否则 exit 2），无 `.bcf`（无 cite）容忍非零退出码。
+11. **编号清单标号五括号并列 + biber 成功判据**（B-290）：编号清单标号认 `[N]`/`（N）`/`(N)`/`〔N〕`/`【N】`/`［N］`/`N.`，同一条目解析结果一致，ASCII 通道产物逐字节不变；`--compile` 的 biber 步在有 `.bcf` 时要求 `.bbl` 非空且 `.blg` 无 ERROR（否则 exit 2），无 `.bcf`（无 cite）容忍非零退出码。
     位置：`Engine/slcn/wordentry.py`、`Engine/slcn/footref.py`、`Engine/slcn/convert_compile.py`；`Engine/tests/test_b290_bib_parse_fixes.py`。
 
 ## 四、判据与体例的权威位置

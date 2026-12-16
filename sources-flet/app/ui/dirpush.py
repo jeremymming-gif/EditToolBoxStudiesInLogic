@@ -403,7 +403,8 @@ class DirPushPanel:
                         else "留空 = 选择期目录后写入该期 000 Table of Contents")
         level, message = validate_out_root(out_root, issue)
         rows: list = [
-            C.notice_bar("输出根落在代码仓内会二次确认；推送将实际写入文件。",
+            C.notice_bar("将生成《目录摘要》Word（.docx）并写入上方输出根；这会实际改变目标文件，"
+                         "同名文件会被覆盖且不留备份。",
                          t, "info"),
             self.page.add_picker("输出根", "dirpush_out",
                                  f"目录摘要 docx 输出根；{default_hint}",
@@ -418,7 +419,7 @@ class DirPushPanel:
                     C.text("将写入", t, "caption", t.palette.text_muted),
                     C.text(target, t, "mono", t.palette.text, max_lines=1,
                            overflow=ft.TextOverflow.ELLIPSIS),
-                    C.text("同根下同名 docx 会被覆盖（不保留 .bak）",
+                    C.text("同名 docx 会覆盖且不留备份；本期还会单独写入目录摘要设置 JSON。",
                            t, "caption", t.palette.text_faint, max_lines=2),
                 ]),
             ),

@@ -15,9 +15,10 @@ from services import engine_bridge as EB
 from services import toc_settings as TS
 from ui import components as C
 
-PREVIEW_HINT = ("自动取最新检查报告；栏目表自动读入、运行前自动保存，"
-                "预览与生成无需先点「保存栏目表」。")
-TEXT_ONLY_HINT = "只生成 tex，不写入、不编译；取消勾选后会写入并编译。"
+PREVIEW_HINT = ("默认使用本期最新《信息检查》报告，也可手动选择旧报告；报告是检查时的快照，"
+                "若之后改过稿件，请重新运行信息检查。栏目表有改动时会在预览/生成前自动保存。")
+TEXT_ONLY_HINT = ("只生成 tex，不落位到 000、不编译；仍会写入 .toolbox-tmp 中间文件和结果 JSON，"
+                  "栏目表改动也会先自动保存。取消勾选后会落位并编译。")
 
 #: 批 121（B-355/E 车道接口）：生成中间件统一放期目录的 `.toolbox-tmp/`。
 TMP_DIR = ".toolbox-tmp"
@@ -90,6 +91,21 @@ def latest_report(issue: str) -> str:
         return str(reports[-1]) if reports else ""
     except OSError:
         return ""
+
+
+def report_status(issue: str, report: str) -> str:
+    """展示报告选择来源与文件时间；时间不能证明报告内容与稿件同步。"""
+    report = str(report or "")
+    if not report:
+        return "还没有信息检查报告；请运行「检查 tex 信息」生成报告。"
+    source = "手动选择" if report != latest_report(issue) else "本期最新报告（按文件修改时间）"
+    try:
+        stamp = datetime.datetime.fromtimestamp(os.path.getmtime(report)).strftime(
+            "%Y-%m-%d %H:%M")
+    except OSError:
+        return f"报告来源：{source} · 文件不可读或已移走：{os.path.basename(report)}"
+    return (f"报告来源：{source} · {os.path.basename(report)} · 文件修改：{stamp}。"
+            "这是检查时的结果；稿件之后有变动，请重新运行信息检查。")
 
 
 def article_rows(payload: dict) -> list[dict]:
@@ -348,15 +364,7 @@ class TocPanel:
         self._auto_load_settings(report)
         self._ensure_articles(report)
         self.editor_box.controls = self._editor_controls()
-        if report:
-            try:
-                stamp = datetime.datetime.fromtimestamp(
-                    os.path.getmtime(report)).strftime("%m-%d %H:%M")
-            except OSError:
-                stamp = ""
-            hint = f"最新：{os.path.basename(report)}" + (f" · {stamp} 修改" if stamp else "")
-        else:
-            hint = "还没有信息检查报告；先生成第 1 步报告，这里会自动取最新"
+        hint = report_status(self.page.field("issue_dir"), report)
         return [
             C.notice_bar(PREVIEW_HINT, self.t, "info"),
             self._report_picker_row(),
@@ -1012,14 +1020,14 @@ class TocPanel:
             rows.append(self._article_checklist())
         elif kind == "专栏":
             # 专栏但篇目还没载入：保留历史勾选的手动增删（专栏专属，见用户决定(b)）。
-            # B1：报告确认 0 篇时先说明「选择未被自动清空」，不误报「还没运行第 1 步」。
+            # B1：报告确认 0 篇时先说明「选择未被自动清空」，不误报尚未生成报告。
             empty_report = str(getattr(self, "_report_empty", "") or "")
             if empty_report:
                 rows.append(C.notice_bar(
                     "当前报告没有篇目（0 篇）：栏目选择未被自动清空；"
                     "下面仍可手动编辑/删除，或主动清空。", t, "warn"))
             if not self.selected and not empty_report:
-                rows.append(C.text("栏目篇目：尚未选择。先运行第 1 步「检查 tex 信息」，篇目清单会自动载入。",
+                rows.append(C.text("栏目篇目：尚未选择。运行「检查 tex 信息」后，篇目清单会自动载入。",
                                    t, "caption", t.palette.text_faint))
             for index, article in enumerate(self.selected):
                 # 用户 m03037：篇目名占满剩余宽度并单行省略——超长篇名不会把 ↑↓/删除 挤出面板。
@@ -1037,7 +1045,7 @@ class TocPanel:
                                     icon="DELETE_OUTLINE"),
                 ]))
             if not self.selected and not empty_report:
-                rows.append(C.text("还没有篇目清单：先运行第 1 步「检查 tex 信息」生成报告，篇目会自动载入。",
+                rows.append(C.text("还没有篇目清单：运行「检查 tex 信息」生成报告，篇目会自动载入。",
                                    t, "caption", t.palette.text_faint))
         elif kind == "专辑":
             # 2026-11-06 用户决定(c)：专辑 = 当期全部篇目自动收入；不显示逐篇勾选/手动增删。
@@ -1045,10 +1053,10 @@ class TocPanel:
             if count:
                 note = f"本期全部 {count} 篇自动收入（自动，无需勾选）。"
             elif str(getattr(self, "_report_empty", "") or ""):
-                # B1：报告确认 0 篇时如实告知，不再劝用户「运行第 1 步载入」。
+                # B1：报告确认 0 篇时如实告知，不再误导用户重复生成报告。
                 note = "当前报告没有篇目（0 篇）：本期没有可自动收入的篇目。"
             else:
-                note = "本期全部篇目自动收入；运行第 1 步载入篇目后这里显示数量。"
+                note = "本期全部篇目自动收入；运行「检查 tex 信息」载入篇目后这里显示数量。"
             rows.append(C.text(note, t, "caption", t.palette.text_muted))
         else:
             # 2026-11-06 用户决定(a)：本期无栏目 → 目录不带栏目信息，勾选/手动增删全部隐藏。

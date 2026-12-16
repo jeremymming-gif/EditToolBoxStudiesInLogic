@@ -254,6 +254,11 @@ def _bib(page) -> ft.Control:
                    ]),
                    page._bib_lookup_switch,
                ]),
+        C.text("此偏好控制初排核实阶段是否查库；普通初排现有的 reference.bib 自动回填仍会照常进行。"
+               "R3 第一阶段按正文实际引用行准备任务书、不查库，回件后再查库并比对。",
+               t, "caption", t.palette.text_muted, max_lines=4),
+        C.text("引用库页的 AI 辅助处理 Bib 只处理所选独立 Bib 或工作副本，不写中央库。",
+               t, "caption", t.palette.text_muted, max_lines=3),
     )
 
 

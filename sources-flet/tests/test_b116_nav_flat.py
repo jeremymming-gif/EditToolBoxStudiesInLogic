@@ -1,12 +1,12 @@
-"""批 116 NAV-B（用户拍板方案 B）：侧栏全扁平 + 整期进度徽标 + 单篇页内 chip。
+"""批 116 NAV-B：侧栏全扁平 + 整期进度徽标；B-402 移除单篇一校入口。
 
 契约（不建窗口、不跑引擎）：
-1. 工作区三页（工作台/单篇稿件/整期装配）全是叶子：28 高、无 chevron、无子行；
-   单篇点击沿用上次视图，整期点击走上次步骤。
+1. 工作区三页（工作台/初排转换/整期装配）全是叶子：28 高、无 chevron、无子行；
+   初排转换恰好出现一次，旧「单篇稿件/一校核查」名不进入侧栏。
 2. 引用库（批 116 BIB-NAV2 决策）：侧栏只留 1 个叶「引用库」；3 组 9 视图
    改由 Bib 白面板顶部的页内导航承载（见 test_b116_bib_inpage_nav.py）。
 3. 原路由与 issue 深链 alias 口径不变；设置另增 9 条详情路由。
-4. SinglePage h1 固定「单篇稿件」，convert/proofcheck 改为 28 高页内 chip。
+4. SinglePage 仅保留初排转换，旧 proofcheck 路由归一为 convert。
 5. 整期行右侧不再有「完成/4」进度徽标（批 120 B-353 删除）；行高仍 28。
 6. 主题切换后深色模式开关的 thumb/track 四态颜色跟随新 Tokens（控件原位重建）。
 """
@@ -127,7 +127,7 @@ def test_workspace_has_three_flat_leaves_without_chevron_or_children() -> None:
     # 批 116 BIB-NAV2：2 段标签 + 3 工作区叶 + 1 引用库叶 + 2 系统叶 = 8。
     assert len(nav.controls) == 8
 
-    for label in ("工作台", "单篇稿件", "整期装配"):
+    for label in ("工作台", "初排转换", "整期装配"):
         row = _row(nav, label)
         assert row.height == app.t.px(28)
         # 只有 icon + label；第三个 20×20 chevron 热区不存在。
@@ -136,7 +136,8 @@ def test_workspace_has_three_flat_leaves_without_chevron_or_children() -> None:
         assert isinstance(row.content.controls[1], ft.Text)
 
     labels = _labels(nav)
-    for gone in ("初排转换", "一校核查", "检查tex信息", "生成目录", "合并文件"):
+    assert labels.count("初排转换") == 1
+    for gone in ("单篇稿件", "一校核查", "检查tex信息", "生成目录", "合并文件"):
         assert gone not in labels, f"扁平侧栏不应再出现二级子项：{gone}"
 
     chevrons = [node for node in _walk(nav)
@@ -172,7 +173,8 @@ def test_bib_leaf_stays_visible_when_other_page_collapsed() -> None:
     app.nav_open = {"page": "single", "group": "", "collapsed": True}
     labels = _labels(_nav(app))
     assert "引用库" in labels
-    assert "初排转换" not in labels
+    assert labels.count("初排转换") == 1
+    assert "单篇稿件" not in labels and "一校核查" not in labels
 
 
 # ── 3. 路由口径不变 ────────────────────────────────────────────────────────
@@ -187,17 +189,18 @@ def test_all_routes_and_issue_alias_unchanged() -> None:
     assert not IA.is_issue_landing_route("issue:toc")
     assert IA.normalize_route("issue:overview") == ("issue", "infocheck")
     assert IA.normalize_route("issue") == ("issue", "infocheck")
-    # 侧栏扁平不改数据：单篇仍有两个 views，整期仍无 views（6 步仅路由）。
-    assert [v["key"] for v in IA.nav_views("single")] == ["convert", "proofcheck"]
+    # 单篇只保留初排视图；旧一校地址作为别名归一，不是独立入口。
+    assert [v["key"] for v in IA.nav_views("single")] == ["convert"]
+    assert IA.normalize_route("single:proofcheck") == ("single", "convert")
     assert IA.nav_views("issue") == []
 
 
 # ── 4. 点击叶子：单篇记上次视图，整期走默认步 ──────────────────────────────
-def test_single_leaf_click_opens_last_view() -> None:
+def test_single_leaf_click_always_opens_initial_conversion() -> None:
     app = _app(data={"single_flow": "proofcheck"})
-    row = _row(_nav(app), "单篇稿件")
+    row = _row(_nav(app), "初排转换")
     row.on_click(None)
-    assert app.calls == [("single:proofcheck", "nav")]
+    assert app.calls == [("single:convert", "nav")]
 
 
 def test_issue_leaf_click_navigates_page_default_route() -> None:
@@ -208,33 +211,24 @@ def test_issue_leaf_click_navigates_page_default_route() -> None:
     assert app.calls == [("issue:toc", "nav")]
 
 
-# ── 5. SinglePage：h1 固定 + 页内 chip ────────────────────────────────────
+# ── 5. SinglePage：仅保留初排入口 ─────────────────────────────────────────
 def _single_page():
     from test_b115_titleflow import _build
     return _build(P.SinglePage)
 
 
-def test_single_page_has_two_28px_flow_chips_with_selected_state() -> None:
+def test_single_page_has_only_initial_conversion_navigation() -> None:
     page, _root = _single_page()
-    chips = page._flow_chips
-    assert [chip.content.value for chip in chips] == ["初排转换", "一校核查"]
-    assert all(chip.height == page.t.px(28) for chip in chips)
-    assert all(chip.alignment == ft.Alignment.CENTER for chip in chips)
-    # 批 119：选中态与整期/引用库统一为 palette 的 nav_sel，不反白、不铺主色。
-    assert chips[0].bgcolor == page.t.palette.nav_sel
-    assert chips[1].bgcolor is None
-    assert chips[0].bgcolor != page.t.palette.accent
+    assert set(P.SinglePage.FLOWS) == {"convert"}
+    assert not hasattr(page, "_flow_chips")
+    assert page.flow_key == "convert"
 
 
-def test_single_chip_click_switches_flow_and_keeps_h1() -> None:
+def test_single_page_keeps_initial_flow_and_h1() -> None:
     page, _root = _single_page()
-    page._flow_chips[1].on_click(None)
-    assert page.flow_key == "proofcheck"
-    chips = page._flow_chips
-    assert chips[0].bgcolor is None
-    assert chips[1].bgcolor == page.t.palette.nav_sel
-    assert page._child_title.value == "单篇稿件"
-    assert "一校核查" in page._flow_desc.value
+    assert page.flow_key == "convert"
+    assert page._child_title.value == "初排转换"
+    assert "一校核查" not in page._flow_desc.value
 
 
 # ── 6. 整期行：进度徽标已删（批 120 B-353）─────────────────────────────────

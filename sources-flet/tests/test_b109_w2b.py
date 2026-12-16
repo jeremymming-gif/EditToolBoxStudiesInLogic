@@ -6,6 +6,7 @@
 import asyncio
 import os
 import sys
+
 from types import SimpleNamespace
 
 import flet as ft
@@ -464,26 +465,32 @@ def test_after_issue_step_uses_preview_json(monkeypatch):
     assert page._info.reset_called
 
 
-# ── 真页面接线（run_call 打桩，不跑引擎）────────────────────────────────
-def test_single_proof_run_end_to_end(tmp_path, monkeypatch):
-    report = tmp_path / "a_一校核查.md"
-    report.write_text(_REPORT, encoding="utf-8")
+# ── 旧一校深链只导航；不得拼参或启动转换/核查 ──────────────────────────────
+def test_legacy_single_proof_route_is_safe_and_cli_remains_available(monkeypatch):
     app = _App()
     page = pages.SinglePage(app)
     page.build()
+    source = page.fields["single_source"][0]
+    source.value = "C:/x/keep.tex"
+    page.fields["single_out"][0].value = "C:/x/output"
+    mounted_fields = {key: tuple(value) for key, value in page.fields.items()}
+    calls = []
+    monkeypatch.setattr(EB, "run_call", lambda *a, **k: calls.append((a, k)))
+
+    page.activate("proofcheck", source="legacy-test")
+
+    assert page.flow_key == "convert"
+    assert {key: tuple(value) for key, value in page.fields.items()} == mounted_fields
+    assert source.value == "C:/x/keep.tex"
+    assert calls == []
+    assert page._build_call().entry == "convert.py"
     page._switch_flow("proofcheck")
-    page.fields["proof_tex"][0].value = "C:/x/a.tex"
-
-    async def fake_run(call, **kwargs):
-        app.last_line = (f"完成。一校核查：命中 3 处（可自动改 2 处）"
-                         f"（报告：{report.as_posix()}）")
-        return 1
-
-    monkeypatch.setattr(EB, "run_call", fake_run)
-    asyncio.run(page._run(page._build_call()))
-    assert page._proof.report_path == report.as_posix()
-    assert page._proof.counts["manual"] == 3 and page._proof.counts["total"] == 5
-    assert page._proof.root.visible is True
+    assert page.flow_key == "convert"
+    assert calls == []
+    # 独立 CLI 桥接仍按旧的一校语义拼参；GUI 深链不会调用它。
+    call = EB.proofcheck_call(tex="C:/x/keep.tex", fix=True, lang="zh")
+    assert call.entry == "proofcheck.py"
+    assert "--fix" in call.argv and "--lang" in call.argv
 
 
 def test_issue_infocheck_run_fills_card(tmp_path, monkeypatch):

@@ -203,15 +203,19 @@ def test_log_collapses_only_on_first_entry_and_real_delivery_boundary(monkeypatc
     assert page._log.is_expanded is True
 
 
-def test_proofcheck_restores_original_header_actions_and_scroll(monkeypatch):
+def test_legacy_proofcheck_navigation_is_noop_for_mounted_ai_controls(monkeypatch):
     page, _ = _build(monkeypatch)
     page._toggle_ai_workflow()
+    root = page.root
+    view = page._aiw_view
+    body = page._single_scroll_body
+    actions = list(page._header_run_actions.controls)
     page.activate("proofcheck")
-    assert page._header_run_actions.controls == [page._stop_btn, page._run_btn]
-    assert page._run_btn.content == "运行"
-    assert page._run_btn.visible is True
-    assert page._single_scroll_body.scroll is not None
-    assert page._ordinary_results.visible is True
+    assert page.flow_key == "convert"
+    assert page.root is root and page._aiw_view is view
+    assert page._single_scroll_body is body
+    assert page._header_run_actions.controls == actions
+    assert page._aiw_open is True
 
 
 def test_ai_task_navigation_does_not_focus_hidden_parent_form(monkeypatch):
