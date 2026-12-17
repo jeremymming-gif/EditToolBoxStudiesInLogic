@@ -130,7 +130,7 @@ GUI 一句话：Flet 单壳（`sources-flet/`）15 个页面按编辑流程分�
 > 新鲜度看块内各数据源的 sha256。
 
 <!-- AUTO:STATE:BEGIN -->
-**测试**（`python3` + `PYTHONPATH=Engine/vendor`）：**238 套件 / 9641 项断言 / FAIL 0 行** ❌ test_compilefix_l15_environment_migration(startup failed rc=1)（异常套件 1/238，明细见下）（不含 `test_docs_consistency.py` 自身：它调用本脚本，属自指）
+**测试**（`python3` + `PYTHONPATH=Engine/vendor`）：**238 套件 / 9641 项断言 / FAIL 0 行** ✅（不含 `test_docs_consistency.py` 自身：它调用本脚本，属自指）
 
 套件明细：`test_a2b_planning_evidence` 0 ｜ `test_abstract_label` 61 ｜ `test_affil_from_bio` 57 ｜ `test_ai_bib_candidate_c_20261117` 96
 `test_ai_reply_field_review_20261120` 0 ｜ `test_ai_text_corrections_c_20261117` 80 ｜ `test_ai_workflow_cli_c_20261117` 62 ｜ `test_ai_workflow_delivery_20261118` 0
@@ -192,7 +192,6 @@ GUI 一句话：Flet 单壳（`sources-flet/`）15 个页面按编辑流程分�
 `test_sn_jnl_migration_20261116` 70 ｜ `test_sn_multi_author_20261117` 0 ｜ `test_table_images` 11 ｜ `test_tail_block` 74
 `test_tex_frontmatter` 0 ｜ `test_unmatched_in_report` 76 ｜ `test_verify_scope` 75 ｜ `test_vml_footnotes` 4
 `test_word_tail_metadata_body` 38 ｜ `test_xref_autoref` 14
-异常套件：`test_compilefix_l15_environment_migration` startup failed rc=1
 
 **普查**（来源：笔记仓冻结基线 `baselines/docx_audit.csv`，132 份源稿；成功解析 **132** 份 / 解析失败 **0** 份；三态互斥、相加 = 篇数）：
 
