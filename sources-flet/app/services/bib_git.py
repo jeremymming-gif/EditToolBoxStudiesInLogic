@@ -40,8 +40,8 @@ READ_TIMEOUT = 15.0
 WRITE_TIMEOUT = 30.0
 PUSH_TIMEOUT = 60.0
 
-IDENTITY_ERROR = ("git 未配置 user.name/email：已写库，"
-                  "未生成提交；配置好后可在版本与同步页手动提交。")
+IDENTITY_ERROR = ("git 未配置 user.name/email：已写库，未生成提交；"
+                  "配置好后可在版本与同步页手动提交。")
 
 
 # ── 路径发现 ────────────────────────────────────────────────────────────
@@ -709,7 +709,7 @@ def _push_state(db: str = "", *, notes_repo: str = "") -> dict:
         where = plan["path"] or "（merge 提交）"
         return {"ok": False, "soft": True,
                 "error": (f"最旧的未推送提交 {short_sha(commit['sha'])} 含非 bib_db/ 文件"
-                          f"（{where}）：整次拒绝（本工具只推仅含 bib_db/ 的连续提交，"
+                          f"（{where}）：整次拒绝（只推仅含 bib_db/ 的连续提交，"
                           "不 force、不推送 notes 的提交）。")}
     tip = plan.get("tip") or {}
     return {

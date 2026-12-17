@@ -1,18 +1,16 @@
 ---
 title: 安装说明
-description: 下载解压即用，保留原目录结构，双击主程序即可打开；装好后可顺手跑一次环境检查。
+description: 下载解压即用：保留原目录结构，双击主程序打开；装好可顺手跑环境检查。
 ---
 
 # 安装说明
 
-> **本页目录**：[下载](#下载) · [Windows](#windows) · [macOS](#macos) · [版本与更新](#版本与更新) · [常见安装问题](#常见安装问题) · [装好之后仍然失败？](#装好之后仍然失败)
-
-编辑部工具箱是 Flet 单壳桌面应用，安装包已自带引擎，**不需要另装 Python**。TeX（XeLaTeX + biber）与 LibreOffice 是按需依赖：只做转换不需要，要编译 PDF / 导出公式图才需要，见[系统要求](./system-requirements)。
+编辑部工具箱安装包已自带引擎，**不需要另装 Python**。TeX（XeLaTeX + biber）与 LibreOffice 是按需依赖：只做转换不需要，要编译 PDF / 导出公式图才需要，见[系统要求](./system-requirements)。
 
 ## 下载
 
 <div class="download-row">
-  <a class="download-button" href="https://github.com/zhangwenming/EditToolBoxStudiesInLogic/releases/latest">前往最新 Release 下载</a>
+  <a class="download-button" href="https://github.com/jeremymming-gif/EditToolBoxStudiesInLogic/releases/latest">前往最新 Release 下载</a>
 </div>
 
 在 Release 页面按平台选 `EditToolBox-<版本>-Windows-x64.zip` 或 `EditToolBox-<版本>-macOS-arm64.zip`。
@@ -38,7 +36,7 @@ description: 下载解压即用，保留原目录结构，双击主程序即可�
 4. 首次打开若提示没有权限访问文稿文件夹，到「系统设置 → 隐私与安全性 → 文件与文件夹」里允许。
 
 ::: tip Apple 芯片才有的包
-Intel Mac 请用源码方式运行，见 [README](https://github.com/zhangwenming/EditToolBoxStudiesInLogic#readme) 的「快速开始 → 从源码运行」。
+Intel Mac 请用源码方式运行，见 [README](https://github.com/jeremymming-gif/EditToolBoxStudiesInLogic#readme) 的「快速开始 → 从源码运行」。
 :::
 
 ## 版本与更新
@@ -67,4 +65,4 @@ Intel Mac 请用源码方式运行，见 [README](https://github.com/zhangwenmin
 
 1. 设置中心 → 引擎与环境，看环境检查九项哪项红（只读，可重跑）。
 2. 日志区先只看「摘要」层，找到 `xelatex` / `biber` 相关的行。
-3. 诊断信息只在本机生成：用「复制诊断信息（文本）」或「导出为文本文件」，不会自动上传任何内容，导出前可先核对预览。
+3. 诊断信息只在本机生成：用「复制诊断信息」或「导出诊断包」（先勾选附加内容并核对预览）；不会自动上传任何内容。

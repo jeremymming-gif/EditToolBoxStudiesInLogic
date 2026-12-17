@@ -101,7 +101,7 @@ class HelpPage(BasePage):
                 for part in (rows[:split], rows[split:])
             ],
         )
-        return self._section("toc", "目录", "点击段名跳转；高亮为最近跳转的段", columns)
+        return self._section("toc", "目录", "点击段名跳转，高亮为最近跳转的段", columns)
 
     def _toc_row(self, key: str, title: str) -> ft.Container:
         t = self.t
@@ -180,7 +180,7 @@ class HelpPage(BasePage):
             return detail
         enabled = bool(self.app.store.get("ai.enabled", False))
         state = "已启用" if enabled else "已关闭"
-        return f"本机 API 设置当前{state}。Chat 任务书可在本地准备，复制给外部模型前请核对材料，禁止发送未刊稿。"
+        return f"本机 API 当前{state}。Chat 任务书可在本地准备；复制给外部模型前请核对材料，勿发送未刊稿。"
 
     def _entry(self, name: str, where: str, detail: str) -> ft.Column:
         t = self.t
@@ -272,7 +272,7 @@ class HelpPage(BasePage):
 
     # ── 快捷键（与外壳实际绑定同源，仍走 settings_shell 的行生成器）─────────
     def _shortcuts(self) -> ft.Column:
-        return self._section("shortcuts", "快捷键", "与外壳实际绑定同源",
+        return self._section("shortcuts", "快捷键", "与外壳实际快捷键一致",
                              *SHELL.shortcut_rows(self.t))
 
     # ── 文档在哪 ────────────────────────────────────────────────────────

@@ -662,7 +662,7 @@ class BibDupesView:
             return
         dialog = S.danger_confirm(
             self._flet(), self.t, title="回退这次合并？",
-            message=("恢复到本次合并前的版本，再生成一条回退提交；只动 bibliography.jsonl，不推送。"),
+            message=("恢复到本次合并前的版本并生成回退提交；只动 bibliography.jsonl，不推送。"),
             impact="1 个文件 · 1 条回退提交",
             confirm_label="回退这次提交", on_confirm=lambda e: self._task(self._revert))
         if dialog is not None:
@@ -707,7 +707,7 @@ class BibDupesView:
         ])
         self._shell = S.page_shell(
             t, title=TITLE,
-            meta="选对候选 → 并排对比 → 预览写入",
+            meta="选对候选 → 并排对比 → 预览 → 写入",
             role_chip=S.role_chip(t, "write"),
             action=C.secondary_button("重新生成报告", lambda e: self._task(self._scan), t),
             body=self._body_content, dock=self._dock())

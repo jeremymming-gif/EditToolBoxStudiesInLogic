@@ -226,20 +226,20 @@ DECISION_DEFAULT = "original"
 #: 以为「引擎比过了，一条冲突都没有」——那是把没做过的检查说成做过了。
 LIBRARY_STATE_TEXT = {
     "ok": "库已比对",
-    "unconfigured": "没有配置共享库（本次没有比对库值）",
-    "missing": "共享库不存在或路径不对（本次没有比对库值）",
-    "unreadable": "共享库读不出来（权限或格式问题，本次没有比对库值）",
-    "failed": "共享库比对失败（本次没有比对库值）",
+    "unconfigured": "未配置共享库（未比对库值）",
+    "missing": "共享库不存在或路径不对（未比对库值）",
+    "unreadable": "共享库无法读取（权限或格式问题；未比对库值）",
+    "failed": "共享库比对失败（未比对库值）",
     "skipped": "本次跳过了库比对",
 }
 
 #: 冲突区标题与说明（合同 §4.1：仅 conflicts 非空才出现）。
-CONFLICT_TITLE = "冲突裁决（库值 / 回件值 / 原条目不一致）"
+CONFLICT_TITLE = "冲突裁决（库值 / 回件值 / 原条目）"
 
 #: 源稿字段的提示随用途变化（同一控件、不同文案；流程不变）。
 SOURCE_HINTS = {
-    "initial": "初排稿 .tex（可空：留空则由引擎按目标 Bib 定范围）",
-    "library": "源 .bib（可空：留空则默认处理目标 Bib 自身）",
+    "initial": "初排稿 .tex（可空；留空按目标 Bib 定范围）",
+    "library": "源 .bib（可空；留空处理目标 Bib 自身）",
 }
 SOURCE_LABELS = {"initial": "初排稿（.tex）", "library": "源 Bib（.bib）"}
 
@@ -466,7 +466,7 @@ def library_lines(library: dict) -> list:
     checked = bool(block.get("checked"))
     if not checked:
         reason = str(block.get("skipped_reason") or "").strip()
-        text = LIBRARY_STATE_TEXT.get(state) or "库状态未知（本次没有比对库值）"
+        text = LIBRARY_STATE_TEXT.get(state) or "库状态未知（未比对库值）"
         return [text, f"原因：{reason}"] if reason else [text]
     lines = [LIBRARY_STATE_TEXT.get(state, "库已比对")]
     if block.get("matched"):
@@ -529,12 +529,12 @@ def resolve_frozen_bib(frozen_path: str, frozen_sha: str,
     if frozen:
         if not os.path.isfile(frozen):
             return ("", FROZEN_MISSING,
-                    f"冻结的稿件版 Bib 不在了（{frozen}）：请重新出任务书再对比")
+                    f"冻结的稿件版 Bib 不存在（{frozen}）：请重新出任务书再对比")
         expected = str(frozen_sha or "").strip().lower()
         actual = file_sha256(frozen)
         if not expected:
             return ("", FROZEN_MISSING,
-                    f"引擎没有给出冻结 Bib 的 sha256（{frozen}），核不出左侧身份："
+                    f"引擎未提供冻结 Bib 的 sha256（{frozen}），核不出左侧身份："
                     "请重新出任务书再对比")
         if actual != expected:
             return ("", FROZEN_MISSING,
@@ -675,7 +675,7 @@ class BibAiAssistView:
             raise TypeError(
                 "BibAiAssistView 需要带 tokens t 的工具箱宿主；"
                 f"收到 {type(page).__name__}（裸 Flet Page 没有 .t）。"
-                "请传 SinglePage/BibHost 或显式适配器（UI-REWORK-DESIGN §2）")
+                "请传 SinglePage/BibHost 或显式适配器")
         if getattr(page, "app", None) is None:
             raise TypeError(
                 "BibAiAssistView 需要带 app 服务（store/notes_repo/copy_text/...）的宿主；"
@@ -838,8 +838,7 @@ class BibAiAssistView:
         if tokens is None:
             # 裸 Flet Page 没有 t：构造时已校验，这里只保留清晰的失败语义。
             raise AttributeError(
-                "BibAiAssistView 需要满足宿主协议的宿主（含 tokens t）；"
-                "不要把裸 Flet Page 直接传进来（UI-REWORK-DESIGN §2）")
+                "BibAiAssistView 需要带 tokens t 的宿主；不能直接传 Flet Page")
         return tokens
 
     def _flet(self):
@@ -1444,11 +1443,11 @@ class BibAiAssistView:
             rows.append(row)
         note = ""
         if self._is_library_page():
-            note = "仅处理所选独立 Bib；不接收正文，也不写中央库。任务书范围与回件字段按本次设置展示。"
+            note = "仅处理所选独立 Bib；不接收正文，也不写中央库。"
         elif self._r3:
-            note = "第一阶段按生成稿正文实际引用行准备任务书；未引用条目不纳入。此阶段不查库，回件后第二阶段再查库并比对。"
+            note = "按生成稿正文实际引用行准备任务书，未引用条目不纳入。此阶段不查库，回件后第二阶段再查库并比对。"
         if self.scope_frozen and not self._r3:
-            note = "执行范围在任务书生成后冻结；如需更改，请再出任务书。"
+            note = "执行范围生成任务书后冻结；要更改请重新生成任务书。"
         controls: list[ft.Control] = [
             S.section(t, "执行范围（生成任务书时生效）"),
             ft.Row(wrap=True, spacing=t.sp("2"), controls=rows),
@@ -1482,8 +1481,7 @@ class BibAiAssistView:
             S.section(t, "采纳范围（生成拟应用结果时生效）"),
             ft.Row(wrap=True, spacing=t.sp("2"), controls=rows),
             *self._text_item_checks(),
-            self._caption("预览会生成候选；对比并确认后才写回所选独立 Bib 或工作副本。"
-                          "不写中央引用库，也不生成中央库 Git 提交。") if self._is_library_page()
+            self._caption("对比确认后才写回所选独立 Bib 或工作副本，不写中央引用库，也不生成提交。") if self._is_library_page()
             else self._caption("文字纠错默认不采纳。"),
         ])
 
@@ -1567,7 +1565,7 @@ class BibAiAssistView:
         rows = [self._conflict_row(item) for item in self.conflicts]
         controls: list[ft.Control] = [
             S.section(t, f"字段差异 · {len(self.conflicts)} 项"),
-            self._caption("默认保留原稿；需要时逐项改选。改选后须重新生成拟应用结果。"),
+            self._caption("默认保留原稿；改选后需重新生成拟应用结果。"),
         ]
         # A1：跳过提示必须是冲突区内可见控件（R3 路径不渲染通用 notice）。
         skipped = self._batch_skip_notice
@@ -1624,7 +1622,7 @@ class BibAiAssistView:
             return
         self._clear_task()
         self.purpose = purpose
-        self.notice = f"用途已切换为「{PURPOSE_LABELS[purpose]}」；流程不变，只改文案与参数提示。"
+        self.notice = f"用途已切换为「{PURPOSE_LABELS[purpose]}」；后续只改文案与参数提示。"
         self._mark("bib_ai_purpose", purpose=purpose)
 
     def set_channel(self, channel: str) -> None:
@@ -1805,7 +1803,7 @@ class BibAiAssistView:
         if not self._is_library_page():
             pickers.append(C.path_picker(
                 "关联正文（.tex，可选）", self.tex_path,
-                "用来算引用键闭合与文字纠错基线；源正文只读，永不回写",
+                "用于引用键闭合与文字纠错基线；源正文只读，不回写",
                 t, on_change=self._on_path("tex_path"),
                 on_browse=self._browse("tex_path", "选择正文 .tex", kind="file"),
                 required=False, show_note=False,
@@ -1820,15 +1818,14 @@ class BibAiAssistView:
         elif not compact and not self._is_library_page():
             pickers.extend([
                 C.path_picker("正文交付件（可选）", self.tex_out,
-                              "文字纠错的候选写到这里（新建或已存在的交付件），"
-                              "不动你选的源正文",
+                              "文字纠错候选写入此交付件（新建或已存在），不改源正文",
                               t, on_change=self._on_path("tex_out"),
                               on_browse=self._browse("tex_out", "选择正文交付件",
                                                      kind="file"),
                               required=False, show_note=False,
                               field_ref=self._refs["tex_out"]),
                 C.path_picker("工作目录", self.work_dir,
-                              "任务书 / 拟应用结果放这里（可空 = 引擎默认）",
+                              "任务书 / 拟应用结果目录（可空 = 引擎默认）",
                               t, on_change=self._on_path("work_dir"),
                               on_browse=self._browse("work_dir", "选择工作目录",
                                                      kind="dir"),
@@ -1857,7 +1854,7 @@ class BibAiAssistView:
         t = self.t
         field = C.text_field(
             t, value=self.body_text,
-            hint_text=hint or "把 AI 返回的 bib 文本或整份回复正文粘贴到这里（不是文件路径）",
+            hint_text=hint or "粘贴 AI 返回的 bib 文本或整份回复（不是文件路径）",
             multiline=True, min_lines=4, max_lines=8, expand=True,
             on_change=self._on_body_change)
         field._value_tooltip = False
@@ -1981,17 +1978,17 @@ class BibAiAssistView:
             text = bridge_error_text(self._bridge_missing)
             parts.append(S.state_banner(
                 t, "failure", message=text,
-                detail="引擎桥还没接上：视图不会自己造结果，接好之后再试。",
+                detail="引擎桥未就绪；接好后再试。",
                 next_label="复制错误", on_next=lambda e: self._copy(text)))
         if self.error and not self._bridge_missing:
             parts.append(S.state_banner(
                 t, "failure", message=self.error,
-                detail="没有写入任何用户文件。",
+                detail="未写入任何文件。",
                 next_label="复制错误", on_next=lambda e: self._copy(self.error)))
         if self.blocked:
             parts.append(S.state_banner(
                 t, "failure", message=BLOCKED_TITLE,
-                detail="阻断项修掉之前，「应用」保持禁用。"))
+                detail="处理阻断项后才能应用。"))
             for item in self.blocked:
                 parts.append(C.inline_note(item, t, "error"))
         if self.running:
@@ -2084,8 +2081,8 @@ class BibAiAssistView:
             self._confirm(
                 title="撤销本次交付" if initial else "撤销本次写入",
                 message=("恢复本次交付前的目录状态。" if initial else
-                         "用本次备份恢复目标文件，撤回本次写入的修改。"),
-                impact="确认后由引擎检查并恢复；不会修改源稿。", callback=confirmed)
+                         "用本次备份恢复目标文件，撤销本次写入。"),
+                impact="确认后由引擎检查并恢复；不改源稿。", callback=confirmed)
             return
         if key == "replace_reply":
             self.imported = False
@@ -2151,7 +2148,7 @@ class BibAiAssistView:
 
     def _candidate_diff_hint(self) -> str:
         if self._r3 and not self._candidate_bib_sha:
-            return "引擎状态未提供候选 Bib 的摘要。请重新生成拟应用结果，若仍缺摘要，请更新引擎。"
+            return "引擎未提供候选 Bib 摘要。请重新生成拟应用结果；若仍缺失，请更新引擎。"
         return ""
 
     def _can_diff(self) -> bool:
@@ -2225,7 +2222,7 @@ class BibAiAssistView:
         # （红线2-⑦：左侧核不出来时必须说出真实原因）。
         if not (self.can_apply() and self.candidate_bib
                 and os.path.isfile(self.candidate_bib)):
-            self._fail("对比", "还没有可对比的候选：先「生成拟应用结果」")
+            self._fail("对比", "还没有候选：先「生成拟应用结果」")
             self._refresh()
             return
         candidate_issue = self._candidate_diff_hint()
@@ -2282,7 +2279,7 @@ class BibAiAssistView:
         # 也不改 `self.error`（这不是失败，但也不是「一切照旧」）。
         limitations = [] if frozen_kind == FROZEN_OK else [frozen_message]
         if not self._candidate_bib_sha:
-            limitations.append("旧任务没有登记候选 Bib 的摘要，右侧副本无法核对身份。")
+            limitations.append("旧任务未登记候选 Bib 摘要，右侧副本无法核对身份。")
         degraded = f"（{' '.join(limitations)}）" if limitations else ""
         if ok:
             self.notice = (f"已在编辑器里打开对比（{preview.preview_id}）："
@@ -2297,7 +2294,7 @@ class BibAiAssistView:
             compare_root = ED.preview_dir(work_dir, ED.COMPARE_DIRNAME)
             self.notice = (f"没能自动打开对比：{message}。"
                            f"旧版：{preview.old_path}｜新版：{preview.new_path}"
-                           f"（副本在 {compare_root}，按合同不落 .diff 目录）"
+                           f"（副本在 {compare_root}，不落 .diff 目录）"
                            + degraded)
             self._mark("bib_ai_diff", preview_id=preview.preview_id, opened=False,
                        old_sha256=preview.old_sha256, new_sha256=preview.new_sha256,
@@ -2375,10 +2372,10 @@ class BibAiAssistView:
             # 只剩左侧身份核不出来时，才说冻结 Bib 的事（红线2-⑦ 不静默）。
             if not (self.can_apply() and self.candidate_bib
                     and os.path.isfile(self.candidate_bib)):
-                diff_btn.tooltip = "先「生成拟应用结果」：对比的是冻结的旧版与候选新版"
+                diff_btn.tooltip = "先「生成拟应用结果」：对比冻结的旧版与候选新版"
             else:
                 diff_btn.tooltip = (self._candidate_diff_hint() or self._frozen_hint() or
-                                    "先「生成拟应用结果」：对比的是冻结的旧版与候选新版")
+                                    "先「生成拟应用结果」：对比冻结的旧版与候选新版")
         diff_btn._bib_ai_action = "diff"
         self._action_buttons["diff"] = diff_btn
         return diff_btn
@@ -2421,7 +2418,7 @@ class BibAiAssistView:
             # API 通道必须**有入口**：只写一句「会产生费用」而不给按钮，
             # 等于这条路走不通（DESIGN §3.1「Chat/API 两条路都要能跑完」）。
             controls.append(C.notice_bar(
-                "直接调 API：会走本机配置的 API，可能产生费用；失败不会自动重试。",
+                "直接调 API：使用本机配置的 API，可能产生费用；失败不自动重试。",
                 t, "warn"))
             controls.append(ft.Row(
                 spacing=t.sp("1"), wrap=True,
@@ -2429,7 +2426,7 @@ class BibAiAssistView:
                 controls=[
                     self._button("request", primary=slot == ("waiting", "request")),
                     self._caption(
-                        "用环境里配置的 Key 直接取结果（与 Chat 之后的解析同一条路）"),
+                        "用本机配置的 Key 直接取结果（与 Chat 回件同一条解析路径）"),
                 ]))
         else:
             if self._r3 or not compact:
@@ -3087,7 +3084,7 @@ class BibAiAssistView:
         tid = str(getattr(call, "task_id", "") or self.task_id)
         # 上面的 _bump_request() 已经让旧任务作废；这里直接赋值，不再经 setter 重复 +1。
         self.task_id = tid
-        self.notice = ("任务书已就绪：复制全文交给 AI，拿到结果后导入。"
+        self.notice = ("任务书已就绪：复制全文交给 AI，再导入结果。"
                        if self.channel == "chat" else
                        "API 通道：任务书已就绪，等引擎返回结果。")
         self._notify("任务书已就绪")
@@ -3132,7 +3129,7 @@ class BibAiAssistView:
             taskbook = await self._read_current_taskbook(force=True)
             fields = self._taskbook_cache if isinstance(self._taskbook_cache, dict) else {}
             if (not taskbook or request_identity != self._r3_api_request_identity()):
-                self._fail("直接请求", "无法读取本次任务书范围；为避免扩大到全库，已阻止 API 请求")
+                self._fail("直接请求", "无法读取任务书范围；为避免扩大到全库，已阻止 API 请求")
                 self._refresh()
                 return
             scope = AI.r3_task_scope(taskbook)
@@ -3143,7 +3140,7 @@ class BibAiAssistView:
             if scope["count"] > AI.R3_VERIFY_MAX:
                 self._fail("直接请求",
                            f"本次委派 {scope['count']} 条，超过固定上限 {AI.R3_VERIFY_MAX} 条；"
-                           "已阻止请求。请缩小本次正文引用范围。")
+                           "已阻止请求。请缩小正文引用范围。")
                 self._refresh()
                 return
             try:
@@ -3161,8 +3158,7 @@ class BibAiAssistView:
             if budgets["unbounded_with_finite_budget"]:
                 self._fail(
                     "直接请求",
-                    "当前引擎输出不封顶，无法核实有限 token 预算；已阻止请求。"
-                    "请设置正数 SLCN_LLM_MAX_TOKENS，或将 AI 预算明确设为 0（不限）。",
+                    "当前引擎输出不封顶，无法核实 token 预算；已阻止请求。请设置正数 SLCN_LLM_MAX_TOKENS，或将 AI 预算设为 0（不限）。",
                 )
                 self._refresh()
                 return
@@ -3189,7 +3185,7 @@ class BibAiAssistView:
                 token_line
                 + f"\n单篇预算 {budgets['article_budget_tokens']} / 批次预算 "
                 f"{budgets['batch_budget_tokens']} tokens。"
-                "\n当前没有可核实的价格表，无法估算金额；此提示不是账单或费用承诺。"
+                "\n没有可核实的价目表，无法估算金额；此提示不是账单。"
             )
             expected_digest = hashlib.sha256(taskbook.encode("utf-8")).hexdigest()
             expected_path = str(fields.get("path") or "")
@@ -3292,7 +3288,7 @@ class BibAiAssistView:
             self._refresh()
             return
         if budgets["unbounded_with_finite_budget"]:
-            self._fail("直接请求", "当前输出不封顶，无法核实有限 token 预算；已阻止请求")
+            self._fail("直接请求", "输出不封顶，无法核实 token 预算；已阻止请求")
             self._refresh()
             return
         if budgets["over_budget"]:
@@ -3401,14 +3397,14 @@ class BibAiAssistView:
         fields = self._taskbook_cache if isinstance(self._taskbook_cache, dict) else {}
         text = str(fields.get("text") or "")
         if not text:
-            return "任务书范围正在读取；读取失败时不会按全库范围请求。"
+            return "正在读取任务书范围；读取失败时不会按全库请求。"
         from services import ai_prefs as AI
 
         scope = AI.r3_task_scope(text)
         if not scope["known"]:
             return scope["warning"]
         caption = (f"本次正文引用任务书：预计委派 {scope['count']} 条；未引用条目不纳入范围。"
-                   "首阶段不查引用库；回件后第二阶段再查库并比对。")
+                   "首阶段不查引用库，回件后第二阶段再查库并比对。")
         return caption + (f" {scope['warning']}" if scope["warning"] else "")
 
     async def _read_current_taskbook(self, *, force: bool = False) -> str:
@@ -3485,7 +3481,7 @@ class BibAiAssistView:
                 self._do(lambda: self.import_result(source_kind=source_kind, replace_active=True))
 
         self._confirm(title="采用完整外部 Bib" if external else "替换活动回复",
-                      message=("完整外部 Bib 会成为合并基础，未引用且未出现在新文件中的旧条目可能省略。"
+                      message=("完整外部 Bib 会成为合并基础，未出现在其中的旧条目可能省略。"
                                if external else "新回复将替换当前活动回复，已有预览会失效。"),
                       impact=self.result_path or "本次粘贴的正文",
                       callback=import_confirmed)
@@ -3501,7 +3497,7 @@ class BibAiAssistView:
             self._refresh()
             return
         if not self.result_path.strip() and not self.body_text.strip():
-            self._fail("导入结果", "先选结果文件，或把 AI 回复正文粘贴到「AI 结果正文」")
+            self._fail("导入结果", "先选结果文件，或把 AI 回复粘贴到「AI 结果正文」")
             self._refresh()
             return
         if self.running:
@@ -3686,7 +3682,7 @@ class BibAiAssistView:
         if self.blocked:
             self.notice = ""
         elif not self.preview_id:
-            self.notice = "引擎没有返回 preview_id：应用会保持禁用。"
+            self.notice = "引擎未返回 preview_id：应用将保持禁用。"
         else:
             self.notice = f"可预览：{len(self.log)} 行引擎输出；确认后点「应用到目标 Bib」。"
         self._notify("拟应用结果已生成" if not self.blocked else "拟应用结果有阻断项")
@@ -3724,7 +3720,7 @@ class BibAiAssistView:
             return
         self._check_parent_task()
         if not (self.task_id and self.work_dir and self._original_final_dir) or self.phase == "applied":
-            self._fail("按原稿交付", "请刷新状态以取得本次任务的最终输出目录")
+            self._fail("按原稿交付", "请刷新状态，取得本次任务的最终输出目录")
             self._refresh()
             return
         identity = self._initial_identity()
@@ -3817,7 +3813,7 @@ class BibAiAssistView:
             self._refresh()
             return
         if not callable(opener):
-            self._fail("打开交付目录", "宿主没有提供打开路径的服务")
+            self._fail("打开交付目录", "宿主未提供打开路径的服务")
             self._refresh()
             return
         self._mark("bib_ai_open_final", path=path)
@@ -3891,7 +3887,7 @@ class BibAiAssistView:
         self.running = False
         if payload:
             if compile_fix and (not verified or not self._delivered_output(payload)):
-                self._fail("核实编译修复交付", "交付回执与本次请求或复编运行不匹配，请刷新任务状态核对")
+                self._fail("核实编译修复交付", "交付回执与本次请求或复编不匹配，请刷新状态核对")
                 self._set_compile_fix({**compiled, "status": "check_status"}, self.error)
                 self._record_delivery_failure(self.error, compile_text="交付回执不匹配", use_original=False)
                 return
@@ -4039,7 +4035,7 @@ class BibAiAssistView:
         if status in {"eligible", "prepared", "compile_failed", "cancelled"} and enabled:
             if status in {"eligible", "compile_failed"}:
                 controls.append(C.inline_note(
-                    "本地编译修复已失败；已生成按范围冻结的安全证据，发送须逐稿显式授权，不会自动重发。",
+                    "本地编译修复已失败；已生成安全证据，发送须逐稿显式授权，不会自动重发。",
                     t, "info"))
             labels = {"eligible": "选择范围并准备请求…", "prepared": "更改范围并重新授权…",
                       "compile_failed": "重新选择范围并授权…", "cancelled": "重新选择范围并授权…"}
@@ -4868,17 +4864,17 @@ class BibAiAssistView:
         if external:
             titles["waiting"] = "选择完整外部 Bib 来源"
         descriptions = {
-            "prepare": ("先选希望 AI 检查的内容。生成任务书只在本机进行，不会自动采纳建议。"
+            "prepare": ("先选要 AI 检查的内容。生成任务书仅在本机进行，不会自动采纳建议。"
                         if self.channel == "chat" else "先在本机生成任务书。发送前核对材料和预算，调用 API 可能产生费用。"),
             "waiting": ("使用本机配置请求 API，取回结果后再审阅。" if self.channel == "api" else
                         "先把任务书交给 AI，再将完整回复粘贴回来。"),
             "review": ("检查差异与采用值，确认后写入结果。" if ready else
-                       "默认保留原稿；生成拟应用结果不会改动目标文件。改选后需重新预览。"),
+                       "默认保留原稿；生成拟应用结果不会改动目标文件。"),
             "done": ("请核实交付状态，再决定是否重试。" if initial and not self.delivery_ok else
                      "本次处理已经结束，可打开结果或查看采用记录。"),
         }
         if external:
-            descriptions["waiting"] = "重新选择完整 Bib 文件或粘贴其全部正文；本步不会使用之前隐藏的 AI 回复。"
+            descriptions["waiting"] = "重新选择完整 Bib 文件或粘贴其全部正文；不使用之前的 AI 回复。"
         labels = (("prepare", "准备任务"), ("waiting", "获取结果"),
                   ("review", "审阅采纳"), ("done", "完成"))
         step_controls = []

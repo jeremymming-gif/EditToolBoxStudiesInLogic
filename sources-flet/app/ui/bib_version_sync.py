@@ -121,14 +121,14 @@ class BibVersionSyncView:
             self._run(self.ensure_loaded())
         t = self.t
         body = ft.Column(spacing=t.sp("2"), scroll=C.scrollbar(t), expand=True, controls=[
-            C.notice_bar("本页只读取版本状态；看到提交记录或未推送数量，不表示本次操作已写库或已生成提交。",
+            C.notice_bar("本页只读版本状态；显示提交记录或未推送数量，不代表本次已写库或已生成提交。",
                          t, "info"),
             self._target_card(), self._status_card(), self._actions_card(),
             *[C.notice_bar(message, t, tone) for tone, message in self.notices],
         ])
         return S.page_shell(
             t, title=TITLE,
-            meta="只显示服务实际提供的 Git 状态；操作仅在本次显式确认后执行",
+            meta="只显示服务实际提供的 Git 状态；操作仅在显式确认后执行",
             role_chip=S.role_chip(t, "write"), body=body,
             on_gear=lambda e: self.page.navigate_route("bib:settings"),
         )
@@ -189,8 +189,7 @@ class BibVersionSyncView:
             controls.append(C.section_title("最近库提交", t))
             controls.extend(C.text(item, t, "small", t.palette.text) for item in recent[:3])
         controls.append(C.text(
-            "版本状态只反映 Git 记录；只有明确执行入藏/编辑等写库操作才会改中央库。"
-            "本页不会执行 pull、fetch、冲突解决、force 或覆盖。",
+            "版本状态只反映 Git 记录；只有执行入藏/编辑等写库操作才会改中央库。本页不会执行 pull、fetch、冲突解决、force 或覆盖。",
             t, "caption", t.palette.text_muted))
         return C.card(ft.Column(spacing=t.sp("half"), controls=controls), t)
 
@@ -200,7 +199,7 @@ class BibVersionSyncView:
         available = git_available(probe)
         return C.card(ft.Column(spacing=t.sp("half"), controls=[
             C.section_title("本地版本操作", t,
-                            note="不自动 push；每次操作只在本次运行生效"),
+                            note="不自动 push；仅本次运行有效"),
             ft.Row(spacing=t.sp("1"), wrap=True, controls=[
                 C.primary_button("提交库改动…", lambda e: self._ask_commit(), t,
                                  disabled=self.busy or not available),
@@ -210,8 +209,7 @@ class BibVersionSyncView:
                                    disabled=self.busy or not available),
                 C.StatusView(t).set("处理中…", "run" if self.busy else "idle").root,
             ]),
-            C.text("提交仅包含引用库文件；推送沿用 bib_git 的受限 bib-only 前缀规则；"
-                   "回退生成新提交，不 hard reset、不推送。",
+            C.text("提交仅含引用库文件；推送按受限的 bib-only 前缀规则；回退生成新提交，不 hard reset、不推送。",
                    t, "caption", t.palette.text_muted),
         ]), t)
 
@@ -222,7 +220,7 @@ class BibVersionSyncView:
         if git_available(self.probe):
             return True
         error = str(self.probe.get("error") or
-                    "版本库不可用，或当前存在冲突/merge/rebase 状态。")
+                    "版本库不可用，或处于冲突/merge/rebase 状态。")
         self._notice("error", error)
         self._refresh_view()
         return False

@@ -188,7 +188,7 @@ class BibDuplicatesView(_OpsView):
             title="合并这两条记录？",
             message=("确认后写入：两条合并成一条，旧 key 记成别名，只提交 "
                      "bib_db/bibliography.jsonl 一条（不推送）。\n"
-                     "回退：「设置」页「回退到上一个提交…」（请自行操作）。"),
+                     "回退请到「设置」页「回退到上一个提交…」。"),
             confirm_label="确认合并",
             on_confirm=lambda e: self._run(self._write_merge()))
 
@@ -265,8 +265,8 @@ class BibDuplicatesView(_OpsView):
         note = (f"候选 {pairs} 对" if self.loaded else "正在读取候选…")
         controls: list = [C.section_title(
             "查重合并", t, note="只读导出重复清单到临时目录（不写笔记仓）"),
-            C.text("同作品不同 key 的候选对（题名/字段相似度）。报告只写临时目录，"
-                   "读完即删；合并后只提交库文件一条。", t, "small", t.palette.text_muted),
+            C.text("同作品不同 key 的候选对（按题名/字段相似度）。报告只写临时目录，"
+                   "读完即删；合并只提交库文件。", t, "small", t.palette.text_muted),
             ft.Row(spacing=t.sp("1"), wrap=True,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
                        C.secondary_button("重新扫描", lambda e: self._run(self.ensure_loaded(True)),

@@ -15,10 +15,8 @@ from services import engine_bridge as EB
 from services import toc_settings as TS
 from ui import components as C
 
-PREVIEW_HINT = ("默认使用本期最新《信息检查》报告，也可手动选择旧报告；报告是检查时的快照，"
-                "若之后改过稿件，请重新运行信息检查。栏目表有改动时会在预览/生成前自动保存。")
-TEXT_ONLY_HINT = ("只生成 tex，不落位到 000、不编译；仍会写入 .toolbox-tmp 中间文件和结果 JSON，"
-                  "栏目表改动也会先自动保存。取消勾选后会落位并编译。")
+PREVIEW_HINT = ('默认用本期最新的信息检查报告，也可手动选择；报告是检查时的快照，稿件之后有改动请重新检查。栏目表改动会在预览或生成前自动保存。')
+TEXT_ONLY_HINT = ('只写 tex，不落位到 000、不编译；仍会写入 .toolbox-tmp 中间文件和结果 JSON，并先自动保存栏目表。取消勾选才会落位并编译。')
 
 #: 批 121（B-355/E 车道接口）：生成中间件统一放期目录的 `.toolbox-tmp/`。
 TMP_DIR = ".toolbox-tmp"
@@ -98,14 +96,13 @@ def report_status(issue: str, report: str) -> str:
     report = str(report or "")
     if not report:
         return "还没有信息检查报告；请运行「检查 tex 信息」生成报告。"
-    source = "手动选择" if report != latest_report(issue) else "本期最新报告（按文件修改时间）"
+    source = "手动选择" if report != latest_report(issue) else '本期最新报告'
     try:
         stamp = datetime.datetime.fromtimestamp(os.path.getmtime(report)).strftime(
             "%Y-%m-%d %H:%M")
     except OSError:
         return f"报告来源：{source} · 文件不可读或已移走：{os.path.basename(report)}"
-    return (f"报告来源：{source} · {os.path.basename(report)} · 文件修改：{stamp}。"
-            "这是检查时的结果；稿件之后有变动，请重新运行信息检查。")
+    return (f"报告来源：{source} · {os.path.basename(report)} · 文件修改：{stamp}。检查时的结果；稿件之后有变动请重新检查。")
 
 
 def article_rows(payload: dict) -> list[dict]:
@@ -311,8 +308,7 @@ def column_issue(values) -> tuple[bool, str]:
                if not str(data.get(key) or "").strip()]
     if not missing:
         return False, ""
-    return True, (f"已启用「{kind}」，但还缺：{'、'.join(missing)}。"
-                  "四项都填好才能生成目录；不想启用栏目请把类型改成「本期无栏目」。")
+    return True, (f"已启用「{kind}」，但还缺：{'、'.join(missing)}。四项都填好才能生成目录；不启用栏目请把类型改为「本期无栏目」。")
 
 
 class TocPanel:
@@ -370,7 +366,7 @@ class TocPanel:
             self._report_picker_row(),
             C.text(hint, self.t, "caption", self.t.palette.text_muted),
             self.page.add_picker("目录模板（可空）", "toc_template",
-                                 "指定模板期目录；空 = 本期成品 → 上一期 → 内置",
+                                 '模板期目录；空 = 本期成品 → 上一期 → 内置',
                                  kind="dir", required=False),
             self.page.add_picker("目录设置 JSON（可空）", "toc_settings",
                                  "默认读写报告同目录的 目录设置.json", kind="file",
@@ -400,7 +396,7 @@ class TocPanel:
                                           self.t, height=self.t.px(28)),
                    ]),
             C.option_row("生成单页目录",
-                         "勾选=强制压缩到 1 页（默认）；不勾选=允许 1–2 页，超 2 页报错回滚",
+                         '勾选=强制 1 页（默认）；不勾选=允许 1–2 页，超 2 页报错回滚',
                          self.t, icon="CHECK_CIRCLE_OUTLINE",
                          checked=bool(self.values.get("singlePageToc", True)),
                          on_change=lambda e: self._on_single_page_toc_change(e)),
@@ -698,7 +694,7 @@ class TocPanel:
         """
         path = str(path or "")
         if not path:
-            return "", "没有保存位置：先选信息检查报告或目录设置 JSON"
+            return "", '无法保存：请先选信息检查报告或目录设置 JSON'
         data = dict(self.values)
         data["columnArticles"] = list(self.selected)
         snapshot = TS.normalize(data)
@@ -727,15 +723,13 @@ class TocPanel:
         """
         path = self._settings_path()
         if not path:
-            return "", "没有保存位置：先选信息检查报告或目录设置 JSON"
+            return "", '无法保存：请先选信息检查报告或目录设置 JSON'
         load_error = str(getattr(self, "_load_error", "") or "")
         if load_error:
-            return path, (f"设置文件读取失败（{load_error}）："
-                          "修好该 JSON 或点「读取栏目表」重新读入后再运行。")
+            return path, (f"设置文件读取失败（{load_error}）：请修好该 JSON，或点「读取栏目表」重新读入后再运行。")
         owner = str(getattr(self, "_loaded_path", "") or "")
         if self._dirty and owner and owner != path:
-            return path, (f"栏目表草稿属于上一份报告的设置（{owner}），不能写进当前报告："
-                          f"请切回该报告先保存，或点「读取栏目表」重新读入。")
+            return path, (f"栏目表草稿属于上一份报告的设置（{owner}），不能写入当前报告：请切回该报告保存，或点「读取栏目表」重新读入。")
         return self._write_settings(path, force=force)
 
     def column_issue(self) -> tuple[bool, str]:
@@ -1142,7 +1136,7 @@ class TocPanel:
     async def _preview_task(self) -> None:
         report = self._report()
         if not report:
-            self._notice("请先选信息检查报告（可先运行「检查 tex 信息」）", "error")
+            self._notice('请先选信息检查报告（可运行「检查 tex 信息」生成）', "error")
             self.page.mark("validation_error", step="toc", reason="missing report")
             return
         blocked, hint = self.column_issue()
@@ -1150,7 +1144,7 @@ class TocPanel:
             # B-375 Lead 返工（m00363 A，spec line 28）：辅助预览不锁死——只要选了报告
             # 就继续预览，缺项只做警示；引擎 preview 会回 columnValidationError，
             # 由下面的信息卡展示。生成入口（按钮/重新生成/仅TeX/整期串行）仍然阻断。
-            self._notice(hint + "（预览仍会继续；补齐前不能生成目录。）", "warn")
+            self._notice(hint + '（仍可预览；补齐后才能生成目录）', "warn")
             self.page.mark("toc_column_invalid", reason=hint, blocked=True)
         elif hint:
             self._notice(hint, "warn")
@@ -1242,7 +1236,7 @@ class TocPanel:
     async def _generate_task(self) -> None:
         report = self._report()
         if not report:
-            self._notice("请先选信息检查报告（可先运行「检查 tex 信息」）", "error")
+            self._notice('请先选信息检查报告（可运行「检查 tex 信息」生成）', "error")
             self.page.mark("validation_error", step="toc", reason="missing report")
             return
         blocked, hint = self.column_issue()
@@ -1334,7 +1328,7 @@ class TocPanel:
             # Lead task-22（原生取消观察）：Engine 取消不回滚，CN 落位/拟合后取消时
             # 000 目录可能已有本轮部分 tex/pdf；不能再断言「未产生新结果」。
             rows.append(C.notice_bar(
-                "本次已停止，未生成结果摘要；000 目录可能已部分更新，请重新生成后再使用。",
+                '本次已停止，未生成结果摘要；000 目录可能已部分更新，请重新生成。',
                 t, "warn"))
         elif failed:
             rows.append(C.notice_bar(
@@ -1348,9 +1342,9 @@ class TocPanel:
             rows.append(C.text("上次生成结果（非本轮，可能由其他检查报告触发），仅作参考。",
                                t, "caption", t.palette.text_muted))
         elif this_run:
-            rows.append(C.notice_bar("本次没有生成结果 JSON：原因见整期日志。", t, "warn"))
+            rows.append(C.notice_bar('本次没有生成结果 JSON，原因见整期日志。', t, "warn"))
         else:
-            rows.append(C.text("还没有读到目录结果 JSON；运行「生成目录」后这里显示结果。",
+            rows.append(C.text('还没有目录结果 JSON；运行「生成目录」后显示结果。',
                                t, "caption", t.palette.text_faint))
         if payload and stale:
             rows.append(C.text("上次结果（非本轮，仅供参考）：", t, "caption",

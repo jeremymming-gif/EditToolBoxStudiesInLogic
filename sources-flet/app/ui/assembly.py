@@ -88,8 +88,7 @@ def toc_column_gate(page) -> tuple[bool, str]:
     if panel is not None:
         load_error = str(getattr(panel, "_load_error", "") or "")
         if load_error:
-            return True, (f"栏目表设置读取失败（{load_error}）："
-                          "修好该 JSON 或点「读取栏目表」重新读入后再生成。")
+            return True, (f"栏目表设置读取失败（{load_error}）：请修好该 JSON，或点「读取栏目表」重新读入后再生成。")
         return panel.column_issue()
     report = page.field("toc_report") or ""
     if not report:
@@ -102,8 +101,7 @@ def toc_column_gate(page) -> tuple[bool, str]:
         return False, ""
     data, error = TS.read(path)
     if error:
-        return True, (f"栏目表设置读取失败（{error}）："
-                      "修好该 JSON 或点「读取栏目表」重新读入后再生成。")
+        return True, (f"栏目表设置读取失败（{error}）：请修好该 JSON，或点「读取栏目表」重新读入后再生成。")
     return TOC.column_issue(data)
 
 
@@ -230,7 +228,7 @@ def build_step_call(page, key: str) -> EB.EngineCall:
                 report = latest
                 page.set_field("toc_report", latest)
         if not report:
-            raise ValueError("请先选择信息检查报告（可先运行「检查 tex 信息」）")
+            raise ValueError('请先选信息检查报告（可运行「检查 tex 信息」生成）')
         # 批 121 A6：整期装配与面板共用同一份自动保存后的栏目设置。
         # 面板在场 → 校验 + 自动保存（失败显式中止）；否则按「已保存默认文件 → recent」回退。
         settings = ""
@@ -588,7 +586,7 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
                     artifact = sanitize(key, artifact) or ""
                 except Exception:  # noqa: BLE001 页面桩/旧测试兼容
                     artifact = ""
-            text = ("本次已取消/未完成：没有生成本次合并产物"
+            text = ('本次已取消或未完成：没有生成本次合并产物'
                     if key == "merge" else "已取消当前步骤（后续步骤未启动）")
             _result_show(page, text, "warn", artifact)
         else:
@@ -598,7 +596,7 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
                 level = _STATE_LEVELS[state]
                 if state == "error" and code == 0:
                     # 引擎 rc=0 但 JSON ok=false（如覆盖失败）：不得显示「完成」。
-                    text = "失败 · 引擎报告本次没有生成（详见日志）"
+                    text = '失败 · 引擎报告本次没有生成（见日志）'
             _result_show(page, text, level, artifact)
             if artifact:
                 page.app.store.set_recent("issue_dir", page.field("issue_dir"))

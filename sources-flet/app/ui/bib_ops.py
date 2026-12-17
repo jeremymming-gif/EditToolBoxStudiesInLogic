@@ -525,8 +525,8 @@ class BibEditorView(_OpsView):
         self._confirm(
             title="写入引用库？",
             message=("确认后写入（先预览、不写库）；"
-                     "成功后只提交 bib_db/bibliography.jsonl 一条（不推送）。\n"
-                     "预览的字段变化就是全部改动；库若已被别处修改，会拒写。"),
+                     "成功后只提交 bib_db/bibliography.jsonl（不推送）。\n"
+                     "预览的字段变化即全部改动；库若已被别处修改，会拒写。"),
             confirm_label="确认写入",
             on_confirm=lambda e: self._run(self._write()))
 
@@ -613,7 +613,7 @@ class BibEditorView(_OpsView):
                          vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
             C.primary_button("预览（不写库）", lambda e: self._ask_preview(), t,
                              icon="VISIBILITY", disabled=self.busy),
-            C.text("整份字段替换：清空 = 删字段；换 key 会把旧 key 记成别名。",
+            C.text("整份替换：清空 = 删字段；换 key 会把旧 key 记成别名。",
                    t, "caption", t.palette.text_faint),
         ])
         return C.card(ft.Column(spacing=t.sp("1"), controls=[

@@ -56,9 +56,7 @@ BIB_NAV_NARROW_BELOW = 1100
 #: 写库提示的 tooltip 全文（与 pages.BIB_WRITE_RULES 同口径；宿主先于 pages 导入，
 #: 不能反向 import，故这里保留一份说明文本，改口径时两处一起改）。
 BIB_WRITE_RULES = (
-    "W1 写库四步：预览（不写库）→ 确认 → 校验库指纹 → 原子替换。\n"
-    "W2 只本地：写库后尝试自动提交，仅含 bibliography.jsonl；未变化或提交失败时会如实提示；绝不自动 push。\n"
-    "W3 概览 / 查库只读；AI 辅助处理 Bib 只处理你选定的独立 .bib（或其工作副本），不写中央库。"
+    "写库四步：预览（不写库）→ 确认 → 校验库指纹 → 原子替换。\n写库后尝试自动提交，仅含 bibliography.jsonl；未变化或提交失败会如实提示；不 push。\n概览 / 查库只读；AI 辅助处理 Bib 只处理你选定的独立 .bib（或工作副本），不写中央库。"
 )
 
 #: 旧 BibPage 属性名 → 新路由。`__getattr__` 返回懒实例化后的视图对象；
@@ -98,7 +96,7 @@ class _NormalizeCompat:
     def _impl(self):
         view = self._host._get_view("normalize")
         if view is None:
-            raise RuntimeError("AI 辅助处理 Bib 页未接入")
+            raise RuntimeError("AI 辅助处理 Bib 页未加载")
         return view
 
     def ensure_built(self):

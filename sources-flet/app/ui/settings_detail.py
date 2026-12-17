@@ -74,8 +74,7 @@ def _appearance(page) -> ft.Control:
                        t, "small", t.palette.text_muted, "medium"),
             ]),
             SHELL.button_palette_row(page),
-            C.text(f"屏幕工作区钳制：本屏最大 {page.app.max_zoom:.2f}×；"
-                   "更大缩放会被限制，窗口不会越界。",
+            C.text(f"屏幕工作区钳制：本屏最大 {page.app.max_zoom:.2f}×；更大的缩放会被限制。",
                    t, "caption", t.palette.text_faint),
             t=t, gap="2",
         ),
@@ -87,7 +86,7 @@ def _engine(page) -> ft.Control:
     page._engine_status_note = page._engine_note()
     envcheck = flat(page, SHELL.envcheck_card(page), "环境检查")
     return _block(page, "引擎与环境", page._engine_status_note, envcheck,
-                  note="状态行和环境检查均为只读信息")
+                  note="状态行与环境检查均为只读信息")
 
 
 def _paths(page) -> ft.Control:
@@ -97,7 +96,7 @@ def _paths(page) -> ft.Control:
         page._path_field("engine_override", "引擎目录（可空）", kind="dir"),
         page._path_field("notes_repo", "私有笔记仓（可空）", kind="dir",
                          hint="笔记仓根目录（含 cases/）",
-                         note="填笔记仓根目录（里面要有 cases/），不要填它下面的 bib_db/。"),
+                         note="填笔记仓根目录（含 cases/），不要填它下面的 bib_db/。"),
     )
 
 
@@ -189,7 +188,7 @@ def _advanced(page) -> ft.Control:
                   page._update_auto_switch],
     )
     auto_caption = C.text(
-        "macOS 默认开启；Windows 默认关闭；下载后需经确认才会安装，校验不通过不会替换应用。",
+        "macOS 默认开启，Windows 默认关闭；下载后需经确认才会安装，校验不通过不会替换应用。",
         t, "caption", t.palette.text_faint)
 
     about_rows = [

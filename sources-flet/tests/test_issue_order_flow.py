@@ -175,7 +175,7 @@ def test_order_draft_move_exclude_preview_confirm_and_open(flow, tmp_path):
     assert flow.calls[-1] is preview
     click_apply(flow.root)
     assert len(flow.calls) == 3
-    assert "只更改" in flow.dialogs[-1].content.content.value
+    assert "只改本期各稿件文件夹名称" in flow.dialogs[-1].content.content.value
     flow.replies.append((0, rename(flow.issue, status="completed", viable=False)))
     confirm = next(c for c in flow.dialogs[-1].actions if c.content == "应用改名")
     confirm.on_click(None)

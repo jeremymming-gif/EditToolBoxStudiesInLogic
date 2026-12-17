@@ -708,11 +708,11 @@ def test_ai_panel_stage_and_reply_inputs_outlined_with_browse(tmp_path, monkeypa
     t = panel.t
     stage = panel._stage_field
     assert stage is not None
-    assert stage._form_label == "暂存目录（可空）"
+    assert stage._form_label == "暂存目录"
     assert stage.filled is False and stage.fill_color is None
     assert stage.bgcolor != t.palette.surface_2
     reply = panel._reply_fields[0]
-    assert reply._form_label == "回填文件（可空）"
+    assert reply._form_label == "回填文件"
     assert reply.filled is False and reply.fill_color is None
     assert reply.bgcolor != t.palette.surface_2
     contents = _button_contents(view)

@@ -434,11 +434,11 @@ def open_diff(preview: Preview) -> tuple[bool, str]:
                            f"没有打开对比。两个文件路径：{old_path} / {new_path}")
         if actual != expect:
             return False, (f"{label}副本与预览记录不一致（副本可能在生成后被改动）。"
-                           f"没有打开对比。两个文件路径：{old_path} / {new_path}")
+                           f"未打开对比。两个文件路径：{old_path} / {new_path}")
 
     editor = find_editor()
     if not editor:
-        return False, ("没找到 VS Code（命令行 code 与常见安装路径都没探测到），"
+        return False, ("没找到 VS Code（命令行 code 与常见安装路径均未探测到），"
                        f"对比没有打开。两个文件路径：{old_path} / {new_path}")
 
     argv = [editor, "--diff", old_path, new_path]
@@ -451,7 +451,7 @@ def open_diff(preview: Preview) -> tuple[bool, str]:
             shell=False,
         )
     except subprocess.TimeoutExpired:
-        return False, (f"启动 {editor} 打开对比超时（>{OPEN_TIMEOUT:.0f}s），对比没有打开。"
+        return False, (f"启动 {editor} 打开对比超时（>{OPEN_TIMEOUT:.0f}s），未打开对比。"
                        f"两个文件路径：{old_path} / {new_path}")
     except (OSError, subprocess.SubprocessError) as exc:  # noqa: BLE001 - 一律翻成文案
         return False, (f"启动 {editor} 打开对比失败：{exc}。"

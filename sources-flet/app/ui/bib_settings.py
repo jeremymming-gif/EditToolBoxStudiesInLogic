@@ -94,8 +94,7 @@ def probe_lines(probe: dict | None) -> list[str]:
 def library_confirm_text(probe: dict | None) -> str:
     probe = probe or {}
     branch = str(probe.get("branch") or "—")
-    return (f"提交只含 bib_db/bibliography.jsonl；没有改动不会空提交。\n"
-            f"分支 {branch}：只在本地提交，不推送。")
+    return (f"提交只含 bib_db/bibliography.jsonl，没有改动不会空提交。\n分支 {branch}：仅本地提交，不推送。")
 
 
 def commit_confirm_text(probe: dict | None) -> str:
@@ -107,14 +106,14 @@ def push_confirm_text(probe: dict | None) -> str:
     branch = str(probe.get("branch") or "—")
     ahead = int(probe.get("ahead") or 0)
     return (f"分支 {branch} · 未推送 {ahead} 条。\n"
-            "只推「连续仅含 bib_db/ 文件」的提交；遇到含 notes 的提交就停在前面的 bib 前缀"
-            "并列出剩余 sha。绝不 force、不推送其它文件。")
+            "只推「连续仅含 bib_db/ 文件」的提交；遇含 notes 的提交即停在前一个 bib 提交，"
+            "并列出剩余 sha。绝不 force、不推其它文件。")
 
 
 def rollback_confirm_text() -> str:
-    return ("回退 = `git checkout HEAD~1 -- bib_db/bibliography.jsonl` 再生成一次新提交"
-            "（不 hard reset、不推送、不改其它文件）。库内容回到上一个版本；"
-            "本次改动将从工作区丢失（历史仍在 git 里）。")
+    return ("回退 = `git checkout HEAD~1 -- bib_db/bibliography.jsonl` 再生成一条新提交"
+            "（不 hard reset、不推送、不改其它文件）。库内容回到上一版本，"
+            "本次改动将从工作区丢失（历史仍在 git 中）。")
 
 
 def _tone_of(result: dict) -> str:
@@ -276,23 +275,23 @@ class BibSettingsView:
         rows.append(self._kv("库文件", db or "（未找到：先到「入藏」导入）"))
         return C.card(ft.Column(spacing=t.sp("half"), controls=[
             C.section_title("核实费用", t, note="引用库 · 核实选项；值存在本机 settings.json"),
-            C.text("从第 128 条起只核实正文引用的条目。超过上限且未开「允许全量核实」时，"
+            C.text("从第 128 条起只核实正文引用的条目；超上限且未开「允许全量核实」时，"
                    "引擎退出 2 并列出范围与预计费用——不是程序出错，先看账再决定。",
                    t, "small", t.palette.text_muted),
             max_row, self._max_hint,
             C.option_row("核实前先算账（只打印计划）",
-                         "只算账、不核实：转换照常写产物，但不生成任务书、不检索、不调 AI，只打印"
-                         "「核实多少条、预计检索/AI 多少次、约多少钱」后退出 0。关掉再跑才真正核实。",
+                         "只算账、不核实：转换照常写产物，但不生成任务书、不检索、不调 AI；只打印"
+                         "核实条数、预计检索/AI 次数与费用后退出 0。关掉再跑才真正核实。",
                          t, icon="CALCULATE_OUTLINED",
                          checked=self.bibdb_plan, on_change=self._on_verify_plan),
             C.option_row("允许全量核实",
-                         "越过上限（正文 \\nocite{*} 也要求全量）。默认不开：没被正文引用的条目"
-                         "也会花检索/AI 的钱（期 87：376 条 $1.8+）。", t,
+                         "越过上限（正文 \\nocite{*} 也要求全量）。默认不开：未被正文引用的条目"
+                         "也会花检索/AI 的费用（期 87：376 条 $1.8+）。", t,
                          icon="ALL_INCLUSIVE", checked=self.bibdb_all, on_change=self._on_verify_all),
             C.option_row("核实前先查引用库（默认开）",
                          "开：核实时若引用库存在，先按 DOI / 题名 / key 查库；命中的键不调检索、"
                          "不调 AI（仍写进任务书「五、库内已核实」，字段差异只提示）。"
-                         "关 = 不查引用库，一律不查库。", t,
+                         "关：不查引用库。", t,
                          icon="SEARCH", checked=self.bibdb_lookup, on_change=self._on_lookup),
             C.section_title("当前生效值", t, note="下一次「初排转换」会用"),
             *rows,

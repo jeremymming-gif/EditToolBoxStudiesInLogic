@@ -216,7 +216,7 @@ def r3_budget_estimate(taskbook: str, ai: dict | None,
                        *, request_env: dict | None = None) -> dict:
     """按实际请求环境估算预算；不封顶时不伪造有限输出/总量上界。"""
     article_budget, batch_budget = r3_budget_limits(ai)
-    system = "请按编辑任务书返回数据。没有实际查证的外部信息应标为部分执行或未执行。"
+    system = "请按编辑任务书返回数据。未经实际查证的外部信息应标为部分执行或未执行。"
     prompt_tokens = max(1, (len(system) + 2) // 3) + max(1, (len(str(taskbook or "")) + 2) // 3)
     env = os.environ if request_env is None else request_env
     raw_limit = env.get("SLCN_LLM_MAX_TOKENS")

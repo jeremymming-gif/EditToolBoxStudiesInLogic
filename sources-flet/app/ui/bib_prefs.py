@@ -376,10 +376,10 @@ class BibPrefsView:
             if self.receipt else None
         return ft.Column(spacing=0, controls=[
             C.section_label("引用库设置", t), C.hairline(t), *rows, lookup,
-            C.text("普通初排的 reference.bib 自动回填仍会照常进行。"
-                   "AI 辅助初排第一阶段按正文实际引用行准备任务书，不查库。回件后再查库并比对。",
+            C.text("普通初排的 reference.bib 自动回填照常进行。"
+                   "AI 辅助初排第一阶段按正文实际引用行准备任务书，不查库；回件后再查库比对。",
                    t, "caption", t.palette.text_muted, max_lines=4),
-            C.text("AI 辅助处理 Bib 的目标是所选独立 .bib 文件或工作副本；中央库入藏、治理和 Git 版本操作是另一条流程。",
+            C.text("AI 辅助处理 Bib 只处理所选独立 .bib 或工作副本；中央库入藏、治理与 Git 版本操作是另一条流程。",
                    t, "caption", t.palette.text_muted, max_lines=3),
             ft.Row(controls=[ft.Container(expand=True), save]),
             *([receipt] if receipt is not None else []),

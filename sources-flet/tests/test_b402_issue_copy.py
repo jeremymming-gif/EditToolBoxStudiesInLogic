@@ -25,7 +25,7 @@ def test_report_status_names_source_and_snapshot_freshness(tmp_path):
     old_status = TOC.report_status(str(issue), str(old))
     latest_status = TOC.report_status(str(issue), str(latest))
     assert "手动选择" in old_status
-    assert "检查时的结果" in old_status and "重新运行信息检查" in old_status
+    assert "检查时的结果" in old_status and "稿件之后有变动请重新检查" in old_status
     assert "本期最新报告" in latest_status
     assert "文件修改：" in latest_status
 

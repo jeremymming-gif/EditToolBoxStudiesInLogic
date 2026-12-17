@@ -192,7 +192,7 @@ def _basename(path: str) -> str:
 # 批 117 R1：笔记仓填成 `bib_db` 子目录是最常见的填错法（引擎只认下面有 `cases/`
 # 的那一层，见 `Engine/slcn/paths.py` 的 notes_root），文案必须在字段本身上说清楚。
 NOTES_REPO_SHAPE_HINT = (
-    "这里应该是笔记仓根（含 cases/）的那一层，不是 bib_db 子目录"
+    "应填笔记仓根（含 cases/ 的那一层），不是 bib_db 子目录"
 )
 
 
@@ -883,7 +883,7 @@ class _SingleAiHost:
         if missing:
             raise TypeError(
                 "SinglePage 缺少 BibAiAssistView 宿主服务：" + "、".join(missing)
-                + "（UI-REWORK-DESIGN §2：不得传裸 Flet Page）")
+                + "（不得传裸 Flet Page）")
         self._single = single
         self.app = app
         self.store = store
@@ -1200,12 +1200,12 @@ class SinglePage(SingleNaming, BasePage):
                             "作者来稿 .tex / .docx", kind="file",
                             on_change=self._refresh_naming, on_picked=self._picked_path),
             self.add_picker("输出根目录", "single_out",
-                            "通常选择期目录，稿件按输出名称分文件夹保存", kind="dir", show_note=False,
+                            "通常选期目录，稿件按输出名称存入各自文件夹", kind="dir", show_note=False,
                             on_change=self._refresh_naming, on_picked=self._picked_path),
             self._build_naming(),
         ])
         self._convert_inputs.controls.append(C.text(
-            "将归档源稿所在文件夹。请用只含本稿材料的文件夹；重跑可能更新已有产物。",
+            "会归档源稿所在文件夹。请只选本稿专用文件夹；重跑可能更新已有产物。",
             t, "small", color=t.palette.text_muted))
         self._convert_common_options = ft.Column(spacing=t.sp("1"), controls=[
             C.section_label("输出选项", t),
@@ -1249,7 +1249,7 @@ class SinglePage(SingleNaming, BasePage):
     def _convert_option_checks(self, options: dict, *, common: bool) -> ft.Control:
         """保留现有 option 键，标签与原生勾选共同构成可点击区域。"""
         specs = (("编译 PDF", "convert_compile", True,
-                  "先在本机编译，遇到可修复的问题自动重试"),
+                  "先在本机编译；可修复的问题会自动重试"),
                  ("清理临时文件", "convert_clean", False,
                   "删除编译中间文件，保留 .log")) if common else (
             ("导出原稿 PDF", "convert_source_pdf", False,
@@ -1377,7 +1377,7 @@ class SinglePage(SingleNaming, BasePage):
         t = self.t
         label = "返回普通转换" if self._aiw_open else "使用 AI 辅助初排"
         toggle = C.text_button(label, self._toggle_ai_workflow, t, height=28)
-        toggle.tooltip = "使用同一份源稿与输出选项。执行与采纳分开，未确认不发送。"
+        toggle.tooltip = "使用同一份源稿与输出选项；未确认不会发送。"
         toggle._bib_ai_toggle = True
         head = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
                       controls=[toggle])
@@ -1405,7 +1405,7 @@ class SinglePage(SingleNaming, BasePage):
                                      expand=self._aiw_open,
                                      padding=ft.Padding(left=0, top=0, right=0, bottom=0))
         if not self._aiw_open:
-            head.controls.append(C.text("核实文献、检查初排或纠正文字。先准备任务，再审阅决定是否采纳。",
+            head.controls.append(C.text("核实文献、检查初排或纠正文字；先准备任务，再审阅决定是否采纳。",
                                         t, "small", color=t.palette.text_muted, expand=True))
         return ft.Column(spacing=t.sp("1"), expand=self._aiw_open,
                          controls=[title, C.hairline(t), head, self._aiw_box])
@@ -1446,7 +1446,7 @@ class SinglePage(SingleNaming, BasePage):
         row.visible = True
         if not switches_on or not has_key:
             row.controls.append(C.inline_note(
-                "本机 AI 辅助编译修复未开启或无 API Key（需同时打开两个开关并填本机密钥）。",
+                "AI 辅助编译修复未开启或缺少 API Key；需打开两个开关并填写本机密钥。",
                 t, tone="warn",
                 action=C.text_button("去设置", lambda e: self.app.navigate("settings:ai")
                                      if hasattr(self.app, "navigate") else self.app.goto("settings"), t)))
@@ -1455,8 +1455,8 @@ class SinglePage(SingleNaming, BasePage):
         # 开关齐全：普通转换仍不产出可发送的签名证据，不能自行进入
         # prepare/send；唯一合规路径是让用户在「AI 辅助初排」里真实预览。
         row.controls.append(C.inline_note(
-            "普通初排转换不生成可发送的 AI 编译修复证据；请打开 AI 辅助初排，"
-            "由其产出只读披露后逐篇确认。", t, tone="info",
+            "需在 AI 辅助初排中发起编译修复：先核对材料披露，再逐篇确认发送。",
+            t, tone="info",
             action=C.text_button("打开 AI 辅助初排", self._toggle_ai_workflow, t)))
 
     def _toggle_ai_workflow(self, e=None) -> None:
@@ -1654,7 +1654,7 @@ class SinglePage(SingleNaming, BasePage):
         for title, cells, cols in (
             ("刊期与页码", cells_issue, 4),
             ("稿件信息", cells_info, 3),
-            ("引擎附加文件（均可空 · 可直接粘贴路径或点「浏览…」）", cells_paths, 2),
+            ("引擎附加文件（均可空，可粘贴路径或点「浏览…」）", cells_paths, 2),
         ):
             use = cols if wide else min(cols, 2)
             rows: list[ft.Control] = []
@@ -1828,7 +1828,7 @@ class SinglePage(SingleNaming, BasePage):
             modal=True,
             title=self._dialog_title("编辑责编名单"),
             content=ft.Container(width=t.px(380), content=ft.Column(spacing=t.px(8), controls=[
-                C.text("每行一个姓名；末轮采集为可选辅助", t, "small", t.palette.text_muted),
+                C.text("每行一个姓名；末轮采集可不填", t, "small", t.palette.text_muted),
                 area,
             ])),
             actions=[
@@ -1859,7 +1859,7 @@ class SinglePage(SingleNaming, BasePage):
         """处理选项 2 列卡片网格（内容宽 <900 才降单列）；替代原先一列四行的紧凑列表。"""
         t = self.t
         specs = (
-            ("编译 PDF", "先在本机编译，遇到可修复的问题自动重试",
+            ("编译 PDF", "先在本机编译；可修复的问题会自动重试",
              "PICTURE_AS_PDF_OUTLINED", "convert_compile", True, "主要"),
             ("清理临时文件", "删除编译中间文件，保留 .log",
              "CLEANING_SERVICES", "convert_clean", False, None),
@@ -1898,7 +1898,7 @@ class SinglePage(SingleNaming, BasePage):
 
     def _on_run(self, e=None) -> None:
         if getattr(self, "_aiw_open", False):
-            self.app.toast("请使用 AI 工作区内当前步骤的按钮，或返回普通转换。")
+            self.app.toast("请用 AI 工作区内当前步骤的按钮，或返回普通转换")
             return
         if _reject_when_running(self, "single_run"):
             return
@@ -2221,19 +2221,19 @@ class IssuePage(BasePage):
 
     STEPS = [
         {"key": "infocheck", "title": "检查 tex 信息", "icon": "FACT_CHECK_OUTLINED",
-         "desc": "扫描整期 tex，核对卷期年 / 页码 / 字号行距；只读，不改任何稿件。"},
+         "desc": "扫描整期 tex，核对卷期年、页码与字号行距（只读）"},
         {"key": "toc", "title": "生成目录", "icon": "LIST_ALT_OUTLINED",
-         "desc": "读取最新信息检查报告，生成中英文目录 tex；默认只写 tex（不编译）。"},
+         "desc": "按最新检查报告生成中英文目录 tex；默认只写 tex，不编译"},
         {"key": "order", "title": "排序与改名", "icon": "SWAP_HORIZ",
-         "desc": "读取排序候选 → 预览改名 → 确认应用；可生成排序决策稿。"},
+         "desc": "先预览改名，确认后应用；也可生成排序决策稿"},
         {"key": "refresh", "title": "刷新页码", "icon": "REFRESH",
-         "desc": "只读预览后确认编译并刷新整期页码，可只编指定篇目。"},
+         "desc": "先预览，确认后编译并刷新整期页码；可只编指定篇目"},
         {"key": "merge", "title": "合并 PDF", "icon": "PICTURE_AS_PDF",
-         "desc": "按篇序合并整期 PDF；可插编委页 / 封底 / 书签。"},
+         "desc": "按篇序合并整期 PDF；可插编委页、封底与书签"},
         {"key": "cleantemp", "title": "清理临时文件", "icon": "DELETE_SWEEP_OUTLINED",
-         "desc": "扫描后选择回收项；移入回收区，可撤销。"},
+         "desc": "扫描后选择要清理的文件，移入回收区（可撤销）"},
         {"key": "dirpush", "title": "推送目录摘要", "icon": "IOS_SHARE",
-         "desc": "生成《目录摘要》docx 并写入推送根。"},
+         "desc": "生成《目录摘要》Word 文件并存入推送目录"},
     ]
     ACTIONS = {
         "infocheck": ("运行检查", "重新检查"),
@@ -3030,8 +3030,7 @@ class IssuePage(BasePage):
             return "运行中：等当前步骤结束"
         if key == "toc":
             if not self._toc_report_ready():
-                return ("还缺信息检查报告：点区块内「先生成检查报告」，"
-                        "或在参数里手选一份报告")
+                return ("还没有信息检查报告：点「先生成检查报告」，或在参数里选一份已有报告")
             blocked, hint = ASM.toc_column_gate(self)
             if blocked:
                 return hint
@@ -3078,7 +3077,7 @@ class IssuePage(BasePage):
             def _go() -> None:
                 self._run_step("toc")
             C.confirm(self.page, self.t, title="重新生成目录？",
-                      message="会覆盖 000 目录中同名 tex/PDF 并重新编译（约 1–3 分钟）；稿件不受影响。",
+                      message="会覆盖 000 目录中的同名 tex/PDF 并重新编译（约 1–3 分钟），稿件不受影响。",
                       confirm_label="重新生成", on_confirm=_go)
             return
         if key == "merge":
@@ -3122,7 +3121,7 @@ class IssuePage(BasePage):
     def _confirm_stop(self, message: str = "已完成步骤保留，当前步标记已取消。") -> None:
         call = getattr(self.app, "current_call", None)
         if getattr(call, "entry", "") == "refreshpages.py":
-            message = "停止后请重新预览核对本期。若文件发布中断，预览会显示恢复入口。"
+            message = "停止后请重新预览并核对本期；若发布中断，预览会显示恢复入口。"
 
         def _go() -> None:
             self.app.stop_run()
@@ -3562,7 +3561,7 @@ class IssuePage(BasePage):
         if binding is not None and binding != self.current_artifact_binding():
             self.mark("artifact_open_stale", path=str(path or ""),
                       binding=binding, current=self.current_artifact_binding())
-            self.app.toast("期目录已切换，正文正在刷新：请确认当前期的产物再打开")
+            self.app.toast("期目录已切换，请确认当前期的产物再打开")
             return
         self.app.open_path(path)
 
@@ -4433,12 +4432,7 @@ BIB_WRITE_NOTICE = "预览 → 二次确认 → 原子写；只提交 bibliograp
 BIB_WRITE_VIEWS = ("import", "review", "edit", "dupes", "fieldfix", "health")
 #: notice 的 info tooltip 全文（T9 的 help_content 再收录同一份口径，别改这里再抄一遍）。
 BIB_WRITE_RULES = (
-    "W1 写库四步：预览（不写库）→ 二次确认 → 校验 bibliography.jsonl 的库指纹"
-    "（不符即拒绝、零写入）→ 原子替换。\n"
-    "W2 只本地：写成功后自动本地提交 1 条（批量也只 1 条），"
-    "只提交 bib_db/bibliography.jsonl；不 git push、不同步远端。\n"
-    "只读视图：概览、查库；AI 辅助处理 Bib 只改你选定的 .bib，不碰中央库。"
-    "（库健康与字段归位是写库视图，批量裁决同样走 W1 四步）。"
+    '写库四步：预览（不写库）→ 确认 → 校验库指纹 → 原子替换。\n写库后尝试自动提交，仅含 bibliography.jsonl；未变化或提交失败会如实提示；不 push。\n概览 / 查库只读；AI 辅助处理 Bib 只处理你选定的独立 .bib（或工作副本），不写中央库。'
 )
 
 
@@ -4600,7 +4594,7 @@ class SettingsPage(BasePage):
                                        icon="SAVE_OUTLINED")
         self._save_button = save_button
         header = C.page_header(
-            "设置", "按类别查看与维护偏好。", t,
+            "设置", "按类别查看与修改偏好。", t,
             actions=[save_button],
         )
         self._refresh_dirty_status()
@@ -4783,7 +4777,7 @@ class SettingsPage(BasePage):
         t = self.t
         try:
             self.envcheck_slot.content = C.StatusView(t).set(
-                "检查中…（TeX / 引擎 / 字体，约 3–10 秒）", "run").root
+                "正在检查环境…（TeX / 引擎 / 字体，约 3–10 秒）", "run").root
             self.envcheck_slot.update()
         except Exception:  # noqa: BLE001
             pass

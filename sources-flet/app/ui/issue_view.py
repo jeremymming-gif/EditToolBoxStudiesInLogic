@@ -216,17 +216,17 @@ def _info_result(self) -> ft.Control:
         return ft.Column(spacing=t.sp("1"), controls=controls)
     if state == "running":
         return self._empty_result(
-            "正在检查…", "完成后这里显示结果；进度见右上「整期日志」。")
+            "正在检查…", '完成后显示结果；进度见右上「整期日志」。')
     if not payload:
         if not self.field("issue_dir"):
             return self._empty_result(
                 "还没有选择期目录",
-                "先选一期稿件的根目录，再运行检查；切到别的步再回来，结果还在。",
+                '先选一期稿件的根目录，再运行检查；结果会保留。',
                 action=C.primary_button("选择期目录", self._browse_issue, t,
                                         height=t.px(30), icon="FOLDER_OPEN"))
         return self._empty_result(
             "还没有检查结果",
-            "点右上「运行检查」，或按 Enter；切到别的步再回来，结果还在。")
+            '点右上「运行检查」或按 Enter；结果会保留。')
     articles = self._info_articles
     if not articles:
         # 已完成但 0 篇：与未运行分开说，给报告入口与下一步判据，不诱导重跑。
@@ -241,8 +241,7 @@ def _info_result(self) -> ft.Control:
             C.hairline(t),
             C.text(CK.info_summary(payload, articles=[], notes=[]), t, "small",
                    t.palette.text, max_lines=2),
-            C.text("期目录里没有编号篇目文件夹（如「01 作者」）；报告已生成并保留，"
-                   "可打开核对。若期目录确实有稿件，确认子目录以编号开头后再重新运行。",
+            C.text('期目录里没有编号篇目文件夹（如「01 作者」）；报告已生成并保留，可打开核对。若确有稿件，确认子目录以编号开头后重新运行。',
                    t, "caption", t.palette.text_muted),
             C.text(f"报告：{report or '—'}", t, "caption", t.palette.text_faint,
                    max_lines=2),
@@ -312,8 +311,7 @@ def _toc_cancel_note(self) -> ft.Control:
     # Lead task-22（原生取消观察）：取消不回滚，000 目录可能已有本轮部分产物；
     # 结果区与参数区反馈统一改为「未生成结果摘要」的准确表述。
     return C.notice_bar(
-        "本次已停止，未生成结果摘要；000 目录可能已部分更新，请重新生成后再使用。"
-        "参数区保持可用，可重新运行。",
+        '本次已停止，未生成结果摘要；000 目录可能已部分更新，请重新生成。',
         self.t, "warn")
 
 
@@ -407,7 +405,7 @@ def _toc_result(self) -> ft.Control:
             actions.append(C.text_button("打开结果 JSON",
                                          self._artifact_open_action(result_json), t))
         else:  # B-121 B-357：可能已被「清理临时文件」移入回收目录
-            lines.append("结果 JSON 不在期目录（可能随临时文件清入回收站）；需要时重新生成。")
+            lines.append('结果 JSON 不在期目录（可能已被清理）；需要时重新生成。')
         if copy_path:
             actions.append(C.text_button("复制结果路径",
                                          lambda e: self.app.copy_text(copy_path), t))
@@ -439,11 +437,11 @@ def _dirpush_result(self) -> ft.Control:
         rows += [C.text(line, t, "caption", t.palette.text_muted)
                  for line in DIRPUSH.summary_lines(payload)]
     if state == "cancelled":
-        rows.append(C.inline_note("已取消当前步骤：本次没有生成推送产物。", t, "warn"))
+        rows.append(C.inline_note('已取消：没有生成本次推送产物。', t, "warn"))
     if state == "error":
         # 失败通常没有产物；先渲染原因，不能因为 artifact 为空退回空态（B P2-1）。
         tail = self._tail_lines("dirpush", 3)
-        rows.append(C.inline_note("推送失败：原因在下面末 3 行（日志可展开看全文）。",
+        rows.append(C.inline_note('推送失败：原因见下面末 3 行（可展开日志看全文）。',
                                   t, "error"))
         rows += [C.text(line, t, "mono", t.palette.error, max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS) for line in tail]
@@ -519,7 +517,7 @@ def _merge_result(self) -> ft.Control:
     if state == "running":
         return self._merge_shell(self._merge_rows([
             ("本次合并正在运行…", ""),
-            ("跑完前不显示上一轮结果；要中止点右上「停止」。", ""),
+            ('跑完前不显示上次结果；中止请点右上「停止」。', ""),
         ]))
     if state == "cancelled":
         return self._merge_cancelled_card(info)
@@ -538,8 +536,7 @@ def _merge_result(self) -> ft.Control:
     path = str(info.get("path") or "")
     if pages <= 0:
         return self._merge_shell([
-            C.inline_note("当前没有可读的篇目 PDF。合并可按现有文件继续并生成 PDF，"
-                          "但该文件不代表整期齐备；请先在「刷新页码」编译，再核对缺篇提示。",
+            C.inline_note('没有可读的篇目 PDF。合并仍会按现有文件生成，但不代表整期齐备；请先在「刷新页码」编译，再核对缺篇提示。',
                           t, "warn"),
         ], path=path)
     # R04：只有 rc=0 才能说「合并完成」；rc=1 显示「需人工核对」。
@@ -583,7 +580,7 @@ def _merge_cancelled_card(self, info: dict) -> ft.Control:
 
 
 def _merge_failed_card(self, info: dict) -> ft.Control:
-    rows: list = [("本次合并失败：没有生成本次产物。", "error")]
+    rows: list = [('本次合并失败：没有生成产物。', "error")]
     reason = str(info.get("error") or "").strip()
     if reason:
         rows.append((reason, "error"))
@@ -603,7 +600,7 @@ def _merge_previous_card(self, run: dict) -> ft.Control:
         if self._merge_product_ok(artifact):
             return self._merge_shell(self._merge_rows([
                 ("上次合并结果（本次没有重新合并）", ""),
-                ("上次产物仍在原位；重新合并后以本次结果为准。", ""),
+                ('上次产物仍在原位；重新合并后以新结果为准。', ""),
             ]), path=artifact, actions=self._merge_actions(artifact))
         return self._merge_shell(self._merge_rows([
             ("上次产物不在原位/无法识别：", "warn"),
@@ -611,8 +608,7 @@ def _merge_previous_card(self, run: dict) -> ft.Control:
             ("本次没有重新合并；旧路径没有改写。", ""),
         ]))
     return self._empty_result("还没有运行记录。",
-                              "先在「刷新页码」编译并核对范围；合并可能跳过缺失 PDF，"
-                              "生成文件不等于整期材料齐备。")
+                              '先在「刷新页码」编译并核对范围；合并会跳过缺失 PDF，生成文件不代表整期齐备。')
 
 
 def _prep_card(self) -> ft.Control:
@@ -632,7 +628,7 @@ def _prep_card(self) -> ft.Control:
                controls=[
                    C.secondary_button("检测前置页", lambda e: ASM.run_detect(self), t,
                                       icon="SEARCH", height=t.px(28)),
-                   C.text("只探测扉页 / 编委页 / 封底，不合并；缺失的页合并时跳过。",
+                   C.text('只检测扉页、编委页与封底，不合并；缺失页合并时跳过。',
                           t, "caption", t.palette.text_faint, expand=True),
                ]),
     ])
@@ -645,7 +641,7 @@ def _prep_rows(self) -> list:
     if not payload:
         return [
             C.text("还没检测前置页", t, "small", t.palette.text_muted),
-            C.text("点「检测前置页」列出扉页、编委页与封底；暂不支持编辑。", t, "caption", t.palette.text_faint),
+            C.text('点「检测前置页」列出扉页、编委页与封底。', t, "caption", t.palette.text_faint),
         ]
     return [
         self._prep_row("扉页", payload.get("coverPages"), count=True),

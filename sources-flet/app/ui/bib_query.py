@@ -1356,7 +1356,7 @@ class QueryView:
             # 库在分页之间变化 / 位置错位：不合并、保留已载入，给「按当前库重查」入口。
             parts.append(S.state_banner(
                 t, "cancelled", message=self._page_error,
-                detail="已载入的结果保留；按当前库重新查询会从第一页开始。",
+                detail="已载入的结果保留；重新查询从第一页开始。",
                 action=C.text_button("刷新后重查", lambda e: self._restart_query(),
                                      t, height=28),
                 page=self.page.page))

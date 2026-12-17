@@ -340,10 +340,10 @@ def test_identity_lines_new_state_has_version_and_task_id(tmp_path):
     text = _joined(W.identity_lines(stage))
     assert "版本 v2" in text
     assert "TASK-ID T-2026-007" in text
-    assert "已交付（done）" in text
+    assert "阶段：已交付" in text
     # done 才是已交付目录：裸写且不带「计划」标注。
     assert f"最终目录：{final_dir}" in text
-    assert "交付前不写" not in text
+    assert "最终目录（计划）" not in text
 
 
 @pytest.mark.parametrize("phase", ["ph1", "ph2", "weird"])
@@ -353,9 +353,9 @@ def test_identity_lines_non_done_final_dir_marked_as_plan(tmp_path, phase):
     final_dir = str(tmp_path / "计划交付")
     stage = _stage(tmp_path, _base_state(phase=phase, final_dir=final_dir))
     text = _joined(W.identity_lines(stage))
-    assert f"最终目录（计划；交付前不写）：{final_dir}" in text
+    assert f"最终目录（计划）：{final_dir}" in text
     assert "最终目录：" not in text
-    assert "交付前不写" in text
+    assert "最终目录（计划）" in text
 
 
 def test_identity_lines_missing_stage_explains_cleanup():
@@ -376,7 +376,7 @@ def test_taskbook_lines_three_volumes_with_chars(tmp_path):
     ))
     lines = W.taskbook_lines(AI.CoopStage(str(stage_dir)))
     text = _joined(lines)
-    assert "任务书：分三卷（卷A/B/C 单文件）" in text
+    assert "任务书：分三卷（卷A/B/C 各一个文件）" in text
     assert f"卷A：存在（3 字符） · {v1}" in text
     assert f"卷B：存在（5 字符） · {v2}" in text
     assert "卷C：不存在" in text
@@ -400,7 +400,7 @@ def test_taskbook_lines_slices_show_range_total_and_missing_file(tmp_path):
     ))
     lines = W.taskbook_lines(AI.CoopStage(str(stage_dir)))
     text = _joined(lines)
-    assert "任务书：单文件（未分三卷）" in text
+    assert "任务书：单文件（已分片）" in text
     assert "分片：共 2 片" in text
     assert "首片 1–5 条" in text
     assert f"· 分片 1/2：第 1–5 条（共 5 条） · 文件（10 字符） · {s1}" in text
@@ -412,7 +412,7 @@ def test_taskbook_lines_old_state_degrades_to_single_file(tmp_path):
     stage = _stage(tmp_path, _base_state())
     assert stage.taskbook_version is None
     text = _joined(W.taskbook_lines(stage))
-    assert "单文件（三卷合订），默认" in text
+    assert "单文件（三卷合订）" in text
     assert W.OLD_STATE in text
     assert "旧状态未记录" in text
     assert "按单文件处理" in text
@@ -423,7 +423,7 @@ def test_taskbook_lines_new_default_state_is_not_marked_old(tmp_path):
     stage = _stage(tmp_path, _base_state(taskbook_version=3, taskbook_task_id="T-9"))
     assert stage.taskbook_version == 3
     text = _joined(W.taskbook_lines(stage))
-    assert "单文件（三卷合订），默认" in text
+    assert "单文件（三卷合订）" in text
     assert W.NOSPLIT_NOTE in text
     assert W.OLD_STATE not in text
     assert "旧状态未记录" not in text
@@ -432,7 +432,7 @@ def test_taskbook_lines_new_default_state_is_not_marked_old(tmp_path):
 # ── ⑥ 回填检查：路径状态 / 告警原文透传 / stats 口径 ───────────────────
 def test_reply_check_without_replies_says_ph2_will_not_start():
     lines = W.reply_check_lines(None, [], [])
-    assert any("未选回填不会启动第二段" in line for line in lines)
+    assert any("未选回填不会运行第二段" in line for line in lines)
 
 
 def test_reply_check_paths_and_raw_engine_warnings(tmp_path):
@@ -473,7 +473,7 @@ def test_reply_check_stats_present_uses_engine_stats_text(tmp_path):
             "（可应用 0 / 仅记录待人工 1）") in text
     # P02 旧口径文案不再作为主行出现；面板不读回复正文做判断（这里本来也没有日志）。
     assert "状态记录已收到回填：1 个文献键" in text
-    assert "状态记录待回填（文献键）：1 个" in text
+    assert "待回填文献键：1 个" in text
 
 
 def test_reply_check_stats_missing_fields_fall_back_to_old_summary(tmp_path):
@@ -503,8 +503,8 @@ def test_reply_check_stats_missing_fields_fall_back_to_old_summary(tmp_path):
 def test_reply_check_stats_absent_says_unavailable_not_zero(tmp_path):
     stage = _stage(tmp_path, _base_state())
     text = _joined(W.reply_check_lines(stage, [], []))
-    assert "统计不可用" in text
-    assert "不可用 ≠ 0 条" in text
+    assert "回填统计：不可用" in text
+    assert "不代表 0 条" in text
 
 
 # ── ⑦ 下一步 / 采用范围 / 交付后降级 ───────────────────────────────────
@@ -512,7 +512,7 @@ def test_next_step_ph1_waits_for_replies(tmp_path):
     stage = _stage(tmp_path, _base_state())
     text = _joined(W.next_step_lines(stage, AI.MODE_PH1, []))
     assert "把任务书交给 chat 模型核实" in text
-    assert "未选回填不会启动第二段" in text
+    assert "添加至少一个回填文件后运行第二段" in text
 
 
 def test_next_step_sliced_taskbook_asks_for_whole_slices(tmp_path):
@@ -526,7 +526,7 @@ def test_next_step_sliced_taskbook_asks_for_whole_slices(tmp_path):
 def test_next_step_ph2_with_replies_points_to_second_stage(tmp_path):
     stage = _stage(tmp_path, _base_state(phase="ph2"))
     text = _joined(W.next_step_lines(stage, AI.MODE_PH2, [str(tmp_path / "r.md")]))
-    assert "下一步（第二段）：导入回填并交付到最终目录" in text
+    assert "下一步：运行第二段，导入回填并交付到最终目录" in text
     assert "重跑第二段" in text
 
 
@@ -541,7 +541,7 @@ def test_next_step_done_and_missing_stage(tmp_path):
 
 
 def test_next_step_plain_and_direct_are_explained():
-    assert "普通初排（不碰 AI）" in _joined(W.next_step_lines(None, AI.MODE_PLAIN, []))
+    assert "普通初排（未用 AI）" in _joined(W.next_step_lines(None, AI.MODE_PLAIN, []))
     assert "AI 直连核实" in _joined(W.next_step_lines(None, AI.MODE_DIRECT, []))
 
 
@@ -549,10 +549,10 @@ def test_adoption_lines_keep_three_scopes_separated():
     text = _joined(W.adoption_lines(None))
     assert "① 文献核实结果" in text
     assert "② 低置信 BIB/META/FN" in text
-    assert "③ 附四（report-only）" in text
-    assert "--coop-apply" in text
-    assert "受①的 --no-ai-merge 覆盖" in text
-    assert "未勾 --coop-apply ≠ 整个 reference.bib 零变化" in text
+    assert "③ 其他建议" in text
+    assert "勾选「应用低置信建议」才写入产物" in text
+    assert "① 选择不并回文献时此项也不落地" in text
+    assert "未勾「应用低置信建议」不代表 reference.bib 不变" in text
 
 
 def test_missing_stage_lines_keep_delivery_log_verbatim():
@@ -580,8 +580,8 @@ def test_panel_new_controls_default_off_and_empty(enabled):
     assert panel._slice_hint.visible is False
     labels = [str(getattr(item, "value", "")) for item in _walk(view)]
     labels += [str(getattr(item, "label", "")) for item in _walk(view)]
-    assert any("分三卷（卷A/B/C 单文件）" in label for label in labels)
-    assert any("分片条数（卷A每片文献条数，留空=不分片）" in label for label in labels)
+    assert any("分三卷（卷A/B/C 各一个文件）" in label for label in labels)
+    assert any("分片条数（卷A 每片条数，留空=不分片）" in label for label in labels)
 
 
 def test_panel_ph1_default_argv_matches_legacy(enabled):
@@ -656,7 +656,7 @@ def test_panel_ph2_mode_text_says_split_slice_only_ph1(enabled):
     panel._stage_field = _Field(str(stage_dir))
     panel._reply_fields = [_Field(str(write_text(tmp / "reply.md", "x")))]
     panel._refresh_mode()
-    assert "只作用于第一段" in panel._mode_ctl.value
+    assert "三卷/分片仅第一段有效" in panel._mode_ctl.value
 
 
 def test_panel_status_area_uses_summary_and_notices(enabled):
@@ -674,7 +674,7 @@ def test_panel_status_area_uses_summary_and_notices(enabled):
     panel._show_stage(AI.CoopStage(str(stage_dir)))
     status = panel._status_ctl.value
     for header in ("【当前阶段与身份】", "【任务书】", "【回填检查】",
-                   "【下一步】", "【采用范围（三分开）】"):
+                   "【下一步】", "【采用范围】"):
         assert header in status
     assert "   ⚠ 分片：第 1/2 片未收到任何回填" in status
     assert W.COPY_PATH_NOTICE in status

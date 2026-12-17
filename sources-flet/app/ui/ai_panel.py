@@ -68,12 +68,12 @@ class AiPanel:
         if not ai["enabled"]:
             # 批 115 P1-9：总开关关着时只留一行说明，不再用 C.card 撑出大块空白。
             return C.inline_note(
-                "AI 助手已关闭（设置 → AI）；本页不调用 API。",
+                'AI 助手已关闭；可在「设置 → AI」开启。',
                 t, "info")
 
         self._coop_box = ft.Column(spacing=t.sp("1"), visible=False, controls=self._coop_controls())
         self._direct_box = ft.Column(spacing=t.sp("1"), visible=False, controls=self._direct_controls())
-        self._mode_ctl = C.text("本次运行：普通初排（不碰 AI）", t, "small", p.accent, "medium")
+        self._mode_ctl = C.text('本次运行：普通初排（不使用 AI）', t, "small", p.accent, "medium")
         # P03：状态区要放「身份/任务书/回填检查/下一步/采用范围」，行数比旧版多
         # （旧的 12 行会把引擎告警截断）；仍由 visible 控制空态不占高。
         self._status_ctl = C.text("", t, "caption", p.text_muted, max_lines=60,
@@ -87,16 +87,16 @@ class AiPanel:
         open_settings = C.text_button("打开 AI 设置", lambda e: self.app.goto("settings"), t)
         self._buttons.append(open_settings)
         card = C.card(ft.Column(spacing=t.sp("2"), controls=[
-            C.section_title("AI 助手", t, note="默认关；勾了才拼 AI 参数"),
+            C.section_title("AI 助手", t, note='默认关闭；勾选后才使用 AI'),
             C.option_row("AI 协同初排（两段式）",
-                         "第一段出任务书 → 交给任意 chat 模型 → 回填后第二段导入；零上传",
+                         '第一段出任务书 → 交给任意 chat 模型 → 回填后导入；不上传',
                          t, icon="SYNC_ALT", checked=self._coop, on_change=self._on_coop),
             self._coop_box,
             C.option_row("AI 核实（直连 API）",
-                         "把文献元数据发给模型补全；会产生费用，禁止未刊稿",
+                         '把文献元数据发给模型补全；会产生费用，请勿发送未刊稿',
                          t, icon="CLOUD_UPLOAD", checked=self._direct, on_change=self._on_direct),
             self._direct_box,
-            C.notice_bar("直连核实会产生 API 费用；禁止把未刊稿发给任何外部模型（含 AI）。", t, tone="warn"),
+            C.notice_bar('直连核实会产生 API 费用；请勿把未刊稿发给任何外部模型（含 AI）。', t, tone="warn"),
             self._mode_ctl,
             self._feedback,
             ft.Row(spacing=t.sp("1"), controls=[open_settings]),
@@ -121,11 +121,11 @@ class AiPanel:
         split_row = ft.Row(spacing=t.sp("1"),
                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                            controls=[self._split_chk,
-                                     C.text("分三卷（卷A/B/C 单文件）", t, "small")])
+                                     C.text('分三卷（卷A/B/C 各一个文件）', t, "small")])
         self._slice_field = C.floating_field(
-            t, "分片条数（卷A每片文献条数，留空=不分片）",
+            t, '分片条数（卷A 每片条数，留空=不分片）',
             value=self._slice_text, expand=True,
-            hint="留空 = 不分片；N = 卷A 每 N 条文献一片（只作用于第一段）",
+            hint='留空 = 不分片；N = 卷A 每 N 条文献一片（仅第一段）',
             on_change=self._on_slice_input,
         )
         self._slice_hint = C.text("", t, "caption", t.palette.error, visible=False)
@@ -143,8 +143,8 @@ class AiPanel:
         # 暂存目录：描边浮动标签 + 浏览目录 + 自动发现（m02696 去灰底；flet 1.0.5
         # 无系统级文件拖放 API，输入方式统一为「粘贴路径或点浏览」）。
         self._stage_field = C.floating_field(
-            t, "暂存目录（可空）", value="", expand=True,
-            hint="留空 = 按输出根目录与源稿自动发现",
+            t, '暂存目录', value="", expand=True,
+            hint='留空 = 按输出根目录与源稿自动查找',
             on_change=self._on_stage_input,
         )
         stage_ref = [self._stage_field]
@@ -162,52 +162,48 @@ class AiPanel:
         self._buttons.extend([add, discover, browse_stage])
         apply_row = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
             ft.Checkbox(value=self._apply, on_change=self._on_apply),
-            C.text("应用低置信建议（--coop-apply）", t, "small"),
+            C.text('应用低置信建议', t, "small"),
         ])
         merge_row = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
             ft.Checkbox(value=self._coop_no_ai_merge, on_change=self._on_coop_merge),
-            C.text("不并回文献（--no-ai-merge）", t, "small"),
+            C.text('不并回文献', t, "small"),
         ])
         return [
-            C.text("第一段不交付、不联网；第二段只读本地回填文件。", t, "caption", t.palette.text_faint),
+            C.text('第一段不交付、不联网；第二段只读取本地回填文件。', t, "caption", t.palette.text_faint),
             # DESIGN §4：**执行范围**（发给 AI 什么）与**采纳范围**（回填后用什么）
             # 必须分成两组、各自独立勾选；这里把第一段的输入范围归到「执行」，
             # 把第二段的并回/应用归到「采纳」，中间用标题隔开，默认值一个也不改
             # （argv 契约仍由 _apply / _coop_no_ai_merge 决定，见 build_call）。
-            C.text("执行范围（第一段：任务书里带什么；零上传，只写本地任务书）",
+            C.text('执行范围（第一段发什么；不联网，只写本地任务书）',
                    t, "small", t.palette.text_muted, weight="medium"),
             self._fulltext_row,
             self._scope_row,
-            C.text("任务书形态（只影响第一段；第二段只导入回填，不再分卷/分片）",
+            C.text('任务书形态（只影响第一段）',
                    t, "small", t.palette.text_muted),
             split_row,
-            C.text("勾选 = 第一段额外写卷A/卷B/卷C 三份任务书单文件（默认单文件、三卷合订）。",
+            C.text('勾选后第一段另写卷A/B/C 三个任务书文件（默认三卷合订）。',
                    t, "caption", t.palette.text_faint),
             self._slice_field,
-            C.text("留空/0 = 不分片；N>0 = 卷A 每 N 条文献一个分片文件（片号/TASK-ID 由引擎写）。"
-                   "缺片/串稿由引擎在第二段日志原文告警。",
+            C.text('留空或 0 = 不分片；N = 卷A 每 N 条文献一个分片（片号/TASK-ID 由引擎写入，缺片/串稿在第二段日志告警）。',
                    t, "caption", t.palette.text_faint),
             open_row,
             C.text(W.COPY_PATH_NOTICE, t, "caption", t.palette.text_faint),
             # 浮动字段 48 → 两个按钮跟随 48（用户 m02816：同一行不许高矮不齐）。
             C.field_row(self._stage_field, [browse_stage, discover], t),
-            C.text("可直接粘贴路径（⌘V），或点「浏览…」；「自动发现」按输出根与源稿回推。",
+            C.text('可粘贴路径或点「浏览…」；「自动发现」按输出根与源稿查找。',
                    t, "caption", t.palette.text_faint),
-            C.text("回填文件（一份回复一个文件；路径可粘贴）", t, "small", t.palette.text_muted),
+            C.text('回填文件（一份回复一个文件，可粘贴路径）', t, "small", t.palette.text_muted),
             self._reply_box,
             add,
-            C.text("采纳范围（第二段：回填结果怎么用；与上面的执行范围是两组，互不影响）",
+            C.text('采纳范围（第二段结果怎么用）',
                    t, "small", t.palette.text_muted, weight="medium"),
             merge_row,
-            C.text("勾选 = 文献核实结果只记录，不改 reference.bib（默认安全并回，改前备份 "
-                   "reference.bib.ai前）", t, "caption", t.palette.text_faint),
+            C.text('勾选 = 文献核实结果只记录，不改 reference.bib（默认并回，改前备份 reference.bib.ai前）', t, "caption", t.palette.text_faint),
             apply_row,
-            C.text("勾选 = 低置信 BIB/META/FN 建议写进产物（改前自动备份）；不勾 = 低置信只写建议清单。"
-                   "文献核实结果的并回见上一行。", t, "caption", t.palette.text_faint),
+            C.text('勾选 = 低置信 BIB/META/FN 建议写入产物（改前备份）；不勾 = 只写建议清单。', t, "caption", t.palette.text_faint),
             # 文字纠错（§7）**默认不在执行范围、采纳永远默认关**；它只在「按类别
             # 执行 + 逐条采纳」的工作流页里出现，本页不重复摆一个勾不了实事的框。
-            C.text("文字纠错（§7）不在本页执行：它在「引用库 → AI 辅助处理 Bib」里"
-                   "按类别单独执行、逐条采纳，且采纳默认关闭。",
+            C.text('文字纠错不在本页执行：请到「引用库 → AI 辅助处理 Bib」按类别处理并逐条采纳。',
                    t, "caption", t.palette.text_faint),
         ]
 
@@ -218,9 +214,9 @@ class AiPanel:
         info = (f"{ai['base']} · {ai['model']} · {ai['protocol']} · "
                 f"思考{'开' if ai['thinking'] else '关'} · 预算 {ai['article_budget_tokens']}"
                 f"/{ai['batch_budget_tokens']}")
-        key_hint = ("已配置 Key：" + channel["key_label"]) if ai["key"] else "未配置 Key：直连入口不可用，先去设置页填"
+        key_hint = ("已配置 Key：" + channel["key_label"]) if ai["key"] else '未配置 Key：直连不可用，请到「设置 → AI」填写'
         preview = ft.Column(spacing=0, controls=[
-            C.text("上传预览（只发文献元数据，正文永不发送）", t, "small", p.text, "medium"),
+            C.text('上传预览（只发文献元数据，不发送正文）', t, "small", p.text, "medium"),
             *[C.text(f"· {label}：{text}", t, "caption", p.text_muted)
               for label, text in AI.upload_preview(self._upload_values(ai))],
             C.text("· " + AI.UPLOAD_ALWAYS, t, "caption", p.success),
@@ -234,7 +230,7 @@ class AiPanel:
             C.text(key_hint, t, "caption", p.text_muted if ai["key"] else p.warn),
             preview,
             merge_row,
-            C.text("条数上限见「设置 → AI」；0 = 不限。", t, "caption", p.text_faint),
+            C.text('上限见「设置 → AI」；0 = 不限。', t, "caption", p.text_faint),
         ]
 
     def _upload_values(self, ai: dict) -> dict:
@@ -245,7 +241,7 @@ class AiPanel:
             source = ""
         return {
             "source_name": source,
-            "taskbook_brief": "核实规范、回答格式与逐条缺项提示（引擎任务书正文）",
+            "taskbook_brief": '核实规范、回答格式与逐条缺项提示（任务书正文）',
             "budget_tokens": f"{ai['article_budget_tokens']}（批量 {ai['batch_budget_tokens']}）",
         }
 
@@ -257,8 +253,7 @@ class AiPanel:
                    on_click=lambda e: self._set_scope(AI.FULLTEXT_CONTEXT)),
             C.chip("full（整篇正文）", t, active=self._scope == AI.FULLTEXT_FULL,
                    on_click=lambda e: self._set_scope(AI.FULLTEXT_FULL)),
-            C.text("任务书会带正文；发给外部模型前请确认未刊稿许可。无引用/脚注锚点的稿件 "
-                   "context 会退回整篇正文。", t, "caption", t.palette.text_faint),
+            C.text('任务书会带正文；发给外部模型前请确认已获未刊稿许可。无引用或脚注锚点的稿件按整篇正文处理。', t, "caption", t.palette.text_faint),
         ]
 
     # ── 事件 ───────────────────────────────────────────────────────────
@@ -380,8 +375,8 @@ class AiPanel:
         t = self.t
         # 回填文件：描边浮动标签（不要灰底块）+ 扁平「选择…/删除」。
         field = C.floating_field(
-            t, "回填文件（可空）", value=value, expand=True,
-            hint="路径可粘贴，或点「选择…」",
+            t, '回填文件', value=value, expand=True,
+            hint='可粘贴路径，或点「选择…」',
             on_change=lambda e: self._refresh_mode())
         ref = [field]
 
@@ -420,8 +415,8 @@ class AiPanel:
         source = self.page.field("single_source")
         stage = AI.discover_stage(out, source=source)
         if stage is None:
-            self.app.toast("没找到暂存目录：先运行第一段")
-            self._set_status("没找到暂存目录：先跑第一段，或手动填写。")
+            self.app.toast('没找到暂存目录：请先运行第一段')
+            self._set_status('没找到暂存目录：请先运行第一段，或手动填写。')
         else:
             self._fill_stage(stage, user=False)
             self._show_stage(stage)
@@ -465,8 +460,8 @@ class AiPanel:
             mode = AI.plan_mode(direct=self._direct, coop=self._coop,
                                 replies=self._reply_values(), stage=self._stage_text())
             text = {
-                AI.MODE_PLAIN: "本次运行：普通初排（不碰 AI）",
-                AI.MODE_PH1: "本次运行：协同第一段（出任务书 · 尚未交付 · 零上传）",
+                AI.MODE_PLAIN: '本次运行：普通初排（不使用 AI）',
+                AI.MODE_PH1: '本次运行：协同第一段（出任务书 · 未交付 · 不上传）',
                 AI.MODE_PH2: "本次运行：协同第二段（导入回填 · "
                              + ("应用低置信建议" if self._apply else "低置信建议只记录")
                              + (" · 文献不并回" if self._coop_no_ai_merge else " · 文献默认并回")
@@ -474,7 +469,7 @@ class AiPanel:
                 AI.MODE_DIRECT: "本次运行：AI 核实（直连 API · 会产生费用）",
             }[mode]
             if mode == AI.MODE_PH2 and (self._split or self._slice_value().strip()):
-                text += "（三卷/分片只作用于第一段：第二段不生效）"
+                text += '（三卷/分片仅第一段有效）'
         except ValueError as exc:
             mode = AI.MODE_PLAIN
             text = "失败 · " + str(exc)
@@ -506,7 +501,7 @@ class AiPanel:
             return EB.convert_call(**convert_kwargs)
         channel = AI.channel_state(ai)
         if not channel["enabled"]:
-            raise ValueError("AI 总开关关着：先到「设置 → AI」打开。")
+            raise ValueError('AI 总开关未开启：请先到「设置 → AI」打开。')
         source = str(convert_kwargs.pop("source") or "")
         out = str(convert_kwargs.pop("out") or "")
         if mode == AI.MODE_PH1:
@@ -521,7 +516,7 @@ class AiPanel:
                                     no_ai_merge=self._coop_no_ai_merge,
                                     **convert_kwargs)
         if not channel["direct"]:
-            raise ValueError("直连核实未配置 API Key：请先到「设置 → AI」填好")
+            raise ValueError('直连核实未配置 API Key：请先到「设置 → AI」填写')
         return EB.ai_verify_call(source=source, out=out, ai=ai,
                                  no_ai_merge=self._no_ai_merge, **convert_kwargs)
 
@@ -553,17 +548,16 @@ class AiPanel:
                 if stage is not None:
                     self._fill_stage(stage, user=False)
                     self._show_stage(stage)
-                    text = ("第一段完成（未交付）：把任务书交给 chat 模型核实，回填后跑第二段。")
+                    text = ('第一段完成（未交付）：把任务书交给 chat 模型核实，保存回填后运行第二段。')
                     if stage.fulltext_text:
                         text += " " + stage.fulltext_text
                     self._set_summary(text, "warn")
                 else:
-                    self._set_summary("第一段结束，但没找到暂存目录：看日志「暂存目录」。", "warn")
+                    self._set_summary('第一段结束，但没找到暂存目录：请查看日志中的「暂存目录」。', "warn")
             else:
                 reason = "已取消" if code < 0 else f"退出码 {code}"
                 self._set_summary(
-                    f"第一段未完成（{reason}）：暂存目录里的中间产物不会进最终目录；"
-                    "看日志，修正后重跑第一段。", "error")
+                    f"第一段未完成（{reason}）：暂存目录里的中间产物不会进入最终目录；请查看日志，修正后重跑第一段。", "error")
         elif mode == AI.MODE_PH2:
             stage = AI.resolve_stage(self._stage_text(), out_root=out, source=source)
             if stage is not None:
@@ -576,22 +570,21 @@ class AiPanel:
                 text = "第二段结束："
                 if stage is not None:
                     text += stage.summary["text"] + " · "
-                text += "技术交付完成；业务成品（题名/版式/页数/公式）请打开 PDF 人工核对。"
+                text += '技术交付完成；请打开 PDF 人工核对题名、版式、页数与公式。'
                 self._set_summary(text, "ok")
             else:
                 reason = "已取消" if code < 0 else f"退出码 {code}"
                 where = f"（{stage.stage_dir}）" if stage is not None else ""
                 self._set_summary(
-                    f"第二段未完成（{reason}）：最终交付目录未写；暂存目录与备份已保留{where}，"
-                    "修好回填后可重跑第二段。", "error")
+                    f"第二段未完成（{reason}）：最终交付目录未写入；暂存目录与备份已保留{where}，修正回填后可重跑第二段。", "error")
         elif mode == AI.MODE_DIRECT:
             notice = self.budget_notice()
             if notice:
                 self._set_summary(notice, "error")
             elif code == 0:
-                self._set_summary("AI 核实完成：核实报告已写进产物目录。", "ok")
+                self._set_summary('AI 核实完成：核实报告已写入产物目录。', "ok")
             else:
-                self._set_summary("AI 核实未完成：看日志（预算、网络或 Key）。", "error")
+                self._set_summary('AI 核实未完成：请查看日志（预算、网络或 Key）。', "error")
         self._refresh_mode()
         self._safe_update(self._summary_ctl)
 
@@ -642,7 +635,7 @@ class AiPanel:
             "", "【任务书】", *W.taskbook_lines(stage),
             "", "【回填检查】", *W.reply_check_lines(stage, replies, self._lines),
             "", "【下一步】", *W.next_step_lines(stage, mode, replies),
-            "", "【采用范围（三分开）】", *W.adoption_lines(stage),
+            "", '【采用范围】', *W.adoption_lines(stage),
             "", W.COPY_PATH_NOTICE, W.CHARS_NOTICE, W.LIMITS_NOTICE,
         ]
         self._set_status("\n".join(lines))
@@ -689,19 +682,19 @@ class AiSettings:
             C.text("API Key", t, "small", p.text_muted),
             C.text_field(t, value=ai["key"], password=True, can_reveal_password=True,
                          expand=True,
-                         hint_text="只存本机设置，不进日志",
+                         hint_text='仅存本机，不写入日志',
                          on_change=self._on_key_typing, on_blur=self._on_key_commit),
             C.text_button("清除", lambda e: self._clear_key(), t,
                           height=t.control_h()),
         ])
         self._protocol_row = ft.Row(spacing=t.sp("1"), controls=self._protocol_controls())
-        enabled = C.option_row("AI 功能总开关", "管理本机 API 配置；关闭后仍可使用 Chat 任务书", t,
+        enabled = C.option_row("AI 功能总开关", '管理本机 API 配置；关闭后仍可用 Chat 任务书', t,
                                icon="POWER_SETTINGS_NEW", checked=ai["enabled"],
                                on_change=self._on_enabled)
         self._enabled_row = enabled
         rows = [
             enabled,
-            C.option_row("AI 辅助编译修复", "仅限初排本地修复未成功后的逐稿确认", t,
+            C.option_row("AI 辅助编译修复", '仅在初排本地修复未成功后逐篇确认', t,
                          icon="BUILD_OUTLINED", checked=ai["compile_fix_enabled"],
                          on_change=lambda e: self._save({"compile_fix_enabled": e.control.value is True})),
             key_row,
@@ -709,16 +702,16 @@ class AiSettings:
             self._text_row("base", "接口地址", ai["base"]),
             self._text_row("model", "模型", ai["model"]),
             self._protocol_row,
-            C.option_row("思考模式", "关闭时请求模型跳过额外思考，具体取决于服务商", t,
+            C.option_row("思考模式", '请求模型减少额外思考，效果取决于服务商', t,
                          icon="PSYCHOLOGY_OUTLINED", checked=ai["thinking"],
                          on_change=lambda e: self._save({"thinking": bool(e.control.value)})),
             self._budget_row("article_budget_tokens", "单篇预算 tokens", ai),
             self._budget_row("batch_budget_tokens", "批量预算 tokens", ai),
-            C.text("预算在发请求前检查：超限即退出（退出码 2），不会发起请求。",
+            C.text('超预算即退出（退出码 2），不会发起请求。',
                    t, "caption", p.text_faint),
         ]
         return C.card(ft.Column(spacing=t.sp("2"), controls=[
-            C.section_title("AI", t, note="默认关；密钥只在本机"),
+            C.section_title("AI", t, note='默认关闭；密钥只存本机'),
             *rows,
         ]), t)
 
@@ -832,7 +825,7 @@ class AiSettings:
         refresh_status = getattr(self.page, "refresh_status_rows", None)
         if callable(refresh_status):
             refresh_status()
-        self.app.toast("AI 功能已" + ("开启" if enabled else "关闭；仍可手动使用 Chat 任务书"))
+        self.app.toast("AI 功能已" + ("开启" if enabled else '关闭；仍可手动使用 Chat 任务书'))
 
     def _safe_update(self, *controls) -> None:
         for control in controls:

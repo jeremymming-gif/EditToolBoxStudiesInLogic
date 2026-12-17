@@ -251,7 +251,7 @@ def test_dirpush_annual_disables_english_switch():
     page.activate("dirpush", source="test")
     params = ASM.build_params(page, "dirpush")
     texts = [str(c.value) for c in _walk(params) if isinstance(c, ft.Text)]
-    assert any("只作用于当期" in x for x in texts)
+    assert any("仅对当期有效" in x for x in texts)
 
 
 # ── toc：仅生成 tex 默认 false + 收起的旧双主按钮 ─────────────────

@@ -91,8 +91,7 @@ class PagingPanel:
                                        value=self.only, on_change=self._only_changed)
         self.order_note = C.text("", t, "caption", t.palette.text_muted)
         self.range_note = C.text(
-            "范围按当前编号目录读取；已确认的排除清单会沿用。目录有变或要调整排除项，"
-            "请回「排序与改名」重新核对并确认。",
+            '范围按当前编号目录读取，沿用已确认的排除清单；目录有变或要调整排除项，请回「排序与改名」重新确认。',
             t, "caption", t.palette.text_muted)
         self.selection_view = C.StatusView(t)
         self.preview_view = ft.Column(spacing=t.sp("half"))
@@ -130,9 +129,9 @@ class PagingPanel:
         if options.order_json:
             self.order_note.value = "将使用本期已确认的排序和排除清单。"
         elif self.order_result:
-            self.order_note.value = "将读取填写的排序结果 JSON；若已过期请清空后重新预览。"
+            self.order_note.value = '将读取填写的排序结果 JSON；过期请清空后重新预览。'
         else:
-            self.order_note.value = "若本期排序时排除了目录，重启后请填写排序结果 JSON，或回到排序步骤重新确认。"
+            self.order_note.value = '若本期排序时排除了目录，重启后请填写排序结果 JSON，或回排序步骤重新确认。'
         self.selection_view.set(self.summary_text, self.summary_tone)
         self.message_view.set(self.message, self.message_tone)
         self.action_buttons = []
@@ -275,9 +274,9 @@ class PagingPanel:
                 self._schedule("apply", options, plan_id=preview["plan_id"])
 
         if options.only:
-            message = "先编选定篇目，页码有变化或旧页码无法核实时会刷新整期及目录。"
+            message = '先编选定篇目；页码有变化或旧页码无法核实时，将刷新整期及目录。'
         else:
-            message = "将编译稿件并更新页码字段、正文 PDF 与目录产物。"
+            message = '将编译稿件并更新页码、正文 PDF 与目录。'
         C.confirm(self.page.page, self.t, title="确认刷新整期页码",
                   message=message, confirm_label="开始编译并刷新", on_confirm=confirm)
 
@@ -297,7 +296,7 @@ class PagingPanel:
                 self._schedule("recover", self.options(), recovery_id=recovery_id)
 
         C.confirm(self.page.page, self.t, title="恢复上一轮页码刷新",
-                  message="将根据恢复记录核对并还原本轮修改。",
+                  message='将按恢复记录还原本轮修改。',
                   confirm_label="开始恢复", on_confirm=confirm)
 
     def _schedule(self, kind: str, options: RefreshOptions, *,
@@ -372,7 +371,7 @@ class PagingPanel:
             self._set_summary(f"本期按当前 {len(articles)} 个编号目录刷新", "ok")
             self.selection = None
             self.selection_message = ""
-            self._set_message("请核对篇目、当前页码和写入范围。新页码将在编译完成后显示。", "info")
+            self._set_message('请核对篇目、页码与写入范围；新页码在编译完成后显示。', "info")
         elif status == "recovery_required":
             self._set_message("刷新中断，需恢复本期文件。" if self._recovery_id()
                               else "本期有待恢复事务，请到对应步骤恢复。", "warn")
@@ -447,7 +446,7 @@ class PagingPanel:
                     and self.page.current_artifact_binding() == generation):
                 self.page.open_artifact(str(path), binding=self.binding)
             else:
-                self.app.toast("期目录或刷新结果已变化，请使用当前产物入口。")
+                self.app.toast('期目录或刷新结果已变化，请从当前入口打开产物。')
 
         return C.text_button(label, open_result, self.t)
 

@@ -447,8 +447,8 @@ class OverviewView:
         rows: list = []
         if self.loaded and (self.detail.get("records") or 0) == 0:
             rows.append(S.empty_row(
-                t, "中央引用库目前为空。先从已有 .bib 入藏；没有 Bib 时可粘贴 BibTeX。"
-                   "入藏会先预览，再由你确认写入中央库。",
+                t, "中央引用库目前为空。先从已有 .bib 入藏，或粘贴 BibTeX；"
+                   "入藏先预览，确认后写入中央库。",
                 action=C.text_button("入藏新条目", lambda e: self._goto("import"), t,
                                      height=28)))
         else:
@@ -500,7 +500,7 @@ class OverviewView:
         parts: list = []
         if self.loaded and self.detail.get("records") == 0:
             parts.append(C.notice_bar(
-                "常用入口：入藏已有 Bib · 查库检索中央库 · AI 辅助处理 Bib 只处理所选独立 Bib。",
+                "常用入口：入藏已有 Bib · 查库 · AI 辅助处理 Bib（只处理所选独立 Bib）。",
                 t, "info"))
             parts.append(ft.Row(spacing=t.sp("1"), wrap=True, controls=[
                 C.primary_button("入藏 Bib…", lambda e: self._goto("import"), t,
@@ -522,7 +522,7 @@ class OverviewView:
         if self.stale:
             parts.append(S.stale_notice(
                 t, expected_sha=self.db_sha, actual_sha="",
-                title="库已更新 · 当前是上次快照结果"))
+                title="库已更新 · 当前为上次快照"))
         if self.success and not self.loading:
             parts.append(S.state_banner(t, "success", message=self.success))
         parts.append(self._band())

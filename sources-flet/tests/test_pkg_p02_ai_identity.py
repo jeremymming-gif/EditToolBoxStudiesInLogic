@@ -157,9 +157,9 @@ def test_coop_copy_does_not_claim_products_untouched(enabled):
     text = _visible_text(AIP.AiPanel(FakePage(enabled)).build())
     assert "产物不动" not in text
     assert "只记录建议" not in text
-    assert "应用低置信建议（--coop-apply）" in text
-    assert "不并回文献（--no-ai-merge）" in text
-    assert "文献核实结果的并回见上一行" in text
+    assert "应用低置信建议" in text
+    assert "不并回文献" in text
+    assert "勾选 = 文献核实结果只记录，不改 reference.bib（默认并回，改前备份 reference.bib.ai前）" in text
 
 
 def test_ph2_mode_line_distinguishes_low_confidence_from_merge(enabled):
@@ -223,7 +223,7 @@ def test_ph1_failure_summary_mentions_stage_not_delivered(enabled):
     panel.after_run(None, 2)
     text = panel._summary_ctl.value
     assert "第一段未完成" in text
-    assert "不会进最终目录" in text
+    assert "不会进入最终目录" in text
 
 
 def test_ph1_success_appends_fulltext_estimate(tmp_path, enabled):

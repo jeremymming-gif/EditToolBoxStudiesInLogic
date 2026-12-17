@@ -100,10 +100,10 @@ SUMMARY_MARKERS = (
 _SUMMARY_PREFIX = re.compile(r"^(?:\[(\d+)/(\d+)\]|（\d+/\d+）|▶|[①-⑳])")
 
 _RESULT_1 = {
-    "checkbib.py": "体检发现问题（退出码 1，不是程序出错）",
+    "checkbib.py": "体检发现问题（退出码 1，不是程序出错，请看报告）",
     # 批 116 SINGLE-FN：proofcheck 的 1 不是崩溃，是「有命中项待人工核对」；
     # 文案明确指向报告，避免用户把黄条当失败。
-    "proofcheck.py": "有需要核对的条目（命中的规则见报告；退出码 1，不是程序出错）",
+    "proofcheck.py": "有需要核对的条目（命中规则见报告；退出码 1，不是程序出错）",
     "compileall.py": "有文章编译失败（退出码 1）",
     "toc.py": "已完成，但有需人工核对的内容（退出码 1）",
     # P04 R04：合并的 1 是「结果不完整/需人工核对」，不是成功；GUI 结果卡同口径。
@@ -476,7 +476,7 @@ def engine_status() -> EngineStatus:
             status.problems.append(f"引擎目录缺少入口：{', '.join(missing)}")
     elif not status.frozen_exe:
         # P4：sidecar（同目录 SLCNEngine）存在时不需要 Engine 源码目录，不算问题。
-        status.problems.append("找不到引擎目录：在设置里指定「引擎目录」，或设 SLCN_ENGINE。")
+        status.problems.append("找不到引擎目录：在设置中指定「引擎目录」，或设 SLCN_ENGINE。")
     if not status.frozen_exe and not status.python:
         status.problems.append("找不到可用的 Python 解释器")
     # P09 R04（PRE-012）：frozen 形态下 sidecar 必需可执行且 --version 能读出版本；
@@ -525,7 +525,7 @@ def base_cmd(entry: str) -> list[str] | None:
 def _call(entry: str, args: list[str], label: str = "") -> EngineCall:
     head = base_cmd(entry)
     if head is None:
-        raise RuntimeError("找不到引擎：检查「引擎目录」，或安装包是否带 SLCNEngine.exe。")
+        raise RuntimeError("找不到引擎：检查「引擎目录」，或确认安装包带 SLCNEngine.exe。")
     return EngineCall(entry=entry, argv=head + args, label=label or entry.removesuffix(".py"))
 
 

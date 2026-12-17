@@ -26,15 +26,14 @@ INFO_COLUMNS = (
     "文件夹", "卷", "期", "年份", "起–止", "声明页数", "实际页数",
     "字号/行距", "第一作者", "中文标题",
 )
-EMPTY_INFO = "（还没检查：选一期的目录，点「运行」）"
+EMPTY_INFO = '（还没检查：选一期目录，点「运行」）'
 #: 已完成但报告解析出 0 篇：不能与「还没检查」同形，也不诱导重跑刚完成的检查。
-EMPTY_DONE_INFO = ("检查完成 · 0 篇：本期没有识别到编号篇目（如「01 作者」这类子目录）；"
-                   "报告已保留，可直接打开核对。")
-UNREADABLE_INFO = "报告已生成，但结构化数据读不回；表格留空，可直接打开报告。"
+EMPTY_DONE_INFO = ('检查完成 · 0 篇：未识别到编号篇目（如「01 作者」子目录）；报告已保留，可直接打开核对。')
+UNREADABLE_INFO = '报告已生成，但表格数据读不回来；可直接打开报告核对。'
 #: 非 0 退出码的统一后续建议（用户可执行；不要求“发给技术人员”）。
-FAIL_HINT = "请查看上方输出；常见原因是 TeX 工具链未装好或路径含特殊字符，可到「设置 → 环境检查」看修复建议。"
+FAIL_HINT = '请查看上方输出。常见原因是 TeX 工具链未装好或路径含特殊字符；可到「设置 → 环境检查」看修复建议。'
 INFO_DIR_HINT = "选整期根目录（内含 01 作者/ 等篇目），不要选 000 目录。"
-INFO_RUN_HINT = "运行后写检查报告；表格与预览结果逐字段对齐。"
+INFO_RUN_HINT = '运行后生成检查报告。'
 
 
 def _clean(value) -> str:
@@ -138,9 +137,8 @@ def info_summary(payload, *, articles: list[dict] | None = None,
         return head + ("；…" if len(notes) > 3 else "")
     no_pdf = sum(1 for a in arts if a["actual"] is None)
     if no_pdf:
-        return (f"共 {len(arts)} 篇，卷号/期号/年份一致；但 {no_pdf} 篇没有可比对的 PDF 页数"
-                "（PDF 缺失或打不开，见日志）——页数一致性未验证。")
-    return f"共 {len(arts)} 篇，卷号/期号/年份一致，页数与 PDF 实际页数相符。"
+        return (f"共 {len(arts)} 篇，卷号/期号/年份一致；但 {no_pdf} 篇缺 PDF 页数（缺失或打不开，见日志），页数未验证。")
+    return f"共 {len(arts)} 篇，卷号/期号/年份一致，页数与 PDF 相符。"
 
 
 def info_level(payload, articles: list[dict] | None = None,
@@ -318,20 +316,20 @@ def proof_result_text(code: int, *, tex: str = "", fix: bool = False,
     if code == 0:
         text = "成功 · 没有命中任何规则。"
     elif code == 1:
-        text = f"成功 · 有命中，报告已写入稿件同目录的 {proof_report_name(tex)}。"
+        text = f"成功 · 有命中，报告已写入同目录的 {proof_report_name(tex)}。"
     elif code < 0:
         return "失败 · 无法启动。"
     else:
         return f"失败 · 核查未完成（退出码 {code}）。{FAIL_HINT}"
     if fix:
         if report is not None and report.fix_written and report.fix_path:
-            note = report.fix_note or "（输入文件未动）"
+            note = report.fix_note or '（输入文件未改动）'
             text += f"修正稿：已另写 `{report.fix_path}`{note}。"
         elif report is not None and report.fix_known:
-            note = report.fix_note or "（未发现可自动修改项；输入文件未动）"
+            note = report.fix_note or '（无可自动修改项，输入文件未改动）'
             text += f"修正稿：未另写{note}。"
         else:
-            text += "修正稿：未确认（报告未写明是否另写）。"
+            text += '修正稿：未确认（报告未注明）。'
     return text
 
 
@@ -516,7 +514,7 @@ class InfoCheckCard:
         self.code = None
         self._set_chip("读不回", "warn")
         self.chip.visible = True
-        self.summary.value = "表格留空：报告已生成，但结构化数据没读到。"
+        self.summary.value = '表格留空：报告已生成，但表格数据读不回来。'
         self.summary.visible = True
         self.warning.value = UNREADABLE_INFO
         self.warning.visible = True
@@ -618,7 +616,7 @@ class ProofCheckCard:
         self.report_path = ""
         self.counts = {"manual": 0, "fixable": 0, "total": 0, "rule_count": 0}
         self._set_chip("还没检查", "idle")
-        self.conclusion.value = "还没有核查结果；跑完这里显示计数与命中规则前 5。"
+        self.conclusion.value = '还没有核查结果；完成后这里显示计数与命中规则前 5。'
         self.conclusion.color = self.t.palette.text_muted
         self.stats_row.controls = [
             _stat("需人工", "—", self.t), _stat("可自动改", "—", self.t),
@@ -641,9 +639,9 @@ class ProofCheckCard:
         self.root.visible = True
         if not report.ok:
             self._set_chip("读不回", "warn")
-            self.conclusion.value = "报告已生成，但摘要没读到（计数留空）。可直接打开报告。"
+            self.conclusion.value = '报告已生成，但摘要读不回来（计数留空）；可直接打开报告。'
             self.conclusion.color = self.t.palette.warn
-            self.warning.value = "报告已生成，但摘要读不回（计数留空）。"
+            self.warning.value = '报告已生成，但摘要读不回来（计数留空）。'
             self.warning.visible = True
             self.stats_row.controls = [_stat(label, "—", self.t) for label in
                                        ("需人工", "可自动改", "命中合计", "规则数")]
@@ -678,7 +676,7 @@ class ProofCheckCard:
             ]
         else:
             self.rules_box.controls = [C.text(
-                "没有需要人工判断的条目（可自动改项已静默）。", self.t, "small",
+                '没有需要人工判断的条目（可自动修改项已自动处理）。', self.t, "small",
                 self.t.palette.text_muted)]
         self.open_btn.disabled = not self.report_path
         self._update()
@@ -782,22 +780,22 @@ def proofcheck_section(page) -> ft.Control:
     )
     page.fields["proof_lang"] = [dropdown]
     help_lines = [
-        "输入初排后的 tex；报告默认写到同目录 `<名字>_一校核查.md`，**不覆盖稿件**。",
-        "语种默认「自动」由引擎按正文判断；中英混排识别不稳时再手动选中文 / 英文。",
-        "默认只出报告；勾「顺手把无歧义的改掉」后，有可无歧义修改时才另写 `<名字>_一校核查后.tex` 副本，输入文件不动。",
-        "可自动改项在初排已默认处理；若没有可无歧义修改项，则只出报告、不另写副本，本报告只列需要人工判断的条目（每条给依据与建议）。",
+        '输入初排后的 tex；报告写到同目录 `<名字>_一校核查.md`，不覆盖原稿。',
+        '语种默认「自动」由引擎按正文判断；识别不准时再选中文或英文。',
+        '默认只出报告；勾「顺手把无歧义的改掉」后，有可无歧义修改时另写 `<名字>_一校核查后.tex` 副本，原文件不动。',
+        '可自动改项在初排已默认处理；无可无歧义修改项时只出报告。报告只列需人工判断的条目，每条附依据与建议。',
     ]
     # 批 115：输入控件直接落在白面板上；页面级 C.card 全部去掉。
     input_area = ft.Column(spacing=t.sp("2"), controls=[
-        page.add_picker("初排 tex", "proof_tex", "初排产物 .tex（可粘贴路径或点「浏览…」）", kind="file"),
+        page.add_picker("初排 tex", "proof_tex", '初排产物 .tex（可粘贴或点「浏览…」）', kind="file"),
         ft.Row(spacing=t.sp("2"), vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
             C.form_field(t, "语种", dropdown),
-            C.text("运行中会在下方日志实时滚动；完成后看结果卡。", t, "caption",
+            C.text('运行中日志在下方实时滚动；完成后看结果卡。', t, "caption",
                    t.palette.text_faint),
         ]),
         C.option_row(
             "顺手把无歧义的改掉（另存新文件）",
-            "有可无歧义修改时才另写一份「一校核查后」副本；输入文件不改",
+            '有可无歧义修改时另写「一校核查后」副本；原文件不改',
             t, icon="AUTO_FIX_HIGH",
             checked=bool(options.get("proofcheck_fix", False)),
             on_change=lambda e: page.app.set_option("proofcheck_fix", e.control.value),
@@ -947,8 +945,8 @@ def build_info_table5(t, articles: list[dict], *, active_filter: str = "all",
     rows: list[ft.Control] = [header]
     shown = info_filter(articles, active_filter)
     if not shown:
-        rows.append(C.empty_state("SEARCH_OFF", "这个筛选下没有篇目",
-                                  "切回「全部」看看整期清单。", t, height=64))
+        rows.append(C.empty_state("SEARCH_OFF", '此筛选下没有篇目',
+                                  '切回「全部」查看整期清单。', t, height=64))
         return ft.Column(spacing=0, controls=rows)
     for article in shown:
         key = str(article.get("folder") or "")

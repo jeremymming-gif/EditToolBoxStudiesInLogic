@@ -162,7 +162,7 @@ def test_cancel_shows_not_finished_and_never_offers_old_pdf(tmp_path, monkeypatc
     # 结果卡与顶栏都不把旧 PDF 当本次产物提供打开。
     assert "打开文件" not in _buttons(page._merge_result())
     assert page._merge_info == {}
-    assert page._result.title.value == "本次已取消/未完成：没有生成本次合并产物"
+    assert page._result.title.value == "本次已取消或未完成：没有生成本次合并产物"
     assert page._result.open_btn.visible is False
     assert page._result.detail.value == ""
 

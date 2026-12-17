@@ -47,7 +47,7 @@ def repo_warning(out_root: str, repo=None) -> str:
             return ""
         try:
             if target == root or root in target.parents:
-                return f"输出根在代码仓内：{target}；会留下未跟踪文件，污染工作树。"
+                return f"输出根在代码仓内：{target}；会留下未跟踪文件，弄脏工作树。"
         except OSError:
             return ""
         return ""
@@ -161,8 +161,7 @@ def header_parse_error(issue: str) -> str:
     text = _strip_tex_comments(blob)
     marks = _VOLUME_RE.findall(text) + _ISSUE_NO_RE.findall(text)
     if marks and any("?" in mark or "？" in mark for mark in marks):
-        return ("000 期头还没解析出卷期：先在「检查 tex 信息」核对，"
-                "或修正 000 目录期头后再推送")
+        return ('000 期头还没解析出卷期：请先在「检查 tex 信息」核对，或修正 000 目录期头后再推送')
     return ""
 
 
@@ -274,7 +273,7 @@ def summary_lines(payload: dict) -> list[str]:
         if payload.get("dry_run"):
             lines.append("预览：未写任何文件。")
     else:
-        lines.append("引擎报告：本次没有生成（详见日志与下面的提示）。")
+        lines.append('引擎报告：本次没有生成（见日志与下方提示）。')
     for text in payload.get("warnings") or []:
         lines.append(f"注意 · {text}")
     return lines
@@ -400,11 +399,10 @@ class DirPushPanel:
         default_root = default_out_root(issue, annual=annual)
         target = out_root or default_root or "先选择期目录"
         default_hint = (f"留空 = 引擎默认：{default_root}" if default_root
-                        else "留空 = 选择期目录后写入该期 000 Table of Contents")
+                        else '留空 = 选好期目录后写入该期 000 Table of Contents')
         level, message = validate_out_root(out_root, issue)
         rows: list = [
-            C.notice_bar("将生成《目录摘要》Word（.docx）并写入上方输出根；这会实际改变目标文件，"
-                         "同名文件会被覆盖且不留备份。",
+            C.notice_bar('将生成《目录摘要》Word（.docx）并写入上方输出根，同名文件会被覆盖且不留备份。',
                          t, "info"),
             self.page.add_picker("输出根", "dirpush_out",
                                  f"目录摘要 docx 输出根；{default_hint}",
@@ -419,7 +417,7 @@ class DirPushPanel:
                     C.text("将写入", t, "caption", t.palette.text_muted),
                     C.text(target, t, "mono", t.palette.text, max_lines=1,
                            overflow=ft.TextOverflow.ELLIPSIS),
-                    C.text("同名 docx 会覆盖且不留备份；本期还会单独写入目录摘要设置 JSON。",
+                    C.text('同名 docx 会被替换且不留备份；还会写入目录摘要设置 JSON。',
                            t, "caption", t.palette.text_faint, max_lines=2),
                 ]),
             ),
@@ -427,7 +425,7 @@ class DirPushPanel:
         if level == "error":
             rows.append(C.notice_bar(message, t, "error"))
         elif level == "warn":
-            rows.append(C.notice_bar("仓内输出：" + message, t, "warn"))
+            rows.append(C.notice_bar('输出在代码仓内：' + message, t, "warn"))
         rows += [
             ft.Row(spacing=t.sp("1"), controls=[C.form_field(t, "推送范围", self.mode)]),
             self.annual_rows,
@@ -437,7 +435,7 @@ class DirPushPanel:
                              lambda e: self.app.set_option("dirpush_with_en_toc",
                                                            e.control.value),
                              disabled=annual,
-                             reason="年度体例按各期《目录摘要设置.json》还原，此开关只作用于当期"),
+                             reason='年度体例按各期《目录摘要设置.json》还原；此开关仅对当期有效'),
             C.text(issues_caption(self.app.store.get("form.dirpush_issues", ""))
                    if annual else "", t, "caption", t.palette.text_faint),
             self.feedback,
@@ -456,7 +454,7 @@ class DirPushPanel:
 
     def start(self, dry_run: bool = False) -> None:
         if self.app.running:
-            self.app.toast("上一任务仍在运行，先停止或等它结束")
+            self.app.toast('上一任务仍在运行，请先停止或等它结束')
             self.page.mark("validation_error", step="dirpush", reason="busy")
             return
         issue = self.page.field("issue_dir")

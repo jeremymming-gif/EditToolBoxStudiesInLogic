@@ -360,7 +360,7 @@ class BibEditView:
             modal=True,
             title=C.text(f"放弃未写入的 {count} 处修改？", t, role="dialog-title"),
             content=ft.Container(width=t.px(360), content=C.text(
-                "载入另一条记录会丢掉当前草稿；这些修改从未写库。", t, "body",
+                "载入另一条记录会丢弃当前草稿；这些修改未写库。", t, "body",
                 t.palette.text_muted)),
             actions=[C.text_button("继续编辑", _close, t),
                      C.danger_button("放弃修改", _ok, t)])
@@ -519,7 +519,7 @@ class BibEditView:
         if not res.get("ok"):
             if self._sha_mismatch(res):
                 self.state = "stale"
-                self.dirty_reason = "库指纹已变化，预览不再可信"
+                self.dirty_reason = "库指纹已变化，请重新预览"
             else:
                 self.state = "failure"
             self.error = self._error_text(res)
@@ -560,7 +560,7 @@ class BibEditView:
             return
         dialog = S.danger_confirm(
             self._flet(), self.t, title="回退这次编辑？",
-            message=("恢复到本次写入前的版本，再生成一条回退提交；只动 bibliography.jsonl，不推送。"),
+            message=("恢复到本次写入前的版本并生成回退提交；只动 bibliography.jsonl，不推送。"),
             impact="1 个文件 · 1 条回退提交",
             confirm_label="回退这次提交", on_confirm=lambda e: self._task(self._revert))
         if dialog is not None:

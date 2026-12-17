@@ -49,12 +49,10 @@ def _budget_disclosure(summary, body: str) -> str:
     if type(output) is int and output > 0:
         total = f"输出上限：{output:,} tokens；输入 + 输出上限粗估约 {estimated + output:,} tokens"
     elif output == 0:
-        total = "输出上限：不限 (0)；输出无界，总量未知，不能给出有限总量估算"
+        total = "输出上限：不限 (0)；输出无界，总量未知"
     else:
-        total = "输出上限未知；不能给出有限总量估算"
-    return (f"全局配置：单篇 {budget('article_budget_tokens')}；批量 {budget('batch_budget_tokens')}。\n"
-            f"本次冻结请求正文：{chars:,} 字符，按约 3 字符/token 向上取整，输入粗估约 {estimated:,} tokens。\n"
-            f"{total}。字符/token 为粗略估算，仅供审阅，不代表服务商计费或实际用量。")
+        total = "输出上限未知，总量未知"
+    return (f"全局配置：单篇 {budget('article_budget_tokens')}；批量 {budget('batch_budget_tokens')}。\n本次冻结请求正文：{chars:,} 字符，按约 3 字符/token 向上取整，输入粗估约 {estimated:,} tokens。\n{total}。仅为粗略估算，供审阅参考，不代表服务商计费或实际用量。")
 
 
 def show_authorization_dialog(page, tokens, prepared: dict, on_send) -> ft.AlertDialog:
@@ -76,8 +74,7 @@ def show_authorization_dialog(page, tokens, prepared: dict, on_send) -> ft.Alert
     target_matches = (origin is not None and origin == _terms_target(base)
                       and target.startswith(base.rstrip("/") + "/"))
     target_label = f"目标主机：{origin[1]}" if origin else "目标主机：无效"
-    terms_note = (f"{target_label} · 实际目标：{target}。需人工核验适用条款；"
-                  "工具不联网，也不验证来源真实性或条款内容。"
+    terms_note = (f"{target_label} · 实际目标：{target}。需人工核验适用条款；本工具不联网，也不验证来源真实性或条款内容。"
                   if target_matches else "实际发送目标无效或与配置地址不匹配；本次不能发送。")
 
     def summary_unchanged():
@@ -121,12 +118,12 @@ def show_authorization_dialog(page, tokens, prepared: dict, on_send) -> ft.Alert
                 C.text(body, t, role="body", font_family="monospace", selectable=True),
                 C.text(f"请求 SHA-256：{prepared.get('request_sha256', '')}", t, "caption"),
                 C.text(f"本机 API Key：{'已配置' if summary.get('key_configured') is True else '未配置'}", t, "caption"),
-                C.text("套接字操作超时：60 秒（不是整轮请求总时限）；原始回件上限：65536 字节。", t, "caption"),
-                C.text("仅本机记录保留 30 天；可从编译修复状态删除，不代表服务商留存期限。", t, "caption"),
+                C.text("单次套接字操作超时：60 秒（不是整轮请求总时限）；原始回件上限：65536 字节。", t, "caption"),
+                C.text("仅本机记录保留 30 天，可在此删除；不代表服务商留存期限。", t, "caption"),
                 C.text("数据留存与训练条款", t, role="body-strong"),
                 C.text(terms_note, t, role="caption", selectable=True),
-                C.text("适用条款需由用户自行核验；本工具不联网，不保存核验说明。", t, "caption"),
-                C.text("关闭此窗口即取消本次授权；点击发送即为本次逐稿授权，且只发送一次。", t, "caption"),
+                C.text("适用条款请自行核验；本工具不联网，也不保存核验说明。", t, "caption"),
+                C.text("关闭窗口 = 取消授权；点发送 = 本次逐稿授权，仅发送一次。", t, "caption"),
             ])),
         actions=[C.text_button("取消", lambda e: close(), t), send_button],
     )
@@ -177,7 +174,7 @@ def show_scope_dialog(page, t, evidence: list[dict], diagnostics: list[dict], on
     dialog = ft.AlertDialog(
         modal=True, title=C.text("选择本轮外发诊断范围", t, role="dialog-title"),
         content=ft.Container(width=t.px(560), height=t.px(420), content=ft.Column(
-            scroll=C.scrollbar(t), controls=[C.text("只可选择本轮签发的诊断证据；范围变更后须重新准备并授权。", t, "caption"), *rows])),
+            scroll=C.scrollbar(t), controls=[C.text("只能选本轮签发的诊断证据；改范围后须重新准备并授权。", t, "caption"), *rows])),
         actions=[C.text_button("取消", lambda e: _dismiss_current(page, dialog), t),
                  C.primary_button("准备所选范围", prepare, t)])
     C.show_dialog(page, dialog)
@@ -210,7 +207,7 @@ def show_delivery_dialog(page, t, on_confirm) -> None:
     dialog = ft.AlertDialog(
         modal=True, title=C.text("确认验版并交付", t, role="dialog-title"),
         content=ft.Container(width=t.px(360), content=C.text(
-            "确认已检查本轮复编 PDF 的版面，并将本轮修复写入最终交付目录。", t)),
+            "确认已检查本轮复编 PDF 的版面，将本轮修复写入最终交付目录。", t)),
         actions=[C.text_button("取消", lambda e: _dismiss_current(page, dialog), t),
                  C.primary_button("确认交付", confirm, t)])
     C.show_dialog(page, dialog)

@@ -302,9 +302,7 @@ class BibImportView:
         controls: list = [
             C.card(ft.Column(spacing=t.sp("1"), controls=[
                 C.section_title("入藏", t, note="预览只算不写；确认后才写库"),
-                C.text("三种来源：回读导出的 .bib / 整期成品目录 / 粘贴 bib 文本。"
-                       "预览显示新增、更新、冲突条数；写库前校验库指纹，成功后自动本地提交"
-                       "（只提交 bib_db/bibliography.jsonl）。",
+                C.text("三种来源：回读导出的 .bib / 整期成品目录 / 粘贴 BibTeX 文本。预览显示新增、更新、冲突条数；写库前校验库指纹，成功后只提交 bib_db/bibliography.jsonl。",
                        t, "caption", t.palette.text_muted),
                 chips,
                 *source,
@@ -335,7 +333,7 @@ class BibImportView:
                     hint_text="如 01 Meimei_Han", on_change=self._on_slug_change)),
             ]),
             C.option_row("已人工核实",
-                         "默认与旧壳一致：入藏记为已核实；取消则记为未核实", t,
+                         "入藏记为已核实；取消则记为未核实", t,
                          icon="VERIFIED", checked=bool(self.verified),
                          on_change=self._on_verified_change),
         ]
@@ -359,7 +357,7 @@ class BibImportView:
         paste_field = C.text_field(
             t, value=self.text_value, multiline=True, min_lines=6, max_lines=14,
             expand=True,
-            hint_text="把 bib 条目粘贴到这里；预览/写入时写成临时文件，不改动任何源文件",
+            hint_text="粘贴 BibTeX 条目；预览/写入时写成临时文件，不改动任何源文件",
             on_change=self._on_text_change,
         )
         # Q11：按钮在多行框右侧顶部；form_field 的「标签上置 + ✕ 清空」语义不变
@@ -493,7 +491,7 @@ class BibImportView:
             # 双保险：确认按钮之外再校验一次（写入调用绝不在过期预览上执行）。
             self.stale = True
             self.expect_sha = ""
-            self.error = "输入已变更，预览已过期：请重新预览后再写入（本次未写库）。"
+            self.error = "输入已变更，预览已过期；请重新预览后写入（未写库）。"
             self.page.mark("bib_import_stale_block", mode=self.mode, action="write")
             self.page._render()
             return
@@ -567,7 +565,7 @@ class BibImportView:
         ]
         if self._preview_stale():
             controls.append(C.notice_bar(
-                "输入已变更，预览过期；请「重新预览」后再写入（写入按钮已禁用）。",
+                "输入已变更，预览已过期；请「重新预览」后再写入（写入按钮已禁用）。",
                 t, "warn"))
         controls += [
             cards,
@@ -740,7 +738,7 @@ class BibReviewView:
         self._confirm(
             title="标记为待人工查证？",
             message=f"C{_as_int(item.get('stable_no')):03d} · {conflict_title(item)}\n"
-                    f"记录：{item.get('record_key')}\n裁决记为 defer，先从待裁决清单移走。\n"
+                    f"记录：{item.get('record_key')}\n裁决记为 defer，移出待裁决清单。\n"
                     "写成功后自动本地提交（只提交库文件）。",
             confirm_label="待查证",
             on_yes=lambda e: self.page.page.run_task(
@@ -785,8 +783,8 @@ class BibReviewView:
         pending = _as_int(self.totals.get("pending"))
         self._confirm(
             title="一键全部采用新稿值？",
-            message=(f"对全部 {pending} 条待裁决冲突逐条按 adopt 语义应用新稿值。\n"
-                     "同记录待裁决冲突字段重叠 → 整体拒绝并列出冲突号（请逐条处理）。\n"
+            message=(f"对全部 {pending} 条待裁决冲突逐条采用新稿值。\n"
+                     "同记录冲突字段重叠时整体拒绝并列出冲突号（请逐条处理）。\n"
                      "写库前校验库指纹；写成功后自动本地提交（只提交库文件）。"),
             confirm_label="全部采用",
             on_yes=lambda e: self.page.page.run_task(self._resolve, adopt_all_pending=True))
@@ -805,8 +803,8 @@ class BibReviewView:
             title="推送库提交到远端？",
             message=(f"分支 {probe.get('branch') or '（未知）'} · 未推送 "
                      f"{probe.get('ahead') if probe.get('ahead') is not None else '—'} 条。\n"
-                     "只推「连续仅含 bib_db/ 文件」的提交；遇到 notes 的提交就停在前面的 bib "
-                     "前缀并列出剩余 sha。绝不 force、不推送其它文件。"),
+                     "只推「连续仅含 bib_db/ 文件」的提交；遇到含 notes 的提交即停在前一个 bib "
+                     "提交并列出剩余 sha。不 force、不推送其它文件。"),
             confirm_label="推送",
             on_yes=lambda e: self.page.page.run_task(self._push_async))
         _ = confirm
@@ -829,11 +827,11 @@ class BibReviewView:
         self._confirm(
             title="回退库文件到上一个提交？",
             message=(f"分支 {probe.get('branch') or '（未知）'}。\n"
-                     "回退 = 把库文件恢复到**上一次触及库文件的提交**再生成一次新提交"
-                     "（不 hard reset、不推送、不改其它文件；不是整体 HEAD~1，"
-                     "HEAD 被 notes 提交占住时也一样会回退上一次库改动）。"
-                     "库内容会回到上一个版本，已写库的本次改动将不可从工作区恢复"
-                     "（历史仍在 git 里）。"),
+                     "回退会把库文件恢复到上一次触及库文件的提交，再生成一条新提交"
+                     "（不 hard reset、不推送、不改其它文件；"
+                     "HEAD 被 notes 提交占住时也一样）。"
+                     "库内容将回到上一个版本，本次已写库的改动无法从工作区恢复"
+                     "（历史仍在 git 中）。"),
             confirm_label="回退",
             on_yes=lambda e: self.page.page.run_task(self._rollback_async))
 

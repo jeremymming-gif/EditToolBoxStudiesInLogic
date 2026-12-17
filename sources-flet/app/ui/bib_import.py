@@ -508,7 +508,7 @@ class BibImportView:
         if not res.get("ok"):
             if self._sha_mismatch(res):
                 self.state = "stale"
-                self.dirty_reason = "库指纹已变化，预览不再可信"
+                self.dirty_reason = "库指纹已变化，请重新预览"
                 self.error = self._error_text(res)
             else:
                 self.state = "failure"
@@ -895,7 +895,7 @@ class BibImportView:
                                  width=t.px(174)),
                 C.floating_field(t, "稿件目录", value=self.slug,
                                  hint="如 01 Lei_Wang", on_change=self._on_slug,
-                                 tooltip="填写期目录下的稿件文件夹名；用于来源追溯，不影响条目匹配。",
+                                 tooltip="期目录下的稿件文件夹名，仅用于来源追溯，不影响条目匹配。",
                                  width=t.px(174)),
             ]))
             controls.append(self._check("force", "覆盖待裁决冲突",
@@ -908,7 +908,7 @@ class BibImportView:
                 C.text("· 1 个文件", t, "caption", t.palette.text_faint),
             ])))
         controls.append(C.text(
-            "这里写入中央引用库 bib_db/bibliography.jsonl；与 AI 辅助处理 Bib 选择的独立 .bib 文件分开。",
+            "写入中央引用库 bib_db/bibliography.jsonl；与 AI 辅助处理 Bib 的独立 .bib 分开。",
             t, "caption", t.palette.text_muted, max_lines=3))
         busy = self.state == "loading"
         preview_label = "运行中" if busy else "预览（不写库）"
@@ -925,7 +925,7 @@ class BibImportView:
         ]))
         controls.append(C.text_button("清空表单", self._clear, t))
         controls.append(C.text(
-            "先预览变化，再确认写入中央引用库；写入前校验库指纹。写入成功与本地版本提交分别显示。",
+            "先预览变化，再确认写入；写前校验库指纹。写入与本地提交分别提示。",
             t, "caption", t.palette.text_faint, max_lines=3))
         if not narrow:
             controls.append(C.text("", t, "caption", t.palette.text_faint))

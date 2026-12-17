@@ -188,7 +188,7 @@ def test_shortcut_section_stays_sourced_from_shell_rows():
         assert label == item["label"]
         assert keys in texts, keys
         assert label in texts, label
-    assert "与外壳实际绑定同源" in "\n".join(texts)
+    assert "与外壳实际快捷键一致" in "\n".join(texts)
 
 
 # ── 4. 目录：最近跳转高亮（不猜滚动位置）─────────────────────────────────

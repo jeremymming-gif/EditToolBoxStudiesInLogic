@@ -380,7 +380,7 @@ class HealthView:
     async def _apply_ack(self) -> None:
         pairs = self._ack_pairs()
         if not pairs:
-            self.error = "没有可确认的重复对；先展开核对 key。"
+            self.error = "没有可确认的重复对；请先展开核对 key。"
             self.staged = False
             self._refresh()
             return

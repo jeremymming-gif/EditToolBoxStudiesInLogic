@@ -624,7 +624,7 @@ class NormalizeView:
             controls=[
                 toggle,
                 # 文案里**不出现页面标题**：本页测试钉死 `texts.count("AI 辅助处理 Bib") == 1`。
-                C.text("与上面的体检互不影响：这里只调引擎、只写你选定的目标 Bib。",
+                C.text("与上面的体检互不影响：只调引擎、只写所选目标 Bib。",
                        t, "caption", t.palette.text_faint, expand=True,
                        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
             ])

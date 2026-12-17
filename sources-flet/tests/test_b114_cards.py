@@ -132,7 +132,7 @@ def test_proofcheck_input_section_uses_section_label_and_hairline():
                   if isinstance(ctl, ft.Text)]
     assert any("--fix" in value for value in _texts(section)) or any(
         "一校核查后.tex" in value for value in note_texts)
-    assert any("不覆盖稿件" in value for value in note_texts)
+    assert any("不覆盖原稿" in value for value in note_texts)
 
 
 def _texts(control) -> list[str]:

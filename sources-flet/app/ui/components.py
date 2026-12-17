@@ -910,7 +910,7 @@ def search_field(t: Tokens, *, value: str = "", hint_text: str = "搜索页面�
 # 显式按钮兜底。硬约束：按钮固定存在，**不嵌 TextField.suffix、不做 visible
 # 翻转**（与 Q2 同源：翻转 suffix/visible 再 update 会重建 TextField、丢焦点）。
 PASTE_EMPTY_HINT = "剪贴板里没有可粘贴的文本"
-PASTE_UNAVAILABLE_HINT = "当前外壳不支持读剪贴板：请把文本手动粘贴到输入框。"
+PASTE_UNAVAILABLE_HINT = "当前环境无法读取剪贴板：请把文本手动粘贴到输入框。"
 
 
 def _paste_flet_page(page):
@@ -1021,7 +1021,7 @@ def paste_button(t: Tokens, page, field: ft.TextField, *, on_pasted=None,
     button = secondary_button(
         label, lambda e: _paste_click(page, field, on_pasted, on_change), t,
         icon="CONTENT_PASTE", height=height)
-    button.tooltip = tooltip or "从剪贴板粘贴（⌘V 失效时的备用入口）"
+    button.tooltip = tooltip or "从剪贴板粘贴文本"
     button._paste_field = field
     button._paste_page = page
     return button
@@ -1749,7 +1749,7 @@ def path_picker(label: str, value: str, hint: str, t: Tokens, *, on_change=None,
         field_row(field, browse, t),
     ]
     if show_note:
-        controls.append(text("可直接粘贴路径（" + ("⌘V" if sys.platform == "darwin" else "Ctrl+V") + "），或点「浏览…」选择",
+        controls.append(text("可直接粘贴路径（" + ("⌘V" if sys.platform == "darwin" else "Ctrl+V") + "），或点「浏览…」",
                              t, "caption", t.palette.text_faint))
     return ft.Column(spacing=t.sp("half"), controls=controls)
 

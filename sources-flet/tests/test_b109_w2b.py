@@ -93,9 +93,9 @@ def test_info_summary_four_variants():
     assert built.startswith("共 1 篇；发现 4 处需要核对：a；b；c；…")
     good = {"articles": [_article(actualPDFPages=12),
                          _article(actualPDFPages=8, pages="8")]}
-    assert CK.info_summary(good) == "共 2 篇，卷号/期号/年份一致，页数与 PDF 实际页数相符。"
+    assert CK.info_summary(good) == "共 2 篇，卷号/期号/年份一致，页数与 PDF 相符。"
     no_pdf = {"articles": [_article(actualPDFPages=None, hasPDF=False)]}
-    assert "1 篇没有可比对的 PDF 页数" in CK.info_summary(no_pdf)
+    assert "1 篇缺 PDF 页数（缺失或打不开，见日志），页数未验证。" in CK.info_summary(no_pdf)
     assert CK.info_level({}) == "idle" and CK.info_level(good) == "done"
     assert CK.info_level({"articles": []}) == "empty"
     assert CK.info_level(_payload()) == "warn"
@@ -232,7 +232,7 @@ def test_proof_report_and_lang_texts():
     assert CK.proof_lang_label("zh") == "中文（zh）" and CK.proof_lang_label("en") == "英文（en）"
     assert CK.proof_result_text(0) == "成功 · 没有命中任何规则。"
     assert CK.proof_result_text(1, tex="a.tex") == \
-        "成功 · 有命中，报告已写入稿件同目录的 a_一校核查.md。"
+        "成功 · 有命中，报告已写入同目录的 a_一校核查.md。"
     # Q9（FIX-20261112）：--fix 是否真的另写副本由报告固定行决定，0 改/未知不冒充已另写。
     written = CK.parse_proof_report(
         "修正稿：已另写 `/tmp/稿/a_一校核查后.tex`（自动改 2 处＋位序调整 1 处；输入文件未动）")
@@ -389,7 +389,7 @@ def test_proof_section_wires_lang_dropdown_and_fix_option():
     assert [opt.text for opt in dropdown.options] == ["自动", "中文", "英文"]
     labels = _texts(section)
     assert "顺手把无歧义的改掉（另存新文件）" in labels
-    assert any("另写一份「一校核查后」副本" in line for line in labels)
+    assert any("另写「一校核查后」副本" in line for line in labels)
     dropdown.value = "zh"
     CK._store_lang(page, dropdown)
     assert page.app.store.get("form.proof_lang") == "zh"

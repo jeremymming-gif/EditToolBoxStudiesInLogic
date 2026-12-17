@@ -1848,7 +1848,7 @@ class App:
 
     def set_theme(self, theme: str) -> None:
         if self.running:
-            self.toast("运行中不能切换主题")
+            self.toast("任务运行中不能切换主题")
             return
         if theme not in ("light", "dark") or theme == self.theme:
             return
@@ -1900,7 +1900,7 @@ class App:
                   retinted=retinted)
         self.apply_titlebar()
         if self.persist():
-            self.toast("已切换到" + ("深色" if theme == "dark" else "浅色") + "模式（已落盘）")
+            self.toast("已切换到" + ("深色" if theme == "dark" else "浅色") + "模式")
 
     def _rebuild_shell_deferred(self) -> None:
         """Q3（FIX2R2-2）：重建外壳时暂缓内联整页 patch，统一交给合并发送器。"""
@@ -2293,7 +2293,7 @@ class App:
 
     def set_zoom(self, zoom: float) -> None:
         if self.running:
-            self.toast("运行中不能调整缩放")
+            self.toast("任务运行中不能调整缩放")
             return
         zoom = max(ZOOM_MIN, min(ZOOM_MAX, round(float(zoom), 2)))
         self.zoom_requested = zoom
@@ -2304,7 +2304,7 @@ class App:
         self.rebuild_shell()
         self.persist()
         self.mark("zoom_changed", requested=zoom, effective=self.zoom, max=self.max_zoom)
-        self.toast(f"缩放 {self.zoom:.2f}×（请求 {zoom:.2f}×，上限 {self.max_zoom:.2f}×）")
+        self.toast(f"界面已缩放到 {self.zoom:.2f}×（请求 {zoom:.2f}×，上限 {self.max_zoom:.2f}×）")
 
     @property
     def effective_zoom(self) -> float:
@@ -2534,7 +2534,7 @@ class App:
                 on_result(None)
             return
         if self.running:
-            self.toast("运行中不能打开文件对话框：等当前任务结束，或先点「停止」")
+            self.toast("任务运行中不能选择文件：等它结束，或先点「停止」")
             if callable(on_result):
                 on_result(None)
             return
@@ -2567,7 +2567,7 @@ class App:
             self._picker_state = "opening"
             try:
                 if self._picker is None:
-                    self._picker_error("file picker 未初始化", label=label)
+                    self._picker_error("文件选择器未初始化", label=label)
                     return
                 if kind == "dir":
                     value = await self._picker.get_directory_path(dialog_title=dialog_title)
@@ -2628,15 +2628,15 @@ class App:
         self._picker_state = "idle"
         self.mark("picker_error", error=error, label=name)
         if name:
-            self.toast(f"打不开文件选择器（{name}）：可直接粘贴路径，或重试「浏览…」。")
+            self.toast(f"打不开文件选择器（{name}）：可直接粘贴路径，或重试。")
         else:
-            self.toast("打不开文件选择器：可直接粘贴路径，或重试「浏览…」。")
+            self.toast("打不开文件选择器：可直接粘贴路径，或重试。")
 
     def open_path(self, value: str) -> None:
         """只打开本轮真实存在过的产物（R02/R04）；打不开时说清原因与下一步。"""
         path = (value or "").strip()
         if not path:
-            self.toast("没有可打开的产物：先运行一次，成功后再打开")
+            self.toast("没有可打开的产物：先成功运行一次再打开")
             self.mark("open_artifact_missing", reason="empty")
             return
         try:
@@ -2644,8 +2644,7 @@ class App:
         except OSError:
             exists = False
         if not exists:
-            self.toast(f"打不开「{Path(path).name}」：文件不在原位（可能已被移动或删除），"
-                       "重新运行后再试")
+            self.toast(f"打不开「{Path(path).name}」：文件不在原位（可能已被移动或删除），请重新运行")
             self.mark("open_artifact_missing", reason="missing", name=Path(path).name)
             return
         try:
@@ -2837,7 +2836,7 @@ class App:
         message = str(getattr(e, "data", "") or e)
         SLOG.log("page_error", message=message[:2000])
         try:
-            self.toast("界面出现未处理异常（已记录到启动日志）")
+            self.toast("界面出错（已记录到启动日志）")
         except Exception:  # noqa: BLE001 - 出错兜底本身不能再炸
             pass
 
@@ -2905,7 +2904,7 @@ class App:
                 settings_page.ensure_built()
             self.mark("envcheck_first_run_skipped", reason="v1.6.1: first-run auto check disabled")
             try:
-                self.toast("首次启动：建议到「设置 → 环境检查」运行一次。")
+                self.toast("首次启动：建议到「设置 → 环境检查」检查一次。")
             except Exception:  # noqa: BLE001 - 提示失败不影响启动
                 pass
         bib_query = _env_str("P2_BIB_QUERY")
@@ -3194,7 +3193,7 @@ class App:
         try:
             self.mark("picker_open_begin", kind=kind, key="env")
             if self._picker is None:
-                self._picker_error("file picker 未初始化")
+                self._picker_error("文件选择器未初始化")
                 return
             if kind == "dir":
                 value = await self._picker.get_directory_path(dialog_title="选择稿件所在目录")

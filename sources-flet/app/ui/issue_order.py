@@ -11,13 +11,13 @@ from ui import components as C
 
 _CANDIDATE_STATES = {
     "missing_field": "缺少题名或作者",
-    "missing_tex": "缺少精确同名初排 TeX",
+    "missing_tex": "缺少同名初排 TeX",
     "unreadable": "无法读取",
     "unsafe_entry": "目录或 TeX 不安全",
 }
 _RENAME_STATES = {
     "preview": "改名预览已更新",
-    "completed": "改名已完成。继续排序前请重新读取候选。",
+    "completed": "改名已完成；继续排序前请重新读取候选。",
     "unchanged": "文件夹名称已符合当前顺序",
     "rolled_back": "改名已回滚",
     "recovery_required": "改名需要恢复",
@@ -63,7 +63,7 @@ class IssueOrderPanel:
         self._feedback = ft.Column(spacing=t.sp("1"))
         self._root = ft.Column(spacing=t.sp("2"), controls=[
             C.section_label("排序与文件夹名称", t),
-            C.text("读取候选后可调整顺序，排除非稿件目录，再预览并确认改名。",
+            C.text("读取候选后可调整顺序、排除非稿件目录，再预览并确认改名。",
                    t, "caption", t.palette.text_muted),
             ft.Row(spacing=t.sp("1"), wrap=True, controls=[
                 self._read_button,
@@ -278,7 +278,7 @@ class IssueOrderPanel:
                             plan_id=preview["plan_id"])
 
         C.confirm(self.page.page, self.t, title="应用改名？",
-                  message="只更改本期各稿件文件夹名称，文件夹内部内容保持原样。",
+                  message="只改本期各稿件文件夹名称，文件夹里的内容不动。",
                   confirm_label="应用改名", on_confirm=confirm)
 
     def _recover(self, e=None) -> None:
@@ -291,7 +291,7 @@ class IssueOrderPanel:
                 self._queue("recover", EB.renamefolders_call, issue=self.issue, recovery_id=recovery_id)
 
         C.confirm(self.page.page, self.t, title="恢复本期改名？",
-                  message="将按恢复记录检查并恢复本期文件夹名称。",
+                  message="将按恢复记录恢复本期文件夹名称。",
                   confirm_label="恢复本期改名", on_confirm=confirm)
 
     def _queue(self, kind: str, build_call, **kwargs) -> None:
@@ -357,7 +357,7 @@ class IssueOrderPanel:
         state = payload.get("status")
         self.warnings = []
         if cancelled and state not in {"completed", "unchanged", "rolled_back", "recovery_required"}:
-            self._set_status("已请求停止。请重新预览，核对本期状态。"
+            self._set_status("已请求停止。请重新预览并核对本期状态。"
                              if kind in {"apply", "recover"} else "已取消", "warn")
             return
         if kind in {"draft", "docx"}:

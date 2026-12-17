@@ -161,8 +161,8 @@ class BibFieldFixView(_OpsView):
         return C.card(ft.Column(spacing=t.sp("1"), controls=[
             C.section_title("字段归位", t,
                             note="只读候选；勾选后逐条预览，确认后逐条写入"),
-            C.text("引擎按本库已有条目猜缺失字段的候选值（附证据与风险）。勾选 + 选值后先逐条 "
-                   "预览（不写入），确认后逐条真写，全部写完合 1 条提交；不静默批量写。",
+            C.text("引擎按本库已有条目猜缺失字段的候选值（附证据与风险）。勾选并选值后逐条"
+                   "预览（不写入），确认后逐条写入，合 1 条提交。",
                    t, "small", t.palette.text_muted),
             ft.Row(spacing=t.sp("1"), wrap=True,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
@@ -360,7 +360,7 @@ class BibHealthView(_OpsView):
         self._confirm(
             title=f"{self.batch_label}？",
             message=("确认后写入（写库前校验库指纹）；本次合并为 1 条版本提交，"
-                     "只提交 bib_db/bibliography.jsonl（不推送）。\n"
+                     "只含 bib_db/bibliography.jsonl（不推送）。\n"
                      "失败会显示引擎原文；已写入的保留（不回滚）。"),
             confirm_label="确认写入",
             on_confirm=lambda e: self._run(self._write_batch()))

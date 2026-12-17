@@ -42,7 +42,7 @@ SHORTCUTS = [
     {"keys": "F9", "action": "run", "label": "运行当前步骤"},
     {"keys": "Esc", "action": "stop", "label": "停止运行"},
     {"keys": "Ctrl+Shift+D", "action": "theme", "label": "切换深浅色"},
-    {"keys": "Ctrl+1…6", "action": "page", "label": "切换页面（在整期装配中切换页签）"},
+    {"keys": "Ctrl+1…6", "action": "page", "label": "切换页面"},
 ]
 PAGE_KEYS = ("home", "single", "issue", "bib", "settings", "help")
 SETTINGS_CATEGORIES = ("通用", "AI", "引用库")
@@ -350,7 +350,7 @@ def render_envcheck(page) -> None:
                                icon="REFRESH"),
         ])
     elif not getattr(page, "envcheck_data", None):
-        slot.content = C.text("尚未运行。检查只读展示，不修改系统。", t, "small",
+        slot.content = C.text("尚未运行。检查只读，不修改系统。", t, "small",
                               t.palette.text_muted)
     else:
         payload = page.envcheck_data
@@ -381,17 +381,17 @@ def envcheck_card(page) -> ft.Control:
     first_run = not bool(page.app.store.get("env_check_done", False))
     rows: list = [
         C.section_title("环境检查", t,
-                        note=settings_category_note("通用", "只读检查本机环境（不写文件）")),
+                        note=settings_category_note("通用", "只读检查本机环境")),
         ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
             C.secondary_button("运行环境检查",
                                lambda e: page.page.run_task(page._envcheck_task), t,
                                icon="HEALTH_AND_SAFETY_OUTLINED"),
-            C.text("检查 TeX 工具链、引擎、字体与路径；失败不阻塞启动。", t, "caption",
+            C.text("检查 TeX 工具链、引擎、字体与路径；失败不影响启动。", t, "caption",
                    t.palette.text_faint),
         ]),
     ]
     if first_run:
-        rows.append(C.notice_bar("首次启动建议先跑一次环境检查；失败项会给出修复入口。",
+        rows.append(C.notice_bar("首次启动建议先运行环境检查；失败项会给出修复入口。",
                                  t, "info"))
     rows.append(page.envcheck_slot)
     return C.card(ft.Column(spacing=t.sp("1"), controls=rows), t)
@@ -406,7 +406,7 @@ def tray_card(page) -> ft.Control:
         if not winplat.IS_WIN:
             return "托盘是 Windows 功能；macOS 上关闭窗口即退出。"
         if getattr(app, "tray_active", False):
-            return "托盘已启动：关闭窗口后从通知区菜单「显示主窗口」恢复，选「退出」才结束。"
+            return "托盘已启动：关闭窗口后可从托盘菜单「显示主窗口」恢复，选「退出」才结束。"
         if bool(getattr(app, "tray_enabled", False)):
             return "已启用但托盘尚未启动（启动失败会自动回退）；关掉再打开可重试。"
         return "未启用：关闭窗口即退出。"
@@ -441,8 +441,7 @@ def tray_card(page) -> ft.Control:
             switch,
         ]),
         status.root,
-        C.text("启用后立即尝试启动托盘图标；启动失败会回退为关闭窗口即退出，"
-               "不会让窗口关不掉。设置写入本机设置文件，下次启动沿用。",
+        C.text("启用后立即启动托盘图标；启动失败则关闭窗口即退出。设置会保存，下次启动沿用。",
                t, "caption", t.palette.text_muted),
     ]), t)
 
@@ -592,7 +591,7 @@ def build_diagnosis(app, envcheck: dict | None = None, logs: str = "",
         lines.append(f"最近日志（本次显式勾选，最多 {LOG_TAIL_LINES} 行）:")
         tail = "\n".join(str(logs or "").splitlines()[-LOG_TAIL_LINES:])
         lines.append(_scrub_secrets(tail, store) or "  （暂无日志）")
-    lines.append("=== 结束（默认不含设置内容、路径与日志正文；附加内容需本次显式勾选）===")
+    lines.append("=== 结束 ===")
     return "\n".join(lines)
 
 
@@ -657,7 +656,7 @@ def _export(page) -> None:
         label="包含设置白名单摘要（不含 Key、路径、最近记录）",
         value=False, on_change=_refresh)
     logs_box = ft.Checkbox(
-        label=f"包含最近日志（最多 {LOG_TAIL_LINES} 行；可能含文件路径，密钥形状先打码）",
+        label=f"包含最近日志（最多 {LOG_TAIL_LINES} 行；可能含文件路径，密钥已打码）",
         value=False, on_change=_refresh)
 
     def _close() -> None:
@@ -687,8 +686,8 @@ def _export(page) -> None:
         content=ft.Container(
             width=t.px(620),
             content=ft.Column(spacing=t.sp("1"), tight=True, controls=[
-                C.text("默认只含版本、平台、状态与错误类别；附加内容请先勾选并核对下方预览，"
-                       "写入文件的内容与预览逐字相同。", t, "small", t.palette.text_muted),
+                C.text("默认只含版本、平台、状态与错误类别。勾选附加内容后先核对下方预览；"
+                       "写入文件的内容与预览相同。", t, "small", t.palette.text_muted),
                 settings_box,
                 logs_box,
                 preview,
@@ -884,7 +883,7 @@ def connection_probe(ai: dict) -> dict:
     data = AI.normalize(ai or {})
     items = [
         {"ok": bool(data["key"]), "label": "API Key",
-         "detail": "已设置" if data["key"] else "未设置：在下面 AI 段填 Key"},
+         "detail": "已设置" if data["key"] else "未设置：在下方 AI 段填写 API Key"},
         {"ok": str(data["base"]).startswith(("http://", "https://")), "label": "接口地址",
          "detail": str(data["base"])},
         {"ok": bool(str(data["model"]).strip()), "label": "模型",
@@ -895,7 +894,7 @@ def connection_probe(ai: dict) -> dict:
     return {
         "ok": all(item["ok"] for item in items),
         "items": items,
-        "cost_notice": "真实请求会计费：一次测试约 ≤ ¥0.5；默认不点不花。",
+        "cost_notice": "真实请求会计费：一次测试约 ≤ ¥0.5；不点不花。",
         "confirm": "将发送一次真实 API 请求（测试连接），预计花费 ≤ ¥0.5。继续？",
     }
 
@@ -954,7 +953,7 @@ def test_connection(page) -> None:
             page.page, page.t, title="测试连接", message=probe["confirm"],
             confirm_label="发送请求", on_confirm=_confirmed), page.t, icon="SEND"))
     else:
-        rows.append(C.notice_bar("离线检查未通过：补齐上面的项后再试（未发送任何请求）。",
+        rows.append(C.notice_bar("离线检查未通过：补齐上面的项后再试（未发送请求）。",
                                  page.t, "warn"))
     page.connection_slot.content = C.card(ft.Column(spacing=page.t.sp("1"), controls=rows),
                                           page.t)
@@ -1007,7 +1006,7 @@ def advanced_card(page) -> ft.Control:
     rows: list = [
         C.section_title("高级", t,
                         note=settings_category_note("通用", "路径与本机设置文件维护")),
-        C.option_row("首次环境检查已完成", "兼容旧版；失败不阻塞启动", t,
+        C.option_row("首次环境检查已完成", "兼容旧版；失败不影响启动", t,
                      icon="CHECK_CIRCLE_OUTLINE",
                      checked=bool(page.app.store.get("env_check_done", False)),
                      on_change=lambda e: page.app.set_check_done(e.control.value)),

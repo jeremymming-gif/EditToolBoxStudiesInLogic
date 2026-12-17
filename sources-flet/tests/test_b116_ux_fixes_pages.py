@@ -99,7 +99,7 @@ def test_cleanup_single_entry_scans_before_showing_confirmation():
         return out
 
     texts = _all_texts(page._cleanup.params())
-    assert any("扫描不会移动文件" in value for value in texts), texts
+    assert any("扫描只列清单，不移动文件" in value for value in texts), texts
     assert len(texts) == 1, texts
 
 

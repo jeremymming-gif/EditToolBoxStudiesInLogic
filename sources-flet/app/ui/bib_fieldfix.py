@@ -676,7 +676,7 @@ class BibFieldFixView:
                   f"库指纹 {_sha8(self.scan_sha) or '—'} · 可回退")
         dialog = S.danger_confirm(
             self._flet(), self.t, title="全部应用（先预览）",
-            message="只是预览：预览后仍在确认条点「确认写入」。",
+            message="只是预览；确认后请点「确认写入」。",
             impact=impact, confirm_label="全部预览", on_confirm=self._preview_all)
         if dialog is not None:
             self._render()
@@ -775,7 +775,7 @@ class BibFieldFixView:
             return
         dialog = S.danger_confirm(
             self._flet(), self.t, title="回退这次字段归位？",
-            message=("恢复到本次写入前的版本，再生成一条回退提交；只动 bibliography.jsonl，不推送。"),
+            message=("恢复到本次写入前的版本并生成回退提交；只动 bibliography.jsonl，不推送。"),
             impact="1 个文件 · 1 条回退提交",
             confirm_label="回退这次提交", on_confirm=lambda e: self._task(self._rollback))
         if dialog is not None:
@@ -1128,7 +1128,7 @@ class BibFieldFixView:
             border=ft.Border(top=ft.BorderSide(0.6, t.palette.border)),
             padding=ft.Padding(left=t.px(12), top=0, right=t.px(12), bottom=0),
             alignment=ft.Alignment.CENTER_LEFT,
-            content=C.text("勾选字段 → 预览所选；展开可手工覆盖。", t,
+            content=C.text("勾选字段 → 预览所选；可展开手工覆盖。", t,
                            "caption", t.palette.text_faint))
 
     def _goto(self, view: str) -> None:

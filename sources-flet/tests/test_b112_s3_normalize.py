@@ -241,7 +241,7 @@ def _panel(text="缺失"):
 def test_panel_paste_clipboard_missing_shows_manual_hint():
     panel, page = _panel()
     panel._on_paste_clipboard()
-    assert any("手动粘贴" in message for message in page.app.toasts)
+    assert any("请手动把交回的 .bib 粘贴到文本框" in message for message in page.app.toasts)
 
 
 def test_panel_paste_clipboard_empty_text_keeps_previous_value():
@@ -249,7 +249,7 @@ def test_panel_paste_clipboard_empty_text_keeps_previous_value():
     page.app.store.set(NR.NormalizePanel.PASTE_KEY, "旧正文")
     panel._on_paste_clipboard()
     assert page.app.store.get(NR.NormalizePanel.PASTE_KEY) == "旧正文"
-    assert any("没有可导入的文本" in message for message in page.app.toasts)
+    assert any("剪贴板里没有文本" in message for message in page.app.toasts)
 
 
 def test_panel_paste_clipboard_fills_paste_box_and_toasts():

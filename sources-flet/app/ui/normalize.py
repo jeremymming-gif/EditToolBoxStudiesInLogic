@@ -23,21 +23,19 @@ from . import components as C
 from services import engine_bridge as EB
 
 PAGE_TITLE = "参考文献规范化"
-PAGE_SUBTITLE = "离线体检交回的 .bib（语法 / 编辑部规范 / 引用键闭合 / 与基准逐字段对比），产出《回读校验报告》。"
+PAGE_SUBTITLE = "核对作者交回的 .bib：语法、编辑部规范、引用键闭合、与原件逐字段对比，生成《回读校验报告》。"
 EXPLAIN = (
-    "拿作者交回的 .bib 与「原件 .bib」逐字段对比，"
-    "检查语法、编辑部规范、引用键闭合，生成《回读校验报告》。"
+    '把交回的 .bib 与「原件 .bib」逐字段对比，查语法、编辑部规范与引用键闭合，生成《回读校验报告》。'
 )
-NO_TOUCH_NOTE = "不改正文：.tex 只作只读比对，不写回任何文件。"
+NO_TOUCH_NOTE = ".tex 只读比对，不改正文，也不写回任何文件。"
 LIBRARY_NOTE = (
-    "本页只出报告，不写引用库；入藏请走「引用库」页。"
+    '本页只出报告，不写引用库；入藏请到「引用库」页。'
 )
 MERGE_OFF_NOTE = (
-    "「并回」已停用：本页只出报告。确需并回请用引擎工具（先备份原文件）。"
+    '「并回」已停用，本页只出报告；确需并回请用引擎工具（先备份原文件）。'
 )
 TASKBOOK_NOTE = (
-    "本页不生成《文献核实任务书》：请走「初排转换 → AI 协同初排」第一段。"
-    "交回修订须人工核对；本页不联网、不调模型。"
+    '不生成《文献核实任务书》：任务书在「初排转换 → AI 协同初排」第一段。交回修订须人工核对；本页不联网、不调模型。'
 )
 REPORT_SUFFIX = "_回读校验报告.md"
 PASTE_REPORT_NAME = "checkbib_粘贴_回读校验报告.md"
@@ -47,23 +45,22 @@ MODE_FILE = "file"
 MODE_PASTE = "paste"
 MODES = ((MODE_FILE, "选择文件"), (MODE_PASTE, "粘贴文本"))
 
-HINT_ORIGINAL = "留空则不做字段级对比（key 被改名、字段被删就查不出来）"
-HINT_TEX = "留空则不查引用键闭合（悬空引用 / 从未被引用）"
-HINT_OUT = "留空 = 自动（<名字>_回读校验报告.md）；也可填一个目录或 .md 路径"
-HINT_PASTE = "粘贴交回的 .bib 文本（走标准输入，不落中间文件）"
-HINT_PREVIEW_EMPTY = "粘贴后这里显示「识别到几条、键是什么」（不会写任何文件）。"
+HINT_ORIGINAL = "留空 = 不做逐字段对比（改名或删字段将查不出）"
+HINT_TEX = "留空 = 不查引用键闭合（悬空引用 / 从未被引用）"
+HINT_OUT = "留空 = 自动（<名字>_回读校验报告.md）；也可填目录或 .md 路径"
+HINT_PASTE = "粘贴交回的 .bib 文本（走标准输入，不写中间文件）"
+HINT_PREVIEW_EMPTY = "粘贴后这里显示识别到几条、键是什么（不写文件）。"
 DRAG_HINT_FILE = (
     "三个路径都可粘贴（⌘V）或点「浏览…」选择。选好「交回的 .bib」后，"
     "同目录的另一个 .bib 与唯一的 .tex 会自动填入（不对就改）。"
 )
 DRAG_HINT_PASTE = (
-    "粘贴模式：正文 .tex 会从「原件 .bib」同目录里找唯一的那份自动填。"
+    '粘贴模式：正文 .tex 从「原件 .bib」同目录自动找唯一的一份。'
 )
 OUT_NOTE = (
-    "填目录 = 报告按默认名放入；填文件 = 写到该文件；"
-    "留空 = 自动放在交回 .bib 旁边。"
+    '填目录 = 按默认名放进去；填文件 = 写到该文件；留空 = 放在交回 .bib 旁边。'
 )
-OPEN_REPORT_MISSING = "报告还没生成：先跑一次「开始体检」。"
+OPEN_REPORT_MISSING = "还没有报告：请先点「开始体检」。"
 OPEN_REPORT_GONE = "报告文件不存在：{path}（可能已被移动或删除）"
 
 
@@ -362,14 +359,14 @@ class NormalizePanel:
         """异步读剪贴板（flet 1.0 的 Clipboard.get 是协程）：交给宿主回调回填。"""
         read = getattr(self.page, "clipboard", None)
         if not callable(read):
-            self.page.app.toast("当前外壳不支持读剪贴板：请把交回的 .bib 手动粘贴到文本框。")
+            self.page.app.toast("无法读取剪贴板：请手动把交回的 .bib 粘贴到文本框。")
             return
         read(self._on_clipboard_read)
 
     def _on_clipboard_read(self, text) -> None:
         text = (text or "").strip() if isinstance(text, str) else ""
         if not text:
-            self.page.app.toast("剪贴板里没有可导入的文本：先把交回的 .bib 复制到剪贴板再点这里。")
+            self.page.app.toast("剪贴板里没有文本：请先复制交回的 .bib 再点这里。")
             return
         self.page.app.store.set(self.PASTE_KEY, text)
         self._render_returned()
@@ -653,13 +650,13 @@ class NormalizeView:
             return
         report = getattr(self.panel, "last_report", "")
         if not report:
-            self._on_line("（未生成报告：没有可回显的报告路径，只有上面的结论行）")
+            self._on_line('（未生成报告，只有上面的结论行）')
             return
         try:
             with open(report, encoding="utf-8") as handle:
                 lines = handle.read().splitlines()
         except OSError:
-            self._on_line(f"（报告读取失败：{report}；只有上面的结论行，可稍后手动打开）")
+            self._on_line(f"（报告读取失败：{report}；只有上面的结论行，可稍后打开报告）")
             return
         self._on_line(f"== 文本报告：{os.path.basename(report)} ==")
         for line in lines:

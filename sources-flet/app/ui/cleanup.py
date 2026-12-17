@@ -365,7 +365,7 @@ class CleanupPanel:
     def params(self) -> list:
         t = self.page.t
         return [
-            C.inline_note("扫描不会移动文件；确认后可撤销。", t, "info"),
+            C.inline_note('扫描只列清单，不移动文件；确认后仍可撤销。', t, "info"),
         ]
 
     # ── 结果区 ──────────────────────────────────────────────────────────
@@ -594,7 +594,7 @@ class CleanupPanel:
                                t.palette.text_faint, max_lines=1,
                                overflow=ft.TextOverflow.ELLIPSIS))
         if len(kept) > 3:
-            rows.append(C.text(f"…其余 {len(kept) - 3} 项在「查看明细」", t, "caption",
+            rows.append(C.text(f"…其余 {len(kept) - 3} 项见「查看明细」", t, "caption",
                                t.palette.text_faint))
         return rows
 
@@ -609,7 +609,7 @@ class CleanupPanel:
                         max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)
                  for item in items[:3]]
         if len(items) > 3:
-            rows.append(C.text(f"…其余 {len(items) - 3} 项在「查看明细」", t, "caption",
+            rows.append(C.text(f"…其余 {len(items) - 3} 项见「查看明细」", t, "caption",
                                t.palette.text_faint))
         return rows
 
@@ -624,7 +624,7 @@ class CleanupPanel:
             rows.append(C.text(text, t, "caption", t.palette.error, max_lines=1,
                                overflow=ft.TextOverflow.ELLIPSIS))
         if len(failures) > 3:
-            rows.append(C.text(f"…其余 {len(failures) - 3} 项在「查看明细」", t, "caption",
+            rows.append(C.text(f"…其余 {len(failures) - 3} 项见「查看明细」", t, "caption",
                                t.palette.text_faint))
         return rows
 
@@ -648,12 +648,11 @@ class CleanupPanel:
                                   t, "ok")]
         if status == "empty":
             extra = f"（另有 {already} 项此前已恢复）" if already else ""
-            return [C.text(f"该批次没有可恢复的条目（可能已撤销过）。{extra}",
+            return [C.text(f"该批次没有可恢复的条目（可能已撤销）。{extra}",
                            t, "caption", t.palette.text_faint)]
         if status == "partial":
             rows.append(C.inline_note(
-                f"已恢复 {count} 项；{len(unrestored)} 项未恢复（同名冲突不覆盖/回收区缺失，"
-                "处理后可重试）。", t, "warn"))
+                f"已恢复 {count} 项；{len(unrestored)} 项未恢复（同名冲突或回收区缺失，处理后可重试）。", t, "warn"))
         elif status == "preflight_failed":
             rows.append(C.inline_note(
                 f"撤销未执行：{error or '批次清单校验失败'}（批次未消耗，可修复后重试）。",
@@ -674,7 +673,7 @@ class CleanupPanel:
                 rows.append(C.text(text, t, "caption", t.palette.text_faint,
                                    max_lines=2, overflow=ft.TextOverflow.ELLIPSIS))
             if len(unrestored) > 5:
-                rows.append(C.text(f"…其余 {len(unrestored) - 5} 项在「查看明细」",
+                rows.append(C.text(f"…其余 {len(unrestored) - 5} 项见「查看明细」",
                                    t, "caption", t.palette.text_faint))
         return rows
 
@@ -763,7 +762,7 @@ class CleanupPanel:
                 return
             if not preview_id:
                 failed = dict(scan_payload, ok=False, status="preflight_failed",
-                              error="扫描结果缺少预览身份，本次未执行任何回收。")
+                              error='扫描结果缺少预览标识，未执行任何回收。')
                 self._finish(root, failed, code=2, cancelled=False,
                              started=started, stage="scanning", lines=lines)
                 return
@@ -1010,7 +1009,7 @@ class CleanupPanel:
             rec["count"] = 0
             rec["entries"] = []
             rec["entryCount"] = 0
-            rec["error"] = "已停止：未收到本次清理结果，无法确认回收数量；回收区里如有批次，只可能属于更早的清理。"
+            rec["error"] = '已停止：未收到本次清理结果，无法确认回收数量；回收区里的旧批次不属于本次。'
         if status == "cancelled" and rec["trashDir"] and rec["count"]:
             rec["warnings"] = list(rec["warnings"]) + ["已停止，部分文件已回收"]
         if status in ("failed", "preflight_failed") and not rec["error"] and lines:
@@ -1085,7 +1084,7 @@ class CleanupPanel:
             elif status == "cancelled":
                 error = "撤销已停止，可重试。"
             elif status == "partial":
-                error = "部分条目未恢复（同名冲突不覆盖/回收区缺失），处理后可重试。"
+                error = '部分条目未恢复（同名冲突或回收区缺失），处理后可重试。'
             elif status == "preflight_failed":
                 error = "批次清单校验未通过，撤销未执行。"
         if status == "failed" and lines and not payload:
