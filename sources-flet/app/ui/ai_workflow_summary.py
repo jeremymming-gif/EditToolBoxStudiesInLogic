@@ -258,7 +258,7 @@ def next_step_lines(stage, mode: str, reply_paths) -> list[str]:
     if mode == AI.MODE_DIRECT:
         return ['本次运行：AI 直连核实（不生成任务书）。']
     if mode == AI.MODE_PLAIN:
-        return ['本次运行：普通初排（未用 AI）；要 AI 核实请勾选「AI 协同初排（两段式）」。']
+        return ['本次运行：普通初排（未用 AI）；要 AI 核实请勾选「AI 辅助初排（两段式）」。']
     found = stage is not None and getattr(stage, "found", False)
     phase = stage.phase if found else ""
     if phase == "done":

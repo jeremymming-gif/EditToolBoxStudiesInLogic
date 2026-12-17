@@ -133,12 +133,19 @@ def test_preview_cancel_apply_and_open_only_this_runs_outputs(paging):
         toc_outputs=[relative_toc],
     )))
 
-    _button(view, "编译并刷新页码").on_click(None)
+    assert not _has_button(view, "编译并刷新页码")
+    _button(view, "预览刷新计划").on_click(None)
+    assert len(calls) == 1 and not page.dialogs
+    assert "--apply" not in calls[0].argv
     assert calls[0].argv == ["--issue", str(issue), "--json", "--order-result", "-"]
     assert json.loads(calls[0].stdin_text) == page._issue_order_panel.refresh_order_result
     assert "2–4" in _texts(view) and relative_toc in _texts(view)
+    assert "预计写入范围" in _texts(view)
+    assert "新页码在编译完成后显示" in _texts(view)
     assert not _has_button(view, "打开 01 稿件甲 正文 PDF")
-    _button(view, "应用刷新计划").on_click(None)
+    _button(view, "编译并刷新页码").on_click(None)
+    assert len(calls) == 1
+    assert "将编译稿件并更新页码、正文 PDF 与目录。" in _texts(page.dialogs[-1])
     _button(page.dialogs[-1], "取消").on_click(None)
     assert len(calls) == 1
 
@@ -151,7 +158,8 @@ def test_preview_cancel_apply_and_open_only_this_runs_outputs(paging):
         )
 
     replies.append(completed)
-    _button(view, "应用刷新计划").on_click(None)
+    _button(view, "编译并刷新页码").on_click(None)
+    assert len(calls) == 1  # 确认前仍未提交编译/写入调用
     _button(page.dialogs[-1], "开始编译并刷新").on_click(None)
     assert calls[1].argv == ["--issue", str(issue), "--json", "--apply", "--plan-id", "plan-a",
                              "--order-result", "-"]
@@ -172,16 +180,16 @@ def test_switch_invalidates_preview_dialog(paging, tmp_path):
     page, panel, view, issue, calls, replies, _, _ = _paging(paging)
     replies.append((0, _result(issue, "preview", plan_id="old-a",
                                order_source="provided", articles=[_article()])))
+    _button(view, "预览刷新计划").on_click(None)
     _button(view, "编译并刷新页码").on_click(None)
-    _button(view, "应用刷新计划").on_click(None)
     apply_dialog = page.dialogs[-1]
     page.switch(tmp_path / "合成二期")
     second_view = panel.controls()
     _button(apply_dialog, "开始编译并刷新").on_click(None)
     assert len(calls) == 1
-    assert not _has_button(second_view, "应用刷新计划")
+    assert not _has_button(second_view, "编译并刷新页码")
     page.switch(issue)
-    assert not _has_button(panel.controls(), "应用刷新计划")
+    assert not _has_button(panel.controls(), "编译并刷新页码")
 
 
 @pytest.mark.parametrize(("status", "label", "recovery"), [
@@ -198,8 +206,8 @@ def test_apply_failure_shows_transaction_state_and_recovery(paging, status, labe
         (1, _result(issue, status, recovery_id=recovery, diagnostic_dir=str(diagnostic),
                     pending_operation="refreshpages", warnings=["注入故障"])),
     ])
+    _button(view, "预览刷新计划").on_click(None)
     _button(view, "编译并刷新页码").on_click(None)
-    _button(view, "应用刷新计划").on_click(None)
     _button(page.dialogs[-1], "开始编译并刷新").on_click(None)
     assert label in _texts(view) and "注入故障" in _texts(view)
     _button(view, "打开诊断目录").on_click(None)
@@ -217,18 +225,18 @@ def test_regenerating_toc_rebinds_preview(paging):
     page, panel, view, issue, calls, replies, _, _ = _paging(paging)
     replies.append((0, _result(issue, "preview", plan_id="no-regen",
                                order_source="provided", articles=[_article()])))
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     checkbox = next(c for c in _walk(view) if isinstance(c, ft.Checkbox) and c.label == "重生成目录")
     checkbox.value = True
     checkbox.on_change(SimpleNamespace(control=checkbox))
-    assert not _has_button(view, "应用刷新计划")
+    assert not _has_button(view, "编译并刷新页码")
     replies.extend([
         (0, _result(issue, "preview", plan_id="with-regen", order_source="provided",
                     toc_strategy="regenerated", articles=[_article()])),
         (0, _result(issue, "completed")),
     ])
+    _button(view, "预览刷新计划").on_click(None)
     _button(view, "编译并刷新页码").on_click(None)
-    _button(view, "应用刷新计划").on_click(None)
     _button(page.dialogs[-1], "开始编译并刷新").on_click(None)
     assert calls[1].argv == ["--issue", str(issue), "--json", "--regenerate-toc",
                              "--order-result", "-"]
@@ -245,8 +253,8 @@ def test_current_order_handoff_is_bound_to_preview_and_apply(paging):
     replies.extend([(0, _result(issue, "preview", plan_id="bound",
                                 order_source="provided")),
                     (0, _result(issue, "unchanged"))])
+    _button(view, "预览刷新计划").on_click(None)
     _button(view, "编译并刷新页码").on_click(None)
-    _button(view, "应用刷新计划").on_click(None)
     _button(page.dialogs[-1], "开始编译并刷新").on_click(None)
     assert all(call.argv[-2:] == ["--order-result", "-"] for call in calls)
     assert calls[0].stdin_text == calls[1].stdin_text
@@ -262,9 +270,9 @@ def test_unconfirmed_order_edit_does_not_block_direct_refresh(paging):
     replies.extend([(0, _result(issue, "preview", plan_id="direct",
                                 order_source="implicit_all", articles=[_article()])),
                     (0, _result(issue, "unchanged"))])
+    _button(view, "预览刷新计划").on_click(None)
+    assert _has_button(view, "编译并刷新页码")
     _button(view, "编译并刷新页码").on_click(None)
-    assert _has_button(view, "应用刷新计划")
-    _button(view, "应用刷新计划").on_click(None)
     _button(page.dialogs[-1], "开始编译并刷新").on_click(None)
     assert "--order-result" not in calls[0].argv
     assert "所有识别到的篇目" not in _texts(view) or "刷新完成" in _texts(view)
@@ -279,7 +287,7 @@ def test_initial_order_state_without_result_shows_summary_but_no_gate(paging):
     panel.refresh_selection()
     view = panel.view
     assert "本期按当前 2 个编号目录刷新" in _texts(view)
-    assert not _has_button(view, "应用刷新计划")
+    assert not _has_button(view, "编译并刷新页码")
 
 
 def test_cancelled_apply_and_foreign_pending_transaction(paging):
@@ -293,11 +301,11 @@ def test_cancelled_apply_and_foreign_pending_transaction(paging):
                                  order_source="provided")), stop,
                     (1, _result(issue, "recovery_required", recovery_id="rename-a",
                                  pending_operation="renamefolders"))])
+    _button(view, "预览刷新计划").on_click(None)
     _button(view, "编译并刷新页码").on_click(None)
-    _button(view, "应用刷新计划").on_click(None)
     _button(page.dialogs[-1], "开始编译并刷新").on_click(None)
     assert "请重新预览核对本期文件" in _texts(view)
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert "到对应步骤恢复" in _texts(view)
     assert not _has_button(view, "恢复上一轮")
 
@@ -311,11 +319,11 @@ def test_restart_uses_implicit_or_saved_without_shell_gate(paging):
         (0, _result(issue, "preview", plan_id="saved", order_source="saved",
                     excluded=["09 附件"], articles=[_article()])),
     ])
-    _button(view, "编译并刷新页码").on_click(None)
-    assert _has_button(view, "应用刷新计划")
+    _button(view, "预览刷新计划").on_click(None)
+    assert _has_button(view, "编译并刷新页码")
     panel.order_input.value = str(issue.parent / "排序结果.json")
     panel.order_input.on_change(SimpleNamespace(control=panel.order_input))
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert calls[-1].argv[-2:] == ["--order-result", panel.order_input.value]
 
 
@@ -333,7 +341,7 @@ def test_stop_before_child_is_tracked(paging, monkeypatch):
 
     monkeypatch.setattr(EB, "run_json_call", run)
     monkeypatch.setattr(EB, "kill_tree", killed.append)
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert page.app.proc is proc and killed == [proc]
     assert "已取消预览" in _texts(view)
 
@@ -422,15 +430,15 @@ def test_stale_explicit_receipt_can_be_cleared_and_retried(paging):
     panel.order_input.value = str(issue.parent / "过期.json")
     panel.order_input.on_change(SimpleNamespace(control=panel.order_input))
     replies.append((2, _result(issue, "blocked", error="排序结果不是本期已完成的改名记录")))
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert "排序结果不是本期" in _texts(view)
     panel.order_input.value = ""
     panel.order_input.on_change(SimpleNamespace(control=panel.order_input))
     assert "排序结果不是本期" not in _texts(view)
     replies.append((0, _result(issue, "preview", plan_id="fresh", order_source="implicit_all",
                                articles=[_article()])))
-    _button(view, "编译并刷新页码").on_click(None)
-    assert _has_button(view, "应用刷新计划")
+    _button(view, "预览刷新计划").on_click(None)
+    assert _has_button(view, "编译并刷新页码")
 
 
 def test_failed_saved_exclusion_prompts_recheck(paging):
@@ -453,7 +461,7 @@ def test_subset_only_uses_list_positions_and_excludes_regenerate(paging):
                                articles=[_article(folder="01 甲"), _article(folder="03 丙")])))
     input_field.value = "01,03"
     input_field.on_change(SimpleNamespace(control=input_field))
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert calls[0].argv[-4:] == ["--on-change", "--only", "01,03"][-4:] or \
         ("--on-change" in calls[0].argv and calls[0].argv[calls[0].argv.index("--only") + 1] == "01,03")
     checkbox = next(c for c in _walk(view) if isinstance(c, ft.Checkbox) and c.label == "重生成目录")
@@ -461,7 +469,7 @@ def test_subset_only_uses_list_positions_and_excludes_regenerate(paging):
     # 预览逐行显示位置
     assert "01 01 甲" in _texts(view) and "02 03 丙" in _texts(view)
     # 子集确认文案
-    _button(view, "应用刷新计划").on_click(None)
+    _button(view, "编译并刷新页码").on_click(None)
     assert "先编选定篇目" in _texts(page.dialogs[-1])
     replies.append((0, _result(issue, "completed", scope="selected_pdfs",
                                articles=[_article(folder="01 甲")], writes=["01 甲/甲.pdf"])))
@@ -475,14 +483,14 @@ def test_regenerate_blocks_subset_and_only_change_invalidates_apply(paging):
     page, panel, view, issue, calls, replies, _, _ = _paging(paging)
     replies.append((0, _result(issue, "preview", plan_id="plan-a", order_source="provided",
                                articles=[_article()])))
-    _button(view, "编译并刷新页码").on_click(None)
-    assert _has_button(view, "应用刷新计划")
+    _button(view, "预览刷新计划").on_click(None)
+    assert _has_button(view, "编译并刷新页码")
     input_field = next(c for c in _walk(view)
                        if isinstance(c, ft.TextField) and c.hint_text == "如 01,03")
     checkbox = next(c for c in _walk(view) if isinstance(c, ft.Checkbox) and c.label == "重生成目录")
     input_field.value = "02"
     input_field.on_change(SimpleNamespace(control=input_field))
-    assert not _has_button(view, "应用刷新计划")
+    assert not _has_button(view, "编译并刷新页码")
     assert checkbox.disabled is True  # 子集与重生成互斥
     input_field.value = ""
     input_field.on_change(SimpleNamespace(control=input_field))
@@ -498,7 +506,7 @@ def test_preview_success_updates_count_from_engine_articles(paging):
     assert "本期按当前 5 个编号目录刷新" in _texts(view)
     replies.append((0, _result(issue, "preview", plan_id="p", order_source="implicit_all",
                                articles=[_article(folder="01 甲"), _article(folder="02 乙")])))
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert "本期按当前 2 个编号目录刷新" in _texts(view)
 
 
@@ -509,8 +517,8 @@ def test_error_lifecycle_clears_red_on_fix_and_keeps_recovery(paging):
         (1, _result(issue, "recovery_required", recovery_id="r1",
                     pending_operation="refreshpages", warnings=["写入失败"])),
     ])
+    _button(view, "预览刷新计划").on_click(None)
     _button(view, "编译并刷新页码").on_click(None)
-    _button(view, "应用刷新计划").on_click(None)
     _button(page.dialogs[-1], "开始编译并刷新").on_click(None)
     assert "写入失败" in _texts(view) and _has_button(view, "恢复上一轮")
     input_field = next(c for c in _walk(view)
@@ -532,19 +540,19 @@ def test_stale_async_preview_reply_never_updates(paging):
                           articles=[_article(folder="99 旧")])
 
     replies.append(stale)
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert "99 旧" not in _texts(view)
-    assert not _has_button(view, "应用刷新计划")
+    assert not _has_button(view, "编译并刷新页码")
 
 
 def test_invalidate_order_cancels_preview_links_and_refetches(paging):
     page, panel, view, issue, calls, replies, summary_calls, summary_replies = _paging(paging)
     replies.append((0, _result(issue, "preview", plan_id="p", order_source="provided",
                                articles=[_article()], writes=["01 甲/甲.pdf"])))
-    _button(view, "编译并刷新页码").on_click(None)
-    assert _has_button(view, "应用刷新计划")
+    _button(view, "预览刷新计划").on_click(None)
+    assert _has_button(view, "编译并刷新页码")
     panel.invalidate_order()
-    assert not _has_button(panel.view, "应用刷新计划")
+    assert not _has_button(panel.view, "编译并刷新页码")
     assert not _has_button(panel.view, "打开 01 稿件甲 正文 PDF")
     assert len(summary_calls) == 1  # 已挂载时重新取摘要
 
@@ -565,8 +573,8 @@ def test_auto_checkbox_and_shell_sort_gate_are_gone(paging):
                    for c in _walk(view))
     replies.append((0, _result(issue, "preview", plan_id="implicit",
                                order_source="implicit_all", articles=[_article()])))
-    _button(view, "编译并刷新页码").on_click(None)
-    apply_button = _button(view, "应用刷新计划")
+    _button(view, "预览刷新计划").on_click(None)
+    apply_button = _button(view, "编译并刷新页码")
     assert "请先回到排序步骤" not in _texts(view)
     # 关闭确认对话框，避免污染后续测试
     if page.dialogs:
@@ -599,7 +607,7 @@ def test_preview_separates_article_and_toc_write_scope(paging):
                                articles=[article], writes=writes,
                                toc_outputs=[f"{zh}.pdf", f"{en}.pdf"],
                                toc_strategy="generated")))
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     text = _texts(view)
     assert "预计写入范围" in text and "正文页码 TeX 与 PDF" in text
     assert "未选择重生成目录；当前缺少可更新的完整目录成品，将生成中英文目录。" in text
@@ -622,5 +630,5 @@ def test_preview_explains_selected_toc_strategy(paging, regenerate, strategy, ex
                         and c.label == "重生成目录")
         checkbox.value = True
         checkbox.on_change(SimpleNamespace(control=checkbox))
-    _button(view, "编译并刷新页码").on_click(None)
+    _button(view, "预览刷新计划").on_click(None)
     assert expected in _texts(view)

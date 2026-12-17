@@ -313,7 +313,8 @@ def test_cleanup_restore_uses_exact_batch_and_handles_conflicts(tmp_path, monkey
     rec = panel.record()
     assert rec["restore"]["status"] == "partial" and rec["restore"]["count"] == 1
     texts = _texts(panel.result())
-    assert any("已恢复 1 项" in text and "同名冲突" in text for text in texts), texts
+    assert "已恢复 1 项；1 项未恢复。同名目标不会覆盖；请查看详情，处理后重试。" in texts
+    assert rec["restore"]["error"] == "部分条目未恢复。同名目标不会覆盖；请查看详情，处理后重试。"
     undo = _undo_button(panel.result())
     assert undo is not None and undo.disabled is False  # 冲突可重试
     assert any("撤销未完成" in toast and "1 项未恢复" in toast
@@ -707,7 +708,7 @@ def test_cleanup_restore_reports_skipped_paths_and_persists(tmp_path, monkeypatc
     fresh = _panel(page)
     assert fresh.record()["restore"]["skipped"][0]["path"] == "b.aux"
     texts = _texts(panel.result())
-    assert any("已恢复 1 项；1 项未恢复" in text for text in texts), texts
+    assert "已恢复 1 项；1 项未恢复。同名目标不会覆盖；请查看详情，处理后重试。" in texts
     assert any("b.aux" in text and "目标已存在" in text for text in texts), texts
     assert _undo_button(panel.result()).disabled is False
 
@@ -739,9 +740,11 @@ def test_cleanup_restore_counts_skipped_and_failures_together(tmp_path, monkeypa
     rec = panel.record()
     assert len(rec["restore"]["unrestored"]) == 2
     texts = _texts(panel.result())
-    assert any("已恢复 2 项；2 项未恢复" in text for text in texts), texts
+    assert "已恢复 2 项；2 项未恢复。同名目标不会覆盖；请查看详情，处理后重试。" in texts
+    assert rec["restore"]["error"] == "部分条目未恢复。同名目标不会覆盖；请查看详情，处理后重试。"
     assert any("b.aux" in text for text in texts), texts
     assert any("c.aux" in text for text in texts), texts
+    assert any("c.aux" in text and "Permission denied" in text for text in texts), texts
     assert any("2 项未恢复" in toast for toast in page.app.toasts), page.app.toasts
 
 

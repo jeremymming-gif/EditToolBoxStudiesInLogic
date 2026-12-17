@@ -126,7 +126,7 @@ def test_parse_count_accepts_ge_and_xiang():
 
 
 def test_refresh_view_mounts_paging_panel_instead_of_compile_only(tmp_path):
-    """D3/D7：refresh 页签只有一个主动作「编译并刷新页码」，没有 --only 输入。"""
+    """D3/D7：refresh 页签初始只显示「预览刷新计划」，页头旧按钮隐藏。"""
     page, _root = _build_issue()
     page.set_field("issue_dir", str(_issue_tree(tmp_path)))
     page.activate("refresh", source="test")
@@ -135,7 +135,11 @@ def test_refresh_view_mounts_paging_panel_instead_of_compile_only(tmp_path):
     buttons = [str(getattr(c, "content", "")) for c in _walk(section)
                if isinstance(c, (ft.Button, ft.FilledButton, ft.OutlinedButton,
                                  ft.TextButton))]
-    assert "编译并刷新页码" in buttons
+    assert "预览刷新计划" in buttons
+    assert "编译并刷新页码" not in buttons
+    assert page._issue_paging_panel.preview_button in list(_walk(section))
+    assert page._issue_paging_panel.preview_button.visible is not False
+    assert page._issue_paging_panel.preview_button.disabled is False
     assert "刷新页码" in buttons
     labels = [str(c.label) for c in _walk(section) if isinstance(c, ft.Checkbox)]
     # D3 下线了「自动勾选」：candidate 的 PagingPanel 只保留「重生成目录」。
@@ -144,7 +148,8 @@ def test_refresh_view_mounts_paging_panel_instead_of_compile_only(tmp_path):
     assert "compile_only" not in page.fields
     assert page.field("compile_only") == ""
     assert page._primary_btns["refresh"].disabled is True
-    assert "先预览再确认" in str(page._primary_btns["refresh"].tooltip)
+    assert "预览刷新计划" in str(page._primary_btns["refresh"].tooltip)
+    assert "确认编译" in str(page._primary_btns["refresh"].tooltip)
     # 隐藏页头禁用的「刷新页码」按钮：对象与字典键保留，但不渲染（visible=False）。
     assert page._primary_btns["refresh"].visible is False
     assert any("排序结果" in value for value in texts)

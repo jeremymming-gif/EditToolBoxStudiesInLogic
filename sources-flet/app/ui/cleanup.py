@@ -652,7 +652,7 @@ class CleanupPanel:
                            t, "caption", t.palette.text_faint)]
         if status == "partial":
             rows.append(C.inline_note(
-                f"已恢复 {count} 项；{len(unrestored)} 项未恢复（同名冲突或回收区缺失，处理后可重试）。", t, "warn"))
+                f"已恢复 {count} 项；{len(unrestored)} 项未恢复。同名目标不会覆盖；请查看详情，处理后重试。", t, "warn"))
         elif status == "preflight_failed":
             rows.append(C.inline_note(
                 f"撤销未执行：{error or '批次清单校验失败'}（批次未消耗，可修复后重试）。",
@@ -1084,7 +1084,7 @@ class CleanupPanel:
             elif status == "cancelled":
                 error = "撤销已停止，可重试。"
             elif status == "partial":
-                error = '部分条目未恢复（同名冲突或回收区缺失），处理后可重试。'
+                error = '部分条目未恢复。同名目标不会覆盖；请查看详情，处理后重试。'
             elif status == "preflight_failed":
                 error = "批次清单校验未通过，撤销未执行。"
         if status == "failed" and lines and not payload:

@@ -259,9 +259,9 @@ def channel_state(ai: dict | None) -> dict:
     keyed = bool(data["key"])
     reason = ""
     if not enabled:
-        reason = "AI 总开关关着（设置 → AI）"
+        reason = "AI 未启用（设置 → AI 与模型）"
     elif not keyed:
-        reason = "直连未配 Key（设置 → AI；协同初排不需要）"
+        reason = "直连未配置 API Key（设置 → AI 与模型）；Chat 任务书不需要"
     return {
         "enabled": enabled,
         "coop": enabled,
@@ -281,7 +281,7 @@ def fulltext_mode(enabled: bool, scope: str) -> str:
 def plan_mode(*, direct: bool, coop: bool, replies, stage: str) -> str:
     """判定本次运行走哪一种（纯函数，界面与测试共用）。"""
     if direct and coop:
-        raise ValueError("「AI 协同初排」与「AI 核实」只能二选一")
+        raise ValueError("「AI 辅助初排」与「AI 核实」只能二选一")
     if direct:
         return MODE_DIRECT
     if not coop:

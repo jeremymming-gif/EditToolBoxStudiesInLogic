@@ -169,6 +169,18 @@ def test_help_content_points_to_real_entry_and_settings():
     assert "AI 辅助初排" in entry[1], entry[1]
     assert "页下方 AI 面板" not in entry[1], entry[1]
 
+    steps = entry[2].splitlines()
+    assert len(steps) == 5, steps
+    assert "本机" in steps[0] and "修复" in steps[0]
+    assert "逐篇" in steps[1] and "材料披露" in steps[1]
+    assert "「确认并发送一次」" in steps[1]
+    assert "每次确认只发送一次" in steps[1]
+    assert "确认前不联网" in steps[1] and "不会自动重试" in steps[1]
+    assert "隔离重编" in steps[2] and "本轮 PDF" in steps[2] and "检查" in steps[2]
+    assert "确认验版后交付" in steps[3]
+    assert "未开启 AI" in steps[4] and "设置 → AI 与模型" in steps[4]
+    assert "已开启" in steps[4] and "AI 辅助初排" in steps[4]
+
 
 def test_plain_compile_failure_reveals_entry_only_with_current_tex(tmp_path, monkeypatch):
     page, _ = _build()

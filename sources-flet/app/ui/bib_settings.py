@@ -295,7 +295,7 @@ class BibSettingsView:
                          icon="SEARCH", checked=self.bibdb_lookup, on_change=self._on_lookup),
             C.section_title("当前生效值", t, note="下一次「初排转换」会用"),
             *rows,
-            C.text("只影响「初排转换 → AI 协同初排」的核实；普通初排不查引用库。",
+            C.text("只影响「初排转换 → AI 辅助初排」的核实；普通初排不查引用库。",
                    t, "caption", t.palette.text_faint),
             ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
                 C.primary_button("保存设置", lambda e: self._save_bibdb(), t,

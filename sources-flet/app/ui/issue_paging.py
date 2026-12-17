@@ -81,7 +81,7 @@ class PagingPanel:
 
     def controls(self) -> ft.Control:
         t = self.t
-        self.preview_button = C.primary_button("编译并刷新页码", self._preview, t)
+        self.preview_button = C.primary_button("预览刷新计划", self._preview, t)
         self.toc_checkbox = ft.Checkbox(
             label="重生成目录", value=self.regenerate_toc, on_change=self._toc_changed,
         )
@@ -433,7 +433,7 @@ class PagingPanel:
             rows.extend(C.text(path, self.t, "mono") for path in toc_writes)
         elif strategy:
             rows.append(C.text(strategy, self.t, "small"))
-        rows.append(self._action("应用刷新计划", self._ask_apply))
+        rows.append(self._action("编译并刷新页码", self._ask_apply))
         return rows
 
     def _open_button(self, label: str, path: Path) -> ft.Control:

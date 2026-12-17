@@ -89,9 +89,10 @@ class _LoopApp(_FakeApp):
         self.current_page_key = "home"
         self.content = SimpleNamespace(content=None)
         self.app_version = "1.6.0"
+        self.bib_views: list[tuple[str, str]] = []
 
-    def open_bib_view(self, *args, **kwargs) -> None:
-        pass
+    def open_bib_view(self, view: str, *, source: str = "nav") -> None:
+        self.bib_views.append((view, source))
 
 
 def _drain(app: _LoopApp, *, limit: int = 500) -> int:
@@ -201,6 +202,40 @@ def test_stats_already_loaded_skips_kick_entirely():
 
     assert app.page.tasks == []
     assert bib.calls == 0
+
+
+def test_workbench_bib_status_distinguishes_loading_empty_count_and_failure():
+    bib = _PackagedFailingBib()
+    home, app = _home(bib)
+    assert home._bib_value() == "读取中"
+
+    bib.stats_data = {"records": 0}
+    assert home._bib_value() == "0"
+    bib.stats_data = {"records": 1234}
+    assert home._bib_value() == "1,234"
+    bib.stats_data = {"records": "unknown"}
+    assert home._bib_value() == "读取失败"
+
+    bib.stats_data = None
+    home._bib_stats_finished = True
+    band = home._band()
+    failure = [ctl for ctl in _walk(band) if isinstance(ctl, ft.TextButton)
+               and "读取失败" in str(ctl.content)]
+    assert len(failure) == 1
+    assert "查看" in str(failure[0].content)
+    failure[0].on_click(None)
+    assert app.bib_views == [("overview", "home")]
+
+
+def test_workbench_bib_failed_read_leaves_loading_state():
+    bib = _PackagedFailingBib()
+    home, app = _home(bib)
+
+    home.build()
+    assert home._bib_value() == "读取中"
+    _drain(app)
+
+    assert home._bib_value() == "读取失败"
 
 
 # ── 3. 改前行为见证：无闸门时同一个驱动器会 kick 很多次（>1） ─────────────

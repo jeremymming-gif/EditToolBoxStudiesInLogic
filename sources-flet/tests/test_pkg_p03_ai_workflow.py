@@ -203,6 +203,7 @@ def test_ph1_default_argv_byte_identical_to_legacy():
     expected = list(legacy.argv) + ["--coop-taskbook-only", "--no-ai-merge"]
     call = EB.coop_ph1_call(source="s.tex", out="out")
     assert call.argv == expected
+    assert call.label == "AI 辅助初排 · 第一段（生成任务书）"
     # 显式传默认值同样不追加任何新 flag
     same = EB.coop_ph1_call(source="s.tex", out="out", split=False, slice_size=0)
     assert same.argv == expected
@@ -240,6 +241,15 @@ def test_ph2_argv_never_contains_split_or_slice():
                                   apply=True, no_ai_merge=True))
     assert "--coop-replies" in args
     assert "--coop-split" not in args and "--coop-slice" not in args
+    assert EB.coop_ph2_call(source="s.tex", out="out", replies=["a.md"]).label == (
+        "AI 辅助初排 · 第二段（导入回填 · 文献默认并回）")
+
+
+def test_channel_state_uses_current_ai_copy():
+    disabled = AI.channel_state({"enabled": False, "key": ""})
+    assert disabled["reason"] == "AI 未启用（设置 → AI 与模型）"
+    state = AI.channel_state({"enabled": True, "key": ""})
+    assert state["reason"] == "直连未配置 API Key（设置 → AI 与模型）；Chat 任务书不需要"
 
 
 # ── ③ CoopStage 旧状态（缺键）降级：空值、不抛 ─────────────────────────

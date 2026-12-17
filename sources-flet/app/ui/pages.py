@@ -274,9 +274,18 @@ class HomePage(BasePage):
 
     # ── 取数：只用真实值（不写死 6 / 3 / 2 / 135）──────────────────────
     def _bib_value(self) -> str:
-        stats = getattr(self.app.pages.get("bib"), "stats_data", None) or {}
-        records = stats.get("records")
-        return f"{int(records):,}" if isinstance(records, (int, float)) else "—"
+        bib = self.app.pages.get("bib")
+        if bib is None:
+            return "读取失败"
+        stats = getattr(bib, "stats_data", None)
+        records = stats.get("records") if isinstance(stats, dict) else None
+        if isinstance(records, (int, float)) and not isinstance(records, bool):
+            return f"{int(records):,}"
+        if (getattr(bib, "stats_error", "")
+                or getattr(self, "_bib_stats_finished", False)
+                or stats is not None):
+            return "读取失败"
+        return "读取中"
 
     def _activity(self, limit: int = 8) -> list[tuple[str, str]]:
         """最近活动来自本机启动日志（JSONL，只有生命周期事件，无稿件内容）。"""
@@ -665,7 +674,7 @@ class HomePage(BasePage):
         **成功**时成立，而打包态 `_load_stats` 恒失败（引擎子进程起不来）→ stats_data
         永远 None → 旧版 `_refresh_band()` 重建页面时又走到这里 → 每轮
         再 kick，实测 106 次 / 11.9 秒自激到 `RuntimeError: An attempt to fetch destroyed
-        session.`。闸门与取数成败解耦：每次页面生命周期只 kick 一次，失败就停在「引用库 —」。
+        session.`。闸门与取数成败解耦：每次页面生命周期只 kick 一次。取数结束后，首页显示成功条数或读取失败。
         """
         bib = self.app.pages.get("bib")
         if (bib is None or bib.stats_data is not None
@@ -677,8 +686,10 @@ class HomePage(BasePage):
             try:
                 await bib._load_stats()
             except Exception:  # noqa: BLE001 取数失败不阻塞首页
-                return
-            self._refresh_band()
+                pass
+            finally:
+                self._bib_stats_finished = True
+                self._refresh_band()
 
         self.page.run_task(_load)
 
@@ -710,7 +721,6 @@ class HomePage(BasePage):
         engine_ok = bool(self.app.engine_status.ok)
         values = (
             ("引擎", "就绪" if engine_ok else "缺失"),
-            ("版本", str(self.app.app_version)),
             ("引用库", self._bib_value()),
         )
         cells: list = []
@@ -718,19 +728,30 @@ class HomePage(BasePage):
             if index:
                 cells.append(ft.Container(width=t.px(1), height=t.px(28),
                                           bgcolor=t.palette.border))
+            value_control = (
+                C.text_button(
+                    "读取失败 · 查看",
+                    lambda e: self.app.open_bib_view("overview", source="home"),
+                    t,
+                    height=t.px(28),
+                )
+                if label == "引用库" and value == "读取失败"
+                else C.text(value, t, role="stat")
+            )
             cells.append(ft.Container(
                 padding=C._pad(t, 14, 0, 14, 0),
                 content=ft.Column(spacing=0, alignment=ft.MainAxisAlignment.CENTER,
                                   horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                                   controls=[
-                                      C.text(value, t, role="stat"),
+                                      value_control,
                                       C.text(label, t, "caption", color=t.palette.text_faint),
                                   ]),
             ))
         right = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
                        controls=[
                            C.status_dot("ok" if engine_ok else "error", t),
-                           C.text("普通初排可离线使用", t, "caption", t.palette.text_muted),
+                           C.text("引擎就绪" if engine_ok else "引擎不可用",
+                                  t, "caption", t.palette.text_muted),
                            C.text_button("打开设置", lambda e: self.app.goto("settings"), t),
                        ])
         return ft.Container(
@@ -3021,7 +3042,7 @@ class IssuePage(BasePage):
 
     def _primary_reason(self, key: str) -> str:
         if key == "refresh":
-            return "请在下方用「编译并刷新页码」先预览再确认"
+            return "请先在下方「预览刷新计划」，再确认编译"
         if not self.field("issue_dir"):
             return "先在上方选择期目录"
         if not self.app.engine_status.ok:
@@ -3045,7 +3066,7 @@ class IssuePage(BasePage):
         # 整期身份，运行结果才不会记到上一期。
         self._ensure_issue_identity()
         if key == "refresh":
-            self.app.toast("请在下方用「编译并刷新页码」先预览再确认")
+            self.app.toast("请先在下方「预览刷新计划」，再确认编译")
             return
         if self.app.running:
             if key == "infocheck":

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 from pathlib import Path
@@ -351,7 +352,9 @@ def test_diagnosis_redacts_secrets_and_writes(tmp_path):
 def test_connection_probe_and_defaults_copy(tmp_path):
     offline = SHELL.connection_probe({"key": ""})
     assert offline["ok"] is False
-    assert "¥0.5" in offline["cost_notice"] and "¥0.5" in offline["confirm"]
+    notice = "将发送一次测试请求，可能产生费用，实际以服务商计费为准。"
+    assert offline["cost_notice"] == notice
+    assert offline["confirm"] == notice + "继续？"
     assert SHELL.connection_probe({"key": "k", "base": "https://api.example/v1",
                                    "model": "m"})["ok"] is True
 
@@ -363,6 +366,43 @@ def test_connection_probe_and_defaults_copy(tmp_path):
     assert store.data["options"]["cleantemp_dry_run"] is True
     assert "toc_text_only" not in store.data["options"]
     assert "cleantemp_dry_run" not in copy["options"]
+
+
+def test_connection_requires_confirmation_before_one_request(monkeypatch):
+    ai = {"key": "test-key", "base": "https://api.example/v1", "model": "m"}
+    page = _Page()
+    page.connection_slot = SimpleNamespace(content=None, update=lambda: None)
+    tasks, requests, buttons, confirmations = [], [], [], []
+    page.page.run_task = lambda *args: tasks.append(args)
+    monkeypatch.setattr(SHELL.AI, "from_store", lambda store: ai)
+
+    def fake_probe(*args):
+        requests.append(args)
+        return True, "已连通（HTTP 200）"
+
+    def primary_button(label, on_click, t, **kwargs):
+        buttons.append(on_click)
+        return SHELL.C.text(label, t)
+
+    monkeypatch.setattr(SHELL, "probe_ai_api", fake_probe)
+    monkeypatch.setattr(SHELL.C, "primary_button", primary_button)
+    monkeypatch.setattr(SHELL.C, "confirm",
+                        lambda *args, **kwargs: confirmations.append(kwargs))
+
+    SHELL.test_connection(page)
+    assert not requests and not tasks and not confirmations
+    buttons[0](None)
+    assert not requests and not tasks
+    assert confirmations[0]["message"] == SHELL.connection_probe(ai)["confirm"]
+    assert confirmations[0]["confirm_label"] == "发送请求"
+    # 取消/关闭第一次确认框不调用回调；再次点击并确认才调度请求。
+    buttons[0](None)
+    assert not requests and not tasks
+    confirmations[1]["on_confirm"]()
+    assert len(tasks) == 1 and not requests
+    task, *args = tasks[0]
+    asyncio.run(task(*args))
+    assert requests == [(ai["base"], ai["key"], ai["model"])]
 
 
 # ── 接线：pages.py 只委托，新模块持有实现 ────────────────────────────────

@@ -9,7 +9,7 @@ c) 自动安装开关默认值（macOS 开 / Windows 关）与 on_change 写
 d) 首页横幅按钮：自动可用且开启 →「立即更新」；否则「查看更新」。
 e) 自动路径：点击 → 确认框 → to_thread 下载/安装 → `update_install` mark → 关窗；
    失败 → 错误框 + 原因 +「打开下载页」。
-f) `probe_ai_api` 的 `urlopen` 收到 `context=...`，异常分支文案不变。
+f) `probe_ai_api` 的 `urlopen` 收到 `context=...`，401/403 提示检查方向并保留状态码。
 g) 自动路径进度框：确认后立即弹模态进度框（ProgressBar + 状态文本）；工作线程里的
    on_progress / on_stage 经 `page.run_task` 调度回事件循环改文案
    （「下载中 N%」→「校验中…」→「安装中…」）；成功/失败都先收起进度框；
@@ -844,18 +844,27 @@ def test_probe_ai_api_passes_tls_context(monkeypatch):
     assert seen[0][1].get("timeout") == 15.0
 
 
-def test_probe_ai_api_http_error_branch_still_returns_auth_message(monkeypatch):
+@pytest.mark.parametrize(("status", "expected"), [
+    (401, "认证失败，请检查 API Key 和接口地址（HTTP 401）"),
+    (403, "请求被拒绝，请检查接口权限和服务商限制（HTTP 403）"),
+    (429, "接口返回 HTTP 429"),
+    (500, "接口返回 HTTP 500"),
+])
+def test_probe_ai_api_http_error_branch_still_returns_auth_message(monkeypatch, status, expected):
     sentinel = ssl.create_default_context()
+    calls = []
 
     def fake_urlopen(request, **kwargs):
+        calls.append(request)
         assert kwargs.get("context") is sentinel
-        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+        raise urllib.error.HTTPError(request.full_url, status, "HTTP error", {}, None)
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(SHELL.tls_context, "default_context", lambda: sentinel)
     ok, message = SHELL.probe_ai_api("https://api.example.com/v1", "sk-test", "m")
     assert ok is False
-    assert message == "已连通但 Key 无效（HTTP 401）"
+    assert message == expected
+    assert len(calls) == 1
 
 
 def test_probe_ai_api_ssl_error_branch_still_returns_message(monkeypatch):

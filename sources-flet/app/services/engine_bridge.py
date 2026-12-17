@@ -692,7 +692,7 @@ def coop_ph1_call(*, source: str, out: str, fulltext: str = "", stage: str = "",
     if size > 0:
         extra.extend(["--coop-slice", str(size)])
     return EngineCall(entry=call.entry, argv=list(call.argv) + extra,
-                      label="协同初排 · 第一段（出任务书）")
+                      label="AI 辅助初排 · 第一段（生成任务书）")
 
 
 def coop_ph2_call(*, source: str, out: str, replies, stage: str = "",
@@ -719,7 +719,7 @@ def coop_ph2_call(*, source: str, out: str, replies, stage: str = "",
     if no_ai_merge:
         extra.append("--no-ai-merge")
     return EngineCall(entry=call.entry, argv=list(call.argv) + extra,
-                      label="协同初排 · 第二段（导入回填 · 文献默认并回）")
+                      label="AI 辅助初排 · 第二段（导入回填 · 文献默认并回）")
 
 
 def ai_verify_call(*, source: str, out: str, ai: dict, no_ai_merge: bool = True,

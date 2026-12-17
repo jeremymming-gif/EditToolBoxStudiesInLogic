@@ -272,7 +272,7 @@ class HelpPage(BasePage):
 
     # ── 快捷键（与外壳实际绑定同源，仍走 settings_shell 的行生成器）─────────
     def _shortcuts(self) -> ft.Column:
-        return self._section("shortcuts", "快捷键", "与外壳实际快捷键一致",
+        return self._section("shortcuts", "快捷键", None,
                              *SHELL.shortcut_rows(self.t))
 
     # ── 文档在哪 ────────────────────────────────────────────────────────

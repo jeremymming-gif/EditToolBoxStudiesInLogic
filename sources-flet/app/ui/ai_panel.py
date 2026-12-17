@@ -20,7 +20,7 @@ from ui import components as C
 
 
 class AiPanel:
-    """「AI 协同初排（两段式）」+「AI 核实（直连 API）」两个入口。"""
+    """「AI 辅助初排（两段式）」+「AI 核实（直连 API）」两个入口。"""
 
     def __init__(self, page) -> None:  # page: SinglePage
         self.page = page
@@ -88,7 +88,7 @@ class AiPanel:
         self._buttons.append(open_settings)
         card = C.card(ft.Column(spacing=t.sp("2"), controls=[
             C.section_title("AI 助手", t, note='默认关闭；勾选后才使用 AI'),
-            C.option_row("AI 协同初排（两段式）",
+            C.option_row("AI 辅助初排（两段式）",
                          '第一段出任务书 → 交给任意 chat 模型 → 回填后导入；不上传',
                          t, icon="SYNC_ALT", checked=self._coop, on_change=self._on_coop),
             self._coop_box,

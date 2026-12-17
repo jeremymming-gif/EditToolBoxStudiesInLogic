@@ -894,8 +894,8 @@ def connection_probe(ai: dict) -> dict:
     return {
         "ok": all(item["ok"] for item in items),
         "items": items,
-        "cost_notice": "真实请求会计费：一次测试约 ≤ ¥0.5；不点不花。",
-        "confirm": "将发送一次真实 API 请求（测试连接），预计花费 ≤ ¥0.5。继续？",
+        "cost_notice": "将发送一次测试请求，可能产生费用，实际以服务商计费为准。",
+        "confirm": "将发送一次测试请求，可能产生费用，实际以服务商计费为准。继续？",
     }
 
 
@@ -913,8 +913,10 @@ def probe_ai_api(base: str, key: str, model: str, timeout: float = 15.0) -> tupl
                 request, timeout=timeout, context=tls_context.default_context()) as response:
             return True, f"已连通（HTTP {response.status}）"
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            return False, f"已连通但 Key 无效（HTTP {exc.code}）"
+        if exc.code == 401:
+            return False, "认证失败，请检查 API Key 和接口地址（HTTP 401）"
+        if exc.code == 403:
+            return False, "请求被拒绝，请检查接口权限和服务商限制（HTTP 403）"
         return False, f"接口返回 HTTP {exc.code}"
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         return False, f"连不上：{exc}"
@@ -929,7 +931,7 @@ def proxy_card(page) -> ft.Control:
         ft.Row(spacing=t.sp("1"), controls=[
             C.secondary_button("测试 AI 连接", lambda e: test_connection(page), t,
                                icon="NETWORK_CHECK"),
-            C.text("先做离线检查；真实请求需二次确认并计费。", t, "caption",
+            C.text("先做离线检查；真实请求需二次确认，可能产生费用。", t, "caption",
                    t.palette.text_faint),
         ]),
         page.connection_slot,

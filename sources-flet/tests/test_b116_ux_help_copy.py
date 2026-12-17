@@ -188,7 +188,23 @@ def test_shortcut_section_stays_sourced_from_shell_rows():
         assert label == item["label"]
         assert keys in texts, keys
         assert label in texts, label
-    assert "与外壳实际快捷键一致" in "\n".join(texts)
+    assert "与外壳实际快捷键一致" not in "\n".join(texts)
+
+
+def test_help_copy_labels_platform_shortcuts_with_macos_first():
+    entries = {name: f"{where}\n{detail}"
+               for name, where, detail in HC.ENTRIES}
+    assert "macOS ⌘1–⌘6；Windows Ctrl+1–Ctrl+6" in entries["整期装配"]
+    assert "macOS ⌘,；Windows Ctrl+," in entries["设置中心"]
+    assert "macOS ⌘K；Windows Ctrl+K" in entries["命令面板"]
+
+    mac_keys = [" ".join(_texts(row)[:1]) for row in SHELL.shortcut_rows(
+        _t(), platform_name="macOS")]
+    windows_keys = [" ".join(_texts(row)[:1]) for row in SHELL.shortcut_rows(
+        _t(), platform_name="Windows")]
+    assert mac_keys[0] == "⌘K" and windows_keys[0] == "Ctrl+K"
+    assert mac_keys[1] == "⌘," and windows_keys[1] == "Ctrl+,"
+    assert mac_keys[7] == "⌘1…6" and windows_keys[7] == "Ctrl+1…6"
 
 
 # ── 4. 目录：最近跳转高亮（不猜滚动位置）─────────────────────────────────
