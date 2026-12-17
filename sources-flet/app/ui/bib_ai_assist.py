@@ -696,6 +696,8 @@ class BibAiAssistView:
         #: （`templates.resolve`），与源/输出目录一起构成 AIW 任务身份；
         #: 只比路径会让改语种后仍复用旧 SLCN-MIX 骨架（2026-11-27 缺陷 b）。
         self._parent_style_identity: tuple[str, str, str] | None = None
+        #: 作者/手动命名值仅以内存快照和哈希参与身份核对；不把原值写入任务记录。
+        self._parent_naming_identity: str | None = None
         self._original_final_dir = ""
         self._original_dialog = None
         self._initial_open_stage = ""
@@ -1367,6 +1369,7 @@ class BibAiAssistView:
         self._clear_task()
         self._parent_paths = None
         self._parent_style_identity = None
+        self._parent_naming_identity = None
         self.work_dir = ""
         if self._r3:
             self._store_set(self._task_store_key(), {})
@@ -1378,12 +1381,16 @@ class BibAiAssistView:
                          and self._parent_paths != self.page.ai_initial_paths())
         style_changed = (self._parent_style_identity is not None
                          and self._parent_style_identity != self._task_style_identity())
-        if paths_changed or style_changed:
+        naming_changed = (self._parent_naming_identity is not None
+                          and self._parent_naming_identity != self._task_naming_identity())
+        if paths_changed or style_changed or naming_changed:
             self._clear_task()
             self._parent_paths = None
             self._parent_style_identity = None
+            self._parent_naming_identity = None
             self.work_dir = ""
             self.notice = ("父页源稿或输出目录已更换，请生成新任务书。" if paths_changed
+                           else "父页命名值已更换，请生成新任务书。" if naming_changed
                            else "父页语种/样式/模板已更换，请生成新任务书。")
 
     def _on_execute(self, key: str):
@@ -2713,6 +2720,24 @@ class BibAiAssistView:
         lang = store.get("form.convert_lang", "") if store is not None else ""
         return (str(lang or ""), "", "")
 
+    def _task_naming_identity(self) -> str | None:
+        """初排命名输入的 SHA-256；作者和手动名本身绝不持久化。
+
+        ``None`` 表示旧宿主没有此钩子，保留旧宿主兼容路径。新宿主返回的两个
+        值按 JSON 数组编码后哈希，避免分隔符歧义，也不把明文写入 store。
+        """
+        if not callable(self._initial_call):
+            return None
+        getter = getattr(self.page, "ai_initial_naming_identity", None)
+        if not callable(getter):
+            return None
+        values = getter()
+        if not isinstance(values, (tuple, list)) or len(values) != 2:
+            raise ValueError("ai_initial_naming_identity 必须返回 (作者, 手动名)")
+        payload = json.dumps([str(value or "") for value in values],
+                             ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
     def _remember_task(self) -> None:
         record = {
             "inputs": self._task_inputs(),
@@ -2721,6 +2746,9 @@ class BibAiAssistView:
         }
         if callable(self._initial_call):
             record["style_identity"] = list(self._task_style_identity())
+            naming_identity = self._task_naming_identity()
+            if naming_identity is not None:
+                record["naming_identity_sha256"] = naming_identity
         self._store_set(self._task_store_key(), record)
 
     async def _run_r3(self, op: str, call, label: str, *, blocked_ok: bool = False,
@@ -2954,6 +2982,7 @@ class BibAiAssistView:
         self._clear_task()
         self._parent_paths = inputs if initial else None
         self._parent_style_identity = self._task_style_identity() if initial else None
+        self._parent_naming_identity = self._task_naming_identity() if initial else None
         self.work_dir = work
         self.phase = "preparing"
         self.running = True
@@ -5144,14 +5173,20 @@ class BibAiAssistView:
             style_ok = (not callable(self._initial_call)
                         or not isinstance(stored, dict)
                         or stored.get("style_identity") == list(style_identity))
+            naming_identity = self._task_naming_identity()
+            naming_ok = (not callable(self._initial_call)
+                         or naming_identity is None
+                         or (isinstance(stored, dict)
+                             and stored.get("naming_identity_sha256") == naming_identity))
             if (isinstance(stored, dict) and not self.task_id and
-                    stored.get("inputs") == self._task_inputs() and style_ok
+                    stored.get("inputs") == self._task_inputs() and style_ok and naming_ok
                     and stored.get("work_dir") and stored.get("task_id")):
                 self.work_dir = str(stored["work_dir"])
                 self.task_id = str(stored["task_id"])
                 if callable(self._initial_call):
                     self._parent_paths = tuple(self._task_inputs())
                     self._parent_style_identity = style_identity
+                    self._parent_naming_identity = naming_identity
                 self._task(self.refresh_status)
             return
         restored = 0

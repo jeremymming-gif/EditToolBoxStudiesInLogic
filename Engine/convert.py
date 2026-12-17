@@ -420,11 +420,10 @@ def main() -> int:
         print(f"  ⚠ 多音字需确认：{h}  如读音不对，请用 --name 显式指定")
 
     out_root = os.path.abspath(args.out)
-    # 同名输出根直接使用，避免套两层。
-    if os.path.basename(out_root) == name:
-        out_dir = out_root
-    else:
-        out_dir = os.path.join(out_root, name)
+    # 同名输出根直接使用，避免套两层。桌面预估与实际交付共用这个路径。
+    out_dir = out_root if os.path.basename(out_root) == name else os.path.join(out_root, name)
+    if args.dry_run and not (_ai_mode.get("ai_mode") or args.coop_taskbook_only or args.coop_replies):
+        receipt.report_plan(args, author, name, out_dir)
     stem = name
     final_dir = out_dir
 

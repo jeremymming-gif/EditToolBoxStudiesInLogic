@@ -135,8 +135,10 @@ def test_advanced_params_visible_outside_metadata_section():
     labels = {_field_label(ctl) for ctl in _walk(root)
               if isinstance(ctl, ft.TextField)}
     labels.discard(None)
-    required = {"卷", "期", "年份", "页码", "收稿日期", "作者", "输出名称", "基金"}
+    required = {"卷", "期", "年份", "页码", "收稿日期", "命名用作者", "输出名称", "基金"}
     assert required <= labels, f"高级参数未直接出现在主流程: 缺 {required - labels}"
+    naming = {_field_label(ctl) for ctl in _walk(page._convert_inputs) if isinstance(ctl, ft.TextField)}
+    assert {"命名用作者", "输出名称"} <= naming
     # 高级参数不在元数据折叠区里；且整页不再有 ExpansionTile（改用 CollapsibleSection）。
     assert not [ctl for ctl in _walk(root) if isinstance(ctl, ft.ExpansionTile)]
     meta_labels = {_field_label(ctl) for ctl in _walk(page._meta_section.body.content)

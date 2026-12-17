@@ -17,6 +17,8 @@ class BasePage:
         self.app = app
         self.page = app.page
         self.fields: dict[str, list] = {}
+        self._picker_keys: set[str] = set()
+        self._picker_seq = 0
         self.root = None
         self._run_stats: dict = {}
 
@@ -45,14 +47,27 @@ class BasePage:
 
     def add_picker(self, label: str, recent_key: str, hint: str, *, kind: str = "file",
                    required: bool = True, show_note: bool = True,
-                   on_change=None) -> ft.Container:
+                   on_change=None, on_picked=None) -> ft.Container:
         ref: list = []
         value = self.app.store.get(f"recent.{recent_key}", "") or ""
 
         def _browse(e) -> None:
-            self.app.browse_field(ref, f"选择{label}", kind, recent_key)
+            self._picker_seq += 1
+            seq = self._picker_seq
+            paths = {key: self.field(key) for key in self._picker_keys}
+
+            def _current() -> bool:
+                # 代次挡住改回原值/重复浏览，路径对照挡住未触发 change 的回填。
+                return (seq == self._picker_seq and not self.app.running
+                        and self.fields.get(recent_key) is ref
+                        and all(self.field(key) == value for key, value in paths.items()))
+
+            kwargs = {} if on_picked is None else dict(on_result=on_picked,
+                                                       result_guard=_current)
+            self.app.browse_field(ref, f"选择{label}", kind, recent_key, **kwargs)
 
         def _changed(e) -> None:
+            self._picker_seq += 1
             self.app.store.set_recent(recent_key, e.control.value.strip())
             self.mark("path_change", field=recent_key, value=e.control.value)
             if on_change is not None:
@@ -64,6 +79,7 @@ class BasePage:
             show_note=show_note, field_ref=ref,
         )
         self.fields[recent_key] = ref
+        self._picker_keys.add(recent_key)
         return control
 
     # ── 表单小工具 ─────────────────────────────────────────────────────
@@ -88,6 +104,8 @@ class BasePage:
     def set_field(self, recent_key: str, value: str) -> None:
         ref = self.fields.get(recent_key)
         if ref:
+            if recent_key in self._picker_keys and ref[0].value != value:
+                self._picker_seq += 1
             ref[0].value = value
             C.sync_clearable(ref[0])     # m03131：程序化回填后同步框内 ✕
             try:

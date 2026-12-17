@@ -45,6 +45,7 @@ from ui import settings_shell as SHELL
 from ui import settings_dispatch as SETTINGS_DISPATCH
 from ui import task_feedback as TF
 from ui.base_page import BasePage
+from ui.single_naming import NAMING_KEYS, SingleNaming
 from ui.tokens import BREAK, SIDEBAR_W, ZOOM_MIN
 from ui.help_page import HelpPage
 from ui.ia_map import (ISSUE_VIEWS, issue_view_of, issue_view_steps,
@@ -903,6 +904,9 @@ class _SingleAiHost:
     def ai_initial_paths(self) -> tuple[str, str]:
         return self._single.field("single_source"), self._single.field("single_out")
 
+    def ai_initial_naming_identity(self) -> tuple[str, str]:
+        return self._single.field("convert_author"), self._single.field("convert_name")
+
     def ai_initial_style_identity(self) -> tuple[str, str, str]:
         """初排 AIW 任务的语种/样式/骨架身份。
 
@@ -988,7 +992,7 @@ class _SingleAiHost:
             browse(ref, title, kind, key, store_prefix, on_result=on_result)
 
 
-class SinglePage(BasePage):
+class SinglePage(SingleNaming, BasePage):
     key = "single"
 
     FLOWS = {
@@ -1002,6 +1006,7 @@ class SinglePage(BasePage):
     def __init__(self, app) -> None:
         super().__init__(app)
         saved_flow = app.store.get("single_flow", "convert")
+        self._init_naming()
         self.flow_key = saved_flow if saved_flow in self.FLOWS else "convert"
         self._flow_box = ft.Column(spacing=12)
         self._log = None
@@ -1095,6 +1100,7 @@ class SinglePage(BasePage):
         self._single_scroll_mode = self._single_scroll_body.scroll
         self._single_inner_host = self._single_scroll_body.controls[0]
         self._single_inner = self._single_inner_host.content
+        self._refresh_naming(schedule=False)
         self.refresh_running()
         return body
 
@@ -1191,9 +1197,12 @@ class SinglePage(BasePage):
         self._convert_inputs = ft.Column(spacing=t.sp("2"), controls=[
             C.section_label("源稿与输出", t), C.hairline(t),
             self.add_picker("源稿件", "single_source",
-                            "作者来稿 .tex / .docx", kind="file"),
+                            "作者来稿 .tex / .docx", kind="file",
+                            on_change=self._refresh_naming, on_picked=self._picked_path),
             self.add_picker("输出根目录", "single_out",
-                            "通常选择期目录，稿件按输出名称分文件夹保存", kind="dir", show_note=False),
+                            "通常选择期目录，稿件按输出名称分文件夹保存", kind="dir", show_note=False,
+                            on_change=self._refresh_naming, on_picked=self._picked_path),
+            self._build_naming(),
         ])
         self._convert_inputs.controls.append(C.text(
             "将归档源稿所在文件夹。请用只含本稿材料的文件夹；重跑可能更新已有产物。",
@@ -1211,11 +1220,9 @@ class SinglePage(BasePage):
         self._convert_supplement = C.CollapsibleSection(
             t, title="稿件信息、附件与元数据（可选）",
             expanded=any(self.app.store.get(f"form.{key}", "")
-                         for key in (*_ADVANCED_TEXT_KEYS, *_ADVANCED_SELECT_KEYS))
+                         for key in (*_ADVANCED_TEXT_KEYS, *_ADVANCED_SELECT_KEYS) if key not in NAMING_KEYS)
                      or self._meta_panel.form.has_any_value(),
             content=ft.Column(spacing=t.sp("2"), controls=[
-                C.text("输出名称用于文件夹与文件名。请用字母开头，只含字母、数字、下划线。", t, "caption",
-                       color=t.palette.text_muted),
                 self._advanced_title(), C.hairline(t), advanced, metadata.root,
             ]),
         )
@@ -1258,6 +1265,8 @@ class SinglePage(BasePage):
                 tooltip=hint,
             )
             check._convert_option_key = key
+            if key == "convert_force":
+                self._force_check = check
             checks.append(check)
         return ft.Row(spacing=self.t.sp("2"), wrap=True, controls=checks)
 
@@ -1299,7 +1308,7 @@ class SinglePage(BasePage):
                 ]
             else:
                 self._convert_root.controls = [
-                    context, self._convert_parameters.root, self._ai_workflow_section(),
+                    context, self._ai_name_status, self._convert_parameters.root, self._ai_workflow_section(),
                 ]
         self._sync_ai_workspace_chrome()
 
@@ -1514,6 +1523,8 @@ class SinglePage(BasePage):
         def _changed(e) -> None:
             value = (e.control.value or "").strip()
             self.app.store.set(f"form.{key}", value)
+            if key in NAMING_KEYS:
+                self._refresh_naming()
             if validator is None:
                 return
             error = validator(value)
@@ -1568,6 +1579,9 @@ class SinglePage(BasePage):
             self._reset_adv_value(key)
         self._reset_lang_value()
         self._reset_editor_value()
+        if self._meta_panel:
+            self._meta_panel.invalidate_preview()
+        self._refresh_naming()
         self.app.mark("advanced_params_cleared",
                       count=len(_ADVANCED_TEXT_KEYS) + len(_ADVANCED_SELECT_KEYS))
         self.app.toast("已清空高级参数（处理选项与元数据未动）")
@@ -1586,8 +1600,9 @@ class SinglePage(BasePage):
             self.app.store.set(f"form.{key}", value)
 
         def _browse(e) -> None:
+            seq = self._source_seq
             self.app.browse_field(self.fields[key], f"选择{label}", kind, key,
-                                  store_prefix="form")
+                                  store_prefix="form", result_guard=lambda: seq == self._source_seq and not self.app.running)
 
         field = C.floating_field(
             t, f"{label}（可空）",
@@ -1617,8 +1632,6 @@ class SinglePage(BasePage):
                 "convert_pages", "页码", "如 137-152", input_filter=_PAGES_FILTER, validator=_valid_pages)),
         ]
         cells_info = [
-            ft.Container(expand=True, content=self._adv_input("convert_author", "作者", "如 周礼全")),
-            ft.Container(expand=True, content=self._adv_input("convert_name", "输出名称", "如 Lei_Li（字母开头）")),
             ft.Container(expand=True, content=self._adv_input(
                 "convert_received", "收稿日期", "如 2025-09-19",
                 input_filter=_DATE_FILTER, validator=_valid_date)),
@@ -1672,13 +1685,15 @@ class SinglePage(BasePage):
 
     def _on_lang_select(self, key: str, label: str) -> None:
         self.app.store.set("form.convert_lang", key)
+        if self._meta_panel:
+            self._meta_panel.invalidate_preview()
         self.app.mark("lang_select", value=key)
 
-    def _reset_lang_value(self) -> None:
-        self.app.store.set("form.convert_lang", "")
+    def _reset_lang_value(self, value="") -> None:
+        self.app.store.set("form.convert_lang", value)
         box = getattr(self, "_lang_box", None)
         if box is not None and getattr(box, "_value_text", None) is not None:
-            box._value_text.value = "自动判断"
+            box._value_text.value = {"zh": "中文（SLCN-MIX.sty）", "en": "英文（SLEN.sty）"}.get(value, "自动判断")
             sync = getattr(box, "_sync_reset", None)
             if sync is not None:
                 sync()
@@ -1688,6 +1703,8 @@ class SinglePage(BasePage):
                 pass
 
     def _reset_lang(self, e=None) -> None:
+        if self._meta_panel:
+            self._meta_panel.invalidate_preview()
         self.app.store.set("form.convert_lang", "")
         self.app.mark("advanced_field_reset", field="convert_lang")
 
@@ -1721,9 +1738,9 @@ class SinglePage(BasePage):
         self._set_editor_box_text(current or "未指定")
         self._safe_update(box)
 
-    def _reset_editor_value(self) -> None:
-        self.app.store.set("form.convert_editor", "")
-        self._set_editor_box_text("未指定")
+    def _reset_editor_value(self, value="") -> None:
+        self.app.store.set("form.convert_editor", value)
+        self._set_editor_box_text(value or "未指定")
 
     def _reset_editor(self, e=None) -> None:
         self.app.store.set("form.convert_editor", "")
@@ -2011,6 +2028,11 @@ class SinglePage(BasePage):
         if self.app.begin_run(call) is False:
             self.mark("run_rejected", entry="single_run", reason="running")
             return
+        if preview_path and self._meta_panel:
+            invalidate = getattr(self._meta_panel, 'invalidate_preview', None)
+            if callable(invalidate):
+                invalidate()
+        self._refresh_naming()
         self._sync_artifact_actions("")
         self._plain_compile_failed = False
         self._sync_plain_compile_fix()
@@ -2068,13 +2090,15 @@ class SinglePage(BasePage):
         self._plain_compile_failed = result.failed_compile
         self._sync_plain_compile_fix()
         self._cleanup_meta_temp()
-        if result.needs_name:
-            self._convert_supplement.set_expanded(True)
+        if result.needs_name and not self._name_editor.visible:
+            self._toggle_naming()
         self._safe_update(page)
         if getattr(self.app, "current_page_key", None) == self.key and not self._aiw_open:
             try:
                 if result.needs_name:
                     await self.fields["convert_name"][0].focus()
+                elif preview_path and result.level == 'info':
+                    await self._single_scroll_body.scroll_to(scroll_key=ft.ScrollKey('convert-meta-preview'), duration=180)
                 else:
                     await self._single_scroll_body.scroll_to(offset=0)
             except (RuntimeError, TimeoutError, AssertionError):
@@ -2126,6 +2150,8 @@ class SinglePage(BasePage):
             return False
         if self._meta_panel is not None:
             self._meta_panel.show_preview(payload)
+            self._convert_supplement.set_expanded(True)
+            self._meta_section.set_expanded(True)
         return True
 
     def _cleanup_meta_temp(self) -> None:
@@ -2150,6 +2176,12 @@ class SinglePage(BasePage):
     # ── 运行态刷新（由 App 调） ─────────────────────────────────────────
     def refresh_running(self) -> None:
         running = self.app.running
+        if self._convert_form is not None:
+            for block in (self._convert_inputs, self._convert_common_options,
+                          self._convert_more_output.root, self._convert_supplement.root):
+                if bool(block.disabled) != running:
+                    block.disabled = running
+                    self._safe_update(block)
         if self._run_btn is not None:
             self._run_btn.disabled = running or not self.app.engine_status.ok
         if self._stop_btn is not None:

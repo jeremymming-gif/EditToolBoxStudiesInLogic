@@ -18,12 +18,20 @@ def print_pdf_summary(path, pages, page_count):
             print(f"   PDF 共 {n_pages} 页 → 补 --pages <首页>-<末页> 可自动填好页眉与页数")
 
 
-def report(stage, *, result=None, directory='', pdf='', compiled=False, repaired=False, bibdb=None):
+def report_plan(args, author, name, directory):
+    """只读预演中已确定的命名。此时尚未检查目标目录，不能承诺可写。"""
+    origin = 'name' if args.name else 'author' if args.author else 'source'
+    report('plan', plan=dict(author=author, name=name, origin=origin, directory=directory))
+
+
+def report(stage, *, result=None, directory='', pdf='', compiled=False, repaired=False, bibdb=None, plan=None):
     """仅 stderr。回执缺失时外壳仍可展示日志，不改变 CLI 完成状态。"""
     token = os.environ.get('SLCN_CONVERT_RECEIPT', '')
     if not re.fullmatch('[0-9a-f]{32}', token):
         return
     payload = {'stage': stage}
+    if plan is not None:
+        payload.update(plan)
     try:
         if result is not None:
             payload.update(

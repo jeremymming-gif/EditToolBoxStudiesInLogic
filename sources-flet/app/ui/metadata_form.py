@@ -315,14 +315,16 @@ def preview_view(payload) -> dict:
         if not isinstance(row, dict):
             continue
         rows.append({
-            "label": str(row.get("label") or row.get("field") or ""),
+            "label": ("第一作者中文姓名" if row.get("field") == "author_cn"
+                      else str(row.get("label") or row.get("field") or "")),
             "value": str(row.get("value") or ""),
             "source": str(row.get("source") or ""),
             "status": str(row.get("status") or ""),
             "note": str(row.get("note") or ""),
         })
     conflicts = [r for r in rows if r["status"].startswith("冲突")]
-    unrecognized = [str(x) for x in payload.get("unrecognized") or [] if str(x).strip()]
+    unrecognized = [str(x) for x in (payload.get("unrecognized") or payload.get("unidentified") or [])
+                    if str(x).strip()]
     hints = [str(x) for x in (payload.get("warnings") or payload.get("hints") or [])
              if str(x).strip()]
     return {"ok": True, "message": "", "hint": preview_hint(payload), "rows": rows,
@@ -373,7 +375,7 @@ class MetadataPanel:
         t = self.page.t
         self._summary = C.text("", t, "caption", t.palette.text_faint)
         self._body = ft.Column(spacing=t.sp("1"), controls=[])
-        self._preview_box = ft.Column(spacing=t.sp("1"), controls=[])
+        self._preview_box = ft.Column(key=ft.ScrollKey('convert-meta-preview'), spacing=t.sp("1"), controls=[])
         self._render_body()
         self._render_preview()
         head = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -534,6 +536,7 @@ class MetadataPanel:
 
     # ── 事件 ────────────────────────────────────────────────────────────
     def _after_change(self, rerender: bool = False) -> None:
+        self.invalidate_preview()
         self._save()
         if rerender:
             self._render_body()
@@ -595,6 +598,20 @@ class MetadataPanel:
             return "", ""
         path = self.form.write_temp(self.page.field("single_source") or "metadata")
         return path, self.form.json_string()
+
+    def invalidate_preview(self) -> None:
+        if self._payload is not None:
+            self._payload = None
+            self._render_preview()
+            self.page._safe_update(self._preview_box)
+
+    def replace_draft(self, state) -> None:
+        self.form.load(state)
+        self._save()
+        self.invalidate_preview()
+        self._render_body()
+        self._refresh_summary()
+        self.page._safe_update(self._body, self._summary)
 
     def show_preview(self, payload) -> None:
         self._payload = payload

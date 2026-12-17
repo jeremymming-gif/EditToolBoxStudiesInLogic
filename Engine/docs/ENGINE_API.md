@@ -204,6 +204,10 @@ CLI 全兼容；「文献回读校验」页（第 62 批页顶标题「回读/�
 
 **桌面普通初排回执（可选）**：外壳为每次普通转换单独设置 `SLCN_CONVERT_RECEIPT`（32 位随机十六进制串），引擎向 stderr 写一行 `SLCN-CONVERT/<串> <JSON>`。`stage` 为 `name`（命名失败）、`generated`（退出 0）或 `compile_failed`（已转换、编译失败、退出 2）。后两者含 `directory`、`tex`、`pdf`（只含本轮成功编译的正文，否则空串）、`compiled`（请求编译）、`repaired`、`unrecognized`、`warnings`、`fixes`（规则命中数）、`applied`（引用库回填数或 null）。取消、没有有效回执或路径不符时不得凭目录中旧 PDF 或退出码推断本轮编译结果。默认 CLI 输出及退出码不变。
 
+桌面命名预估沿用上述随机标记，单独运行普通 `--dry-run`，只传源稿、输出根和非空的命名参数。引擎确定目录后返回 `stage=plan`、`author`（从源稿识别的第一作者）、`name`、`origin`（`name`、`author` 或 `source`）和 `directory`。该回执在目标目录检查之前发出：`stage=plan` 配退出码 0 表示本次预演通过；配退出码 2 则表示命名路径已确定、但后续检查未通过（例如目标目录含非本工具文件）。后者仍可显示计划路径，但外壳须以警告提示用「预演转换」核查，不得据此认定可以安全写入。命名信息缺失或无效时返回 `stage=name` 并退出 2，外壳提示补填或更正命名。预估不得作为产物凭据，也不改变正常转换的命名优先级。
+
+桌面 AI 辅助初排任务身份包含命名输入：宿主提供 `(命名用作者, 输出名称)`，外壳将其 JSON 数组的 SHA-256 存为 `naming_identity_sha256`。任一值变化均使当前任务失效，需重新准备；支持该钩子的新宿主不直接恢复缺少指纹的旧任务记录。原值不写入该身份记录；旧宿主未提供钩子时保留原兼容路径。
+
 **biber 排序 locale 守卫（B-377 R02，判据在 `slcn/sortlocale.py`）**：`--compile` 的第 2 步仍是
 `biber -l=zh_pinyin`（`compileall.py` 共用同一个 `compile_pdf`）。判定逻辑外提为独立模块
 `slcn/sortlocale.py`（`blg_locale_verdict()` 五态判定 + `guard_after_biber()` 删 PDF/返回错误文案；

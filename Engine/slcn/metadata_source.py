@@ -291,6 +291,18 @@ def body_fields_word(doc) -> dict:
             "keywords_cn": doc.keywords_cn, "keywords_en": doc.keywords_en}
 
 
+def _body_fields_texfront(text: str, lang: str) -> dict:
+    """标准 article 前言映射到与转换相同的语种字段（只供预览补空）。"""
+    from . import texfront
+
+    parsed = texfront.parse_tex_frontmatter(text)
+    if parsed is None:
+        return {}
+    canon_map = _MACRO_CANON["en" if lang == "en" else "zh"]
+    return {canon_map[slot]: value for slot, value in parsed.template_values().items()
+            if slot in canon_map and value}
+
+
 def form_fields(structured: dict | None) -> dict:
     """`--metadata-json` 结构 → 规范化字段（作者只取第一作者；空值不覆盖）。"""
     if not structured:
@@ -335,17 +347,37 @@ def preview(source: str, paths, *, form: dict | None = None, lang: str | None = 
             channel: str | None = None) -> dict:
     """dry-run 预览：**只读**，返回可渲染行结构；生效值与产物同一套判据（只补空）。"""
     ext = os.path.splitext(source)[1].lower()
+    channel = channel or ("word" if ext in _WORD_EXT else "latex")
+    paths, warnings = [p for p in (paths or []) if p], []
+    tex_source = source if ext == ".tex" else None
+    if channel == "latex" and tex_source:
+        if paths:
+            # 与 convert.py/build_latex 一致：显式元数据替代源稿元数据，
+            # 多份源只按既有先到先得规则合并，不能再混入正文前言。
+            tex_source = (paths[0] if len(paths) == 1
+                          and os.path.splitext(paths[0])[1].lower() == ".tex" else None)
+        else:
+            try:
+                with open(source, encoding="utf-8", errors="replace") as f:
+                    source_macros = latex.parse_macros(f.read())
+            except OSError:
+                source_macros = {}
+            # 自动发现仅补没有模板元数据的正文片段；已有 my* 的预览不因
+            # 邻近的另一份模板稿改源。此类多模板目录需显式 --metadata 消歧。
+            if not any(name.startswith("my") for name in source_macros):
+                plan = sources.discover_latex_sources(source)
+                warnings.extend(plan.warnings)
+                if plan.metadata is not None:
+                    tex_source = plan.metadata.path
     if not lang:
         # 未指定语种时预览须与实际转换（convert.py）走同一 detect_lang 判据，
         # 不能写死 "zh"（否则英文稿在 GUI 元数据预览里被误显示成中文稿）。
         # 局部 import 避免与 convert_metadata 顶层循环；探测失败回退 "zh"。
         from .convert_metadata import detect_lang
         try:
-            lang, _why = detect_lang(source)
+            lang, _why = detect_lang(source, tex_source if channel == "latex" else None)
         except Exception:  # noqa: BLE001 预览不因语种探测失败而中断
             lang = "zh"
-    channel = channel or ("word" if ext in _WORD_EXT else "latex")
-    paths, warnings = [p for p in (paths or []) if p], []
     results = [extract(p, lang=lang) for p in paths]
     if channel == "word":  # Word 通道只认 .docx（与产物通道同一口径）
         keep = [os.path.splitext(p)[1].lower() in _WORD_EXT for p in paths]
@@ -376,16 +408,27 @@ def preview(source: str, paths, *, form: dict | None = None, lang: str | None = 
             body = body_fields_word(parse_docx(source))
         except Exception as e:  # 预览不因正文解析失败而中断（产物通道会报错）
             warnings.append(f"正文解析失败（预览仍继续）：{e}")
-    elif ext == ".tex":
+    elif tex_source:
         try:
-            with open(source, encoding="utf-8", errors="replace") as f:
+            with open(tex_source, encoding="utf-8", errors="replace") as f:
                 _tex_text = f.read()
         except OSError:
             _tex_text = ""
         for _name, _macro in latex.parse_macros(_tex_text).items():
             _canon = _MACRO_CANON[lang].get(_name)
-            if _canon and _macro.value.strip():
+            if _canon and _macro.value.strip() not in ("", "null"):
                 body.setdefault(_canon, _macro.value.strip())
+        # 普通 article 和正式转换共用前言解析器。已有模板元数据时不混入第二套署名。
+        if not body:
+            try:
+                body.update(_body_fields_texfront(_tex_text, lang))
+            except Exception as exc:  # 与正式转换一致，仍展示可用的补充信息及表单
+                warnings.append(f"标准 LaTeX 前言解析异常（已忽略）：{exc}")
+        if paths or os.path.abspath(tex_source) != os.path.abspath(source):
+            label = "显式元数据源" if paths else "自动前言源"
+            results = [Extracted(path=tex_source, fields=body,
+                                 label=f"{label}：{os.path.basename(tex_source)}")]
+            body = {}
     m = merge(body, results, form_fields(form))
     conflicts = [f"{r['label']}：{r['source']}「{r['value']}」未采用"
                  f"（已有 {r['kept_source']}「{r['kept']}」）" for r in m.rejected]
