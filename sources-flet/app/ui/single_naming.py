@@ -20,16 +20,27 @@ def _identity(value):
     return os.path.normcase(os.path.abspath(path)) if path else ''
 
 
+def _complete_source(value):
+    """只判断路径是否已写到支持的文件后缀，不要求文件存在。"""
+    path = str(value or '').strip()
+    return not path.endswith(('/', '\\')) and Path(path).suffix.lower() in ('.tex', '.docx')
+
+
 class SingleNaming:
     def _init_naming(self):
         self._naming_seq = 0
         self._source_seq = 0
         self._previous_draft = None
+        self._unbound_article_draft = None  # 仅本次无源稿时主动选择的类型/书目，不代表旧设置
         self._estimate_lock = asyncio.Lock()
         store = self.app.store
-        self._draft_source = _identity(store.get('form.convert_source', store.get('recent.single_source', '')))
+        source = store.get('form.convert_source', store.get('recent.single_source', ''))
+        self._draft_source = _identity(source) if _complete_source(source) else ''
+        self._source_input = self._draft_source
         self._unbound_legacy = not self._draft_source and any(
-            store.get('form.' + k) for k in (*_DRAFT_KEYS, 'convert_lang', 'convert_editor', 'metadata_draft'))
+            store.get('form.' + k) for k in (*_DRAFT_KEYS, 'convert_lang', 'convert_editor',
+                                            'metadata_draft', 'convert_review_book_title'))
+        self._unbound_legacy |= not self._draft_source and self._article_type() != 'original'
 
     def _build_naming(self):
         t = self.t
@@ -79,16 +90,32 @@ class SingleNaming:
 
     def _switch_draft(self, source):
         key = _identity(source)
-        old = self._draft_source
-        if key == old:
+        if key == self._source_input:
             return
+        self._source_input = key
         self._source_seq += 1
-        self._draft_source = key
+        old = self._draft_source
         store = self.app.store
-        store.set('form.convert_source', key)
         panel = self._meta_panel
+        panel.invalidate_preview()
+        self._review_book_source = ''
+        self._review_book_field.value = self._review_book_override()
+        C.sync_clearable(self._review_book_field)
+        self._sync_article_fields()
+        self._result.reset()
+        self._sync_artifact_actions('')
+        self._plain_compile_failed = False
+        self._sync_plain_compile_fix()
+        if key == old or (not old and key and not _complete_source(source)):
+            # 首次绑定前的 /、/t 等只是正在编辑的路径；使旧预览失效，
+            # 但不消耗主动选择、不切换草稿，也不把输入片段写成稿件归属。
+            return
+        self._draft_source = key
+        store.set('form.convert_source', key)
         previous = self._previous_draft
         restoring = previous and key == previous[0]
+        article_choice = self._unbound_article_draft if not old and key else None
+        self._unbound_article_draft = None
         if not old and not restoring and not self._unbound_legacy:
             return  # 在首次选择源稿之前也可以填写本稿信息
         # 无来源的旧设置只在清空路径时恢复，不能随下一次选稿自动带入。
@@ -96,10 +123,12 @@ class SingleNaming:
         values = {k: self.field(k) for k in _DRAFT_KEYS}
         lang = store.get('form.convert_lang', '')
         editor = store.get('form.convert_editor', '')
-        has_data = any(values.values()) or lang or editor or panel.form.has_any_value()
+        article = dict(article_type=self._article_type(), review_book_title=self._review_book_override())
+        has_data = (any(values.values()) or lang or editor or panel.form.has_any_value()
+                    or article['article_type'] != 'original' or article['review_book_title'])
         if has_data:
             # 仅保留上一份非空草稿，改路径时删错一个字符再改回仍可恢复。
-            self._previous_draft = (old, values, lang, editor, panel.form.state())
+            self._previous_draft = (old, values, lang, editor, panel.form.state(), article)
         elif restoring:
             self._previous_draft = None
         if has_data or restoring:
@@ -111,6 +140,7 @@ class SingleNaming:
             self._reset_lang_value(previous[2] if restoring else '')
             self._reset_editor_value(previous[3] if restoring else '')
             panel.replace_draft(previous[4] if restoring else {})
+            self._replace_article_draft(previous[5] if restoring else article_choice)
             if restoring:
                 self.app.toast('已恢复这篇稿件的填写内容' if key else '已恢复未绑定源稿的旧草稿')
             elif old:
@@ -123,13 +153,10 @@ class SingleNaming:
             store.set('options.convert_force', False)
             self._force_check.value = False
             self._safe_update(self._force_check)
-        self._result.reset()
-        self._sync_artifact_actions('')
-        self._plain_compile_failed = False
-        self._sync_plain_compile_fix()
 
     def _naming_inputs(self):
-        return tuple(self.field(k) for k in ('single_source', 'single_out', *NAMING_KEYS))
+        return (*tuple(self.field(k) for k in ('single_source', 'single_out', *NAMING_KEYS)),
+                self._article_type())
 
     def _display_naming(self, title, detail='', warn=False):
         self._name_status.value = self._ai_name_status.value = title
@@ -145,7 +172,7 @@ class SingleNaming:
         self._naming_seq += 1
         self._switch_draft(self.field('single_source'))
         snapshot = self._naming_inputs()
-        source, out, author, name = snapshot
+        source, out, author, name, article_type = snapshot
         self._name_reset.visible = bool(name or author)
         mode = f'手动指定 · {name}' if name else f'命名用作者 · {author}' if author else '按第一作者自动命名'
         if not (source and out and schedule):

@@ -301,6 +301,8 @@ def main() -> int:
         from slcn import metadata_source as _msrc_prev
         _prev = _msrc_prev.preview(
             source, _meta_paths, form=structured_meta, lang=args.lang,
+            article_type=args.article_type, review_book_title=args.review_book_title,
+            overrides=collect_overrides(args),
             channel="latex" if os.path.splitext(source)[1].lower() not in WORD_EXT
             else "word")
         _pout = os.path.abspath(args.metadata_preview_out)
@@ -328,7 +330,8 @@ def main() -> int:
             try:
                 _meta_lang = args.lang or detect_lang(source, None)[0]
                 metadata, _meta_fields, _meta_warns = _msrc_many.compose_latex(
-                    _meta_paths, lang=_meta_lang)
+                    _meta_paths, lang=_meta_lang,
+                    **({"article_type": args.article_type} if args.article_type is not None else {}))
             except Exception as e:  # noqa: BLE001
                 die(f"元数据/补充信息合并失败：{type(e).__name__}: {e}")
             _meta_word_tmp = metadata
@@ -402,7 +405,14 @@ def main() -> int:
     print(f"模板      {T.describe(sel)}")
 
     # ④ 输出名（强制：拿不到就问用户，不猜）
-    author, author_why = author_from_source(source, metadata)
+    if args.article_type == "bookreview":
+        from slcn import article_type as _article
+        _review = _article.inspect_review(source, [metadata] if metadata else [],
+                                         book_title=args.review_book_title, lang=lang)
+        author = _review.author
+        author_why = "可靠的源稿书评人署名"
+    else:
+        author, author_why = author_from_source(source, metadata)
     try:
         name, name_why = N.resolve_output_name(
             explicit_name=args.name,
@@ -412,12 +422,24 @@ def main() -> int:
         )
     except N.AuthorNameError as e:
         receipt.report("name")
+        if args.article_type == "bookreview":
+            die("未识别可靠的源稿书评人，无法自动命名；请填写输出文件夹名（命令行 --name），"
+                "或指定命名用姓名（--author）。署名信息请在“预览元数据”中核对、补填。")
         die(str(e))
     print(f"第一作者  {author or '（未从源读到）'}  ← {author_why or '用户指定'}")
     print(f"输出名    {name}  ← {name_why}")
 
     for h in N.homographs(author or args.author or ""):
         print(f"  ⚠ 多音字需确认：{h}  如读音不对，请用 --name 显式指定")
+
+    if args.article_type == "bookreview" and not args.dry_run:
+        try:
+            _article.require_book(_review)
+            _review.author = (_article.manual_author(structured_meta, collect_overrides(args),
+                                                     lang=lang) or _review.author)
+            _article.require_author(_review)
+        except ValueError as exc:
+            die(str(exc))
 
     out_root = os.path.abspath(args.out)
     # 同名输出根直接使用，避免套两层。桌面预估与实际交付共用这个路径。
@@ -531,6 +553,8 @@ def main() -> int:
                 source, out_dir, basename=stem, lang=lang,
                 sty=sel.sty, skeleton=sel.skeleton, verbose=True,
                 quote_threshold=args.quote_threshold, meta=meta,
+                **({"article_type": args.article_type, "review_book_title": args.review_book_title}
+                   if args.article_type is not None else {}),
                 # 第 76 条：英文元数据第二源（同目录的「英文摘要」docx）。
                 # None = 不接第二源 = 与从前逐字节相同。
                 metadata_path=en_meta,
@@ -562,6 +586,8 @@ def main() -> int:
                 bib_path=_bib_path,
                 basename=stem, lang=lang,
                 sty=sel.sty, skeleton=sel.skeleton, verbose=True, meta=meta,
+                **({"article_type": args.article_type, "review_book_title": args.review_book_title}
+                   if args.article_type is not None else {}),
                 **overrides_kwargs(build_latex, overrides),
                 **structured_kwargs(build_latex, structured_meta),
                 compile_requested=bool(args.compile),  # P02R R02：LaTeX 通道同一判据

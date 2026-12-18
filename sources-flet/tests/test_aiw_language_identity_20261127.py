@@ -230,5 +230,87 @@ def test_library_task_identity_and_store_shape_unchanged():
     }
 
 
+@pytest.mark.parametrize('kind,book,resumes', [
+    ('original', '', True), ('interview', '', False), ('bookreview', '', False),
+    ('bookreview', 'Example citation', False),
+])
+def test_legacy_task_article_identity_only_blocks_nondefault_inputs(kind, book, resumes):
+    host = _Host('/tmp/slcn-b404/source.tex', '/tmp/slcn-b404/out')
+    host.ai_initial_article_identity = lambda: (kind, book)
+    _seed(host)
+    view = A.BibAiAssistView(host, purpose='initial')
+    view.activate()
+    assert bool(view.task_id) is resumes
+    assert bool(host.tasks) is resumes
+
+
+@pytest.mark.parametrize('change', ['type', 'book', 'same'])
+def test_article_identity_controls_live_task_and_resume_without_plaintext(change):
+    host = _Host('/tmp/slcn-b404/source.tex', '/tmp/slcn-b404/out')
+    article = ['bookreview', 'Synthetic private citation\nPress, 2026.']
+    host.ai_initial_article_identity = lambda: tuple(article)
+    view = A.BibAiAssistView(host, purpose='initial')
+    view._parent_paths = host.ai_initial_paths()
+    view._parent_style_identity = view._task_style_identity()
+    view._parent_naming_identity = view._task_naming_identity()
+    view._parent_article_identity = view._task_article_identity()
+    view.task_id, view.work_dir = 'AIW-BOOK', '/tmp/slcn-b404/work'
+    view._remember_task()
+    record = host.store.get('bib_ai.active_initial').copy()
+    assert 'article_identity_sha256' in record
+    assert article[1] not in json.dumps(record)
+    if change == 'type':
+        article[:] = ['interview', '']
+    elif change == 'book':
+        article[1] = 'Different citation'
+    fresh = A.BibAiAssistView(host, purpose='initial')
+    fresh.activate()
+    assert bool(fresh.task_id) is (change == 'same')
+    view._check_parent_task()
+    assert bool(view.task_id) is (change == 'same')
+    if change != 'same':
+        assert not view.work_dir
+        assert '所评书籍信息已更换' in view.notice
+        assert host.store.get('bib_ai.active_initial') == {}
+
+
+def test_real_initial_host_book_edit_invalidates_prepared_task():
+    from test_b402_single_naming import build, edit_book
+    from ui.pages import _SingleAiHost
+
+    page = build(convert_article_type='bookreview')
+    view = A.BibAiAssistView(_SingleAiHost(page), purpose='initial')
+    page._aiw_view = view
+    view._parent_article_identity = view._task_article_identity()
+    view.task_id, view.work_dir = 'AIW-BOOK', '/tmp/slcn-b404/work'
+    view._remember_task()
+    edit_book(page, 'Example, Complete citation. Press, 2026.')
+    assert not view.task_id and not view.work_dir
+    assert page.app.store.get('bib_ai.active_initial') == {}
+
+
+def test_ai_book_logs_are_redacted_without_rewriting_task_paths(monkeypatch):
+    import asyncio
+    from services.engine_bridge import EngineCall
+
+    host = _Host('/tmp/slcn-b404/source.tex', '/tmp/slcn-b404/out')
+    view = A.BibAiAssistView(host, purpose='initial')
+    call = EngineCall('convert.py', ['--review-book-title', 'stage'])
+    call.explicit_api_only = True
+
+    async def run(call, *, on_line, **kwargs):
+        on_line('work_dir=/tmp/slcn-b404/stage')
+        on_line('Synthetic diagnostic: stage')
+        return 0
+
+    monkeypatch.setattr(view, '_fn', lambda name: run if name == 'run_call' else None)
+    assert asyncio.run(view._run(call)) == 0
+    assert A.parse_status(view.log)['work_dir'] == '/tmp/slcn-b404/stage'
+    assert 'stage' not in view._display_log_text()
+    view._fail_code('准备', 2)
+    assert 'stage' not in view.error
+    assert all('stage' not in str(fields) for _, fields in host.marks)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

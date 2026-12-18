@@ -505,10 +505,46 @@ class EngineCall:
 
     @property
     def display(self) -> str:
-        return " ".join(self.argv)
+        return " ".join(self.log_argv)
+
+    @property
+    def log_argv(self) -> list[str]:
+        args = list(self.argv)
+        for i, _, inline in self._review_book_arguments():
+            args[i] = "--review-book-title=[已隐藏]" if inline else "[已隐藏]"
+        return args
+
+    def _review_book_arguments(self) -> list[tuple[int, str, bool]]:
+        values = []
+        i = 0
+        while i < len(self.argv):
+            if self.argv[i] == "--review-book-title" and i + 1 < len(self.argv):
+                values.append((i + 1, self.argv[i + 1], False))
+                i += 2
+            elif self.argv[i].startswith("--review-book-title="):
+                values.append((i, self.argv[i].split("=", 1)[1], True))
+                i += 1
+            else:
+                i += 1
+        return values
+
+    @property
+    def option_argv(self) -> list[str]:
+        # 书目可以恰好为 --compile 等文本；消费方不能把它当作选项。
+        hidden = {index for i, _, inline in self._review_book_arguments()
+                  for index in ((i,) if inline else (i - 1, i))}
+        return [arg for i, arg in enumerate(self.argv) if i not in hidden]
+
+    def redact_line(self, text: str) -> str:
+        for _, raw, _ in self._review_book_arguments():
+            # 子进程可能分行回显（如参数解析错误）；每行书目也不能进运行日志。
+            for value in sorted(set(raw.splitlines()), key=len, reverse=True):
+                if value:
+                    text = text.replace(value, "[已隐藏]")
+        return text
 
     def to_dict(self) -> dict:
-        return {"entry": self.entry, "label": self.label, "argv": list(self.argv)}
+        return {"entry": self.entry, "label": self.label, "argv": self.log_argv}
 
 
 def base_cmd(entry: str) -> list[str] | None:
@@ -564,6 +600,8 @@ def convert_call(
     editor: str = "",
     grants: str = "",
     lang: str = "",
+    article_type: str = "",
+    review_book_title: str = "",
     metadata_json: str = "",
     metadata_preview_out: str = "",
     refs: str = "",
@@ -597,8 +635,13 @@ def convert_call(
         ("--bib", bib), ("--metadata", metadata), ("--author", author), ("--name", name),
         ("--vol", vol), ("--issue", issue), ("--year", year), ("--pages", pages),
         ("--received", received), ("--editor", editor), ("--grants", grants), ("--lang", lang),
+        ("--article-type", article_type),
     ):
         _append_opt(args, flag, value)
+    if review_book_title.startswith("-"):
+        args.append("--review-book-title=" + review_book_title)
+    else:
+        _append_opt(args, "--review-book-title", review_book_title)
     # 批 109 W2a CV-001..003：元数据三入口（人工 JSON / 只读预览）与
     # 初排 P1 的 --force/--refs/--sty/--skeleton；全部按「非空才传」。
     _append_opt(args, "--metadata-json", metadata_json)

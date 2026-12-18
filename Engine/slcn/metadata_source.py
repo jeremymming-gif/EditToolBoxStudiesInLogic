@@ -344,10 +344,14 @@ def _rows(m: Merged) -> list:
 
 
 def preview(source: str, paths, *, form: dict | None = None, lang: str | None = None,
-            channel: str | None = None) -> dict:
+            channel: str | None = None, article_type: str | None = None,
+            review_book_title: str | None = None, overrides: dict | None = None) -> dict:
     """dry-run 预览：**只读**，返回可渲染行结构；生效值与产物同一套判据（只补空）。"""
     ext = os.path.splitext(source)[1].lower()
     channel = channel or ("word" if ext in _WORD_EXT else "latex")
+    if article_type == "bookreview":
+        return _review_preview(source, paths, form=form, lang=lang, channel=channel,
+                               book_title=review_book_title, overrides=overrides)
     paths, warnings = [p for p in (paths or []) if p], []
     tex_source = source if ext == ".tex" else None
     if channel == "latex" and tex_source:
@@ -437,6 +441,56 @@ def preview(source: str, paths, *, form: dict | None = None, lang: str | None = 
             "unidentified": list(m.unidentified), "warnings": warnings + list(m.warnings)}
 
 
+def _review_preview(source, paths, *, form, lang, channel, book_title, overrides):
+    from . import article_type as article
+    from .convert_metadata import detect_lang
+    lang = lang or detect_lang(source, next(iter(paths or []), None))[0]
+    review_paths = list(paths or [])
+    if channel == "latex" and not review_paths:
+        plan = sources.discover_latex_sources(source)
+        if plan.metadata is not None:
+            review_paths = [plan.metadata.path]
+    info = article.inspect_review(source, review_paths, book_title=book_title, lang=lang)
+    if channel == "word":
+        from .review_word import parse_review
+        body = body_fields_word(parse_review(source, info))
+    else:
+        body = {"title_en" if lang == "en" else "title_cn": article.display_text(info.title),
+                "author_cn": info.author, "affiliation_en" if lang == "en" else "affiliation_cn": article.display_text(info.affiliation),
+                "email": info.email}
+    # 书评人只来自可靠源稿署名/明确人工元数据，不沿用普通文章猜测。
+    body["author_cn"] = info.author
+    body["author_en"] = info.author if lang == "en" else ""
+    main_affil, other_affil = (("affiliation_en", "affiliation_cn") if lang == "en"
+                               else ("affiliation_cn", "affiliation_en"))
+    body[main_affil] = body.get(main_affil) or body.get(other_affil, "")
+    title_key = "title_en" if lang == "en" else "title_cn"
+    if info.subtitle:
+        body[title_key] = (body.get(title_key) or info.title) + " " + info.subtitle
+    manual = dict(overrides or {})
+    manual.update(form_fields(form))
+    reviewer = article.manual_author(form, overrides, lang=lang) or info.author
+    if article.manual_author(form, overrides, lang=lang):
+        manual["author_cn"] = reviewer
+    merged = merge(body, [], manual)
+    needed = {"title_en" if lang == "en" else "title_cn", "author_cn", "email",
+              "affiliation_en" if lang == "en" else "affiliation_cn"}
+    rows = [row for row in _rows(merged) if row["field"] in needed and row["status"] != STATUS_CONFLICT]
+    for row in rows:
+        if row["field"] == "author_cn":
+            row["label"] = "书评人"
+    warnings = list(merged.warnings)
+    if not info.book:
+        warnings.append("请补填所评书籍信息，再点“预览元数据”核对；正式初排需要此项。")
+    if not reviewer:
+        warnings.append("请在作者元数据中补填书评人，再点“预览元数据”核对。")
+    return {"schema": 1, "source": os.path.abspath(source), "channel": channel, "lang": lang,
+            "article_type": "bookreview", "review_book_title": info.book_text,
+            "rows": rows, "conflicts": [f"{r['label']}：未采用「{r['value']}」，已采用「{r['kept']}」"
+                                         for r in merged.rejected],
+            "unidentified": [], "warnings": warnings}
+
+
 def apply_word_supplements(doc, paths, *, say=None, warnings=None) -> tuple:
     """把补充文件的字段**只补正文空值**（不覆盖正文解析），并如实打印/告警。
 
@@ -485,7 +539,7 @@ def apply_word_supplements(doc, paths, *, say=None, warnings=None) -> tuple:
     return used, conflicts
 
 
-def compose_latex(paths, *, lang: str = "zh") -> tuple:
+def compose_latex(paths, *, lang: str = "zh", article_type: str | None = None) -> tuple:
     """多份补充源 → 合成一份临时元数据 .tex（先到先得、只补空），返回 (路径, 字段名, 警告)。"""
     import atexit
     import tempfile
@@ -521,6 +575,20 @@ def compose_latex(paths, *, lang: str = "zh") -> tuple:
             continue
         names.extend(FIELD_LABELS[k] for k, _v in items if str(_v).strip())
         lines.append("\\newcommand{\\" + macro + "}{" + text + "}")
+    if article_type == "bookreview":
+        from pathlib import Path
+        from .article_type import usable
+        review_fields = {}
+        for source in paths or []:
+            if Path(source).suffix.lower() != ".tex":
+                continue
+            for name, macro in latex.parse_macros(Path(source).read_text(encoding="utf-8", errors="replace")).items():
+                if name in ("reviewbooktitle", "reviewbooktitleEN") and name not in review_fields:
+                    if usable(macro.value) or (name == "reviewbooktitleEN" and macro.value.strip() == "null"):
+                        review_fields[name] = macro.value
+        for name, value in review_fields.items():
+            lines.append("\\newcommand{\\" + name + "}{" + value + "}")
+            names.append("所评书籍信息" if name == "reviewbooktitle" else "可选译版信息")
     fd, path = tempfile.mkstemp(prefix="slcn-meta-", suffix=".tex")
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

@@ -928,6 +928,9 @@ class _SingleAiHost:
     def ai_initial_naming_identity(self) -> tuple[str, str]:
         return self._single.field("convert_author"), self._single.field("convert_name")
 
+    def ai_initial_article_identity(self) -> tuple[str, str]:
+        return self._single._article_type(), self._single._review_book_override()
+
     def ai_initial_style_identity(self) -> tuple[str, str, str]:
         """初排 AIW 任务的语种/样式/骨架身份。
 
@@ -1220,6 +1223,7 @@ class SinglePage(SingleNaming, BasePage):
             self.add_picker("源稿件", "single_source",
                             "作者来稿 .tex / .docx", kind="file",
                             on_change=self._refresh_naming, on_picked=self._picked_path),
+            self._build_article_fields(),
             self.add_picker("输出根目录", "single_out",
                             "通常选期目录，稿件按输出名称存入各自文件夹", kind="dir", show_note=False,
                             on_change=self._refresh_naming, on_picked=self._picked_path),
@@ -1266,6 +1270,105 @@ class SinglePage(SingleNaming, BasePage):
         self._convert_root = ft.Column(spacing=t.sp("2"))
         self._compose_convert_workspace()
         return self._convert_root
+
+    def _article_type(self) -> str:
+        value = self.app.store.get("form.convert_article_type", "original")
+        return value if value in ("original", "interview", "bookreview") else "original"
+
+    def _review_book_override(self) -> str:
+        if self._article_type() != "bookreview":
+            return ""
+        return str(self.app.store.get("form.convert_review_book_title", "") or "").strip()
+
+    def _build_article_fields(self) -> ft.Control:
+        t = self.t
+        self._article_seq = 0
+        self._review_book_source = ""
+        self._article_box = C.select_box(
+            t, "稿件类型", value_text={"original": "文章", "interview": "访谈", "bookreview": "书评"}[self._article_type()],
+            options=[("original", "文章"), ("interview", "访谈"), ("bookreview", "书评")],
+            on_select=self._on_article_type,
+        )
+        self._review_book_field = C.text_field(
+            t, value=self._review_book_override(), multiline=True, min_lines=2, max_lines=5,
+            hint_text="著者，书名，出版地：出版社，年份",
+            on_change=self._on_review_book,
+        )
+        self._review_book_hint = C.text("", t, "caption", t.palette.text_muted)
+        self._review_book_preview = C.secondary_button(
+            "预览元数据", self._on_metadata_preview, t, icon="PREVIEW")
+        book_form = C.form_field(t, "所评书籍信息", self._review_book_field)
+        book_form.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
+        book_form.controls[0].controls.extend([ft.Container(expand=True), self._review_book_preview])
+        self._review_book_box = ft.Column(
+            spacing=t.sp("1"), horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            controls=[book_form, self._review_book_hint])
+        self._sync_article_fields()
+        return ft.Column(spacing=t.sp("1"), horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                         controls=[self._article_box, self._review_book_box])
+
+    def _sync_article_fields(self) -> None:
+        kind = self._article_type()
+        self._article_box._value_text.value = {"original": "文章", "interview": "访谈", "bookreview": "书评"}[kind]
+        self._review_book_box.visible = kind == "bookreview"
+        manual = self._review_book_override()
+        self._review_book_hint.value = "来自源稿" if not manual and self._review_book_source else ""
+        self._review_book_hint.visible = bool(self._review_book_hint.value)
+        self._safe_update(self._article_box, self._review_book_box)
+
+    def _replace_article_draft(self, state=None) -> None:
+        state = state or {}
+        self.app.store.set("form.convert_article_type", state.get("article_type", "original"))
+        self.app.store.set("form.convert_review_book_title", state.get("review_book_title", ""))
+        self._article_seq += 1
+        self._review_book_source = ""
+        self._review_book_field.value = self._review_book_override()
+        C.sync_clearable(self._review_book_field)
+        self._sync_article_fields()
+
+    def _check_article_task(self) -> None:
+        view = self._aiw_view
+        if view is not None:
+            had_task = bool(view.task_id or view.work_dir)
+            view._check_parent_task()
+            if had_task and not (view.task_id or view.work_dir) and self._aiw_open:
+                self._rerender_flow()
+
+    def _on_article_type(self, key: str, label: str) -> None:
+        if key not in ("original", "interview", "bookreview"):
+            return
+        # 无源稿的旧设置不能冒充本次选择；即使选中同一项，也重新建立本次意图。
+        fresh_choice = (not self._draft_source and self._unbound_legacy
+                        and self._unbound_article_draft is None)
+        if key == self._article_type() and not fresh_choice:
+            return
+        self._replace_article_draft({"article_type": key})
+        self._meta_panel.invalidate_preview()
+        self._result.reset()
+        self._sync_artifact_actions("")
+        self._plain_compile_failed = False
+        self._sync_plain_compile_fix()
+        self._refresh_naming()
+        if not self._draft_source:
+            self._unbound_article_draft = {"article_type": key, "review_book_title": ""}
+        self._check_article_task()
+
+    def _on_review_book(self, e) -> None:
+        self._article_seq += 1
+        self._review_book_source = ""
+        self.app.store.set("form.convert_review_book_title", e.control.value or "")
+        if not self._draft_source and self._unbound_article_draft is not None:
+            self._unbound_article_draft["review_book_title"] = self._review_book_override()
+        self._meta_panel.invalidate_preview()
+        self._sync_article_fields()
+        self._check_article_task()
+
+    def _preview_identity(self) -> tuple:
+        panel = self._meta_panel
+        return (self._source_seq, self._article_seq, self._naming_inputs(),
+                tuple(self.field(k) for k in (*_ADVANCED_TEXT_KEYS, *_ADVANCED_SELECT_KEYS)),
+                self.app.store.get("form.convert_lang", ""),
+                getattr(panel, "revision", 0), self._review_book_override())
 
     def _convert_option_checks(self, options: dict, *, common: bool) -> ft.Control:
         """保留现有 option 键，标签与原生勾选共同构成可点击区域。"""
@@ -1954,7 +2057,7 @@ class SinglePage(SingleNaming, BasePage):
             self.app.toast(str(exc))
             return
         self.app.mark("metadata_preview", call=call.to_dict())
-        self.page.run_task(self._run, call, None, preview_path)
+        self.page.run_task(self._run, call, None, preview_path, self._preview_identity())
 
     def _on_stop(self, e=None) -> None:
         self.app.stop_run()
@@ -1990,6 +2093,7 @@ class SinglePage(SingleNaming, BasePage):
             sty=self.field("convert_sty"), skeleton=self.field("convert_skeleton"),
             force=bool(options.get("convert_force", False)),
             metadata_preview_out=preview_path,
+            article_type=self._article_type(), review_book_title=self._review_book_override(),
         )
         if self._meta_panel is not None:
             # 人工元数据：写临时 JSON（运行结束删除），argv 里是 --metadata-json。
@@ -2042,10 +2146,11 @@ class SinglePage(SingleNaming, BasePage):
         raise ValueError("请返回初排转换重新选择稿件")
 
     async def _run(self, call: EB.EngineCall, stdin_text: str | None = None,
-                   preview_path: str = "") -> None:
+                   preview_path: str = "", preview_request: tuple | None = None) -> None:
         page = self.page
         # 批 116 SINGLE-FN：预演标记取自已拼好的 argv（tile → _build_call → --dry-run）。
-        dry_run = self.flow_key == "convert" and "--dry-run" in call.argv
+        dry_run = self.flow_key == "convert" and "--dry-run" in call.option_argv
+        preview_current = preview_request is None or preview_request == self._preview_identity()
         if self.app.begin_run(call) is False:
             self.mark("run_rejected", entry="single_run", reason="running")
             return
@@ -2054,6 +2159,7 @@ class SinglePage(SingleNaming, BasePage):
             if callable(invalidate):
                 invalidate()
         self._refresh_naming()
+        preview_identity = self._preview_identity()
         self._sync_artifact_actions("")
         self._plain_compile_failed = False
         self._sync_plain_compile_fix()
@@ -2067,7 +2173,7 @@ class SinglePage(SingleNaming, BasePage):
         try:
             def on_line(line: str) -> None:
                 if not run.consume(line):
-                    self._on_line(line)
+                    self._on_line(call.redact_line(line))
 
             code = await EB.run_call(call, on_line=on_line, on_proc=self.app.track_proc,
                                      api=panel.api_env() if panel is not None else None,
@@ -2093,7 +2199,9 @@ class SinglePage(SingleNaming, BasePage):
         elif notice:
             result = Result(notice, "error")
         elif preview_path:
-            if code == 0 and self._show_metadata_preview(preview_path):
+            if not preview_current or preview_identity != self._preview_identity():
+                result = Result("输入已更改，请重新预览元数据", "info")
+            elif code == 0 and self._show_metadata_preview(preview_path):
                 result = Result("元数据预览完成（只读：未建产物目录、未写产物）", "info")
             else:
                 result = Result("元数据预览失败", "error", run.reason or "请检查输入并展开运行日志。")
@@ -2173,6 +2281,12 @@ class SinglePage(SingleNaming, BasePage):
             self._meta_panel.show_preview(payload)
             self._convert_supplement.set_expanded(True)
             self._meta_section.set_expanded(True)
+        if self._article_type() == "bookreview" and not self._review_book_override():
+            value = payload.get("review_book_title")
+            self._review_book_source = value if isinstance(value, str) else ""
+            self._review_book_field.value = self._review_book_source
+            C.sync_clearable(self._review_book_field)
+            self._sync_article_fields()
         return True
 
     def _cleanup_meta_temp(self) -> None:

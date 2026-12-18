@@ -122,13 +122,15 @@ def test_same_name_root_requires_matching_tex_stem(tmp_path, output):
 
 
 @pytest.mark.parametrize('variant', ['ok', 'blocked', 'missing', 'duplicate', 'malformed', 'timeout', 'stale'])
-def test_naming_estimate_is_not_a_product(monkeypatch, variant):
+@pytest.mark.parametrize('article_type', ['original', 'interview', 'bookreview'])
+def test_naming_estimate_is_not_a_product(monkeypatch, variant, article_type):
     import asyncio
     from services import convert_result as cr
 
     async def run(call, *, on_stderr):
         assert call.explicit_api_only and not call.explicit_ai_key
         assert '--dry-run' in call.argv and '--compile' not in call.argv and '--metadata-json' not in call.argv
+        assert call.argv[call.argv.index('--article-type') + 1] == article_type
         if variant == 'timeout':
             raise asyncio.TimeoutError()
         payload = dict(stage='plan', author='Example', name='Example', origin='source', directory='root/Example')
@@ -146,7 +148,7 @@ def test_naming_estimate_is_not_a_product(monkeypatch, variant):
 
     monkeypatch.setattr(cr.EB, 'run_call', run)
     monkeypatch.setattr(cr.EB, 'base_cmd', lambda *args: ['engine'])
-    result = asyncio.run(cr.preview_naming('source.tex', 'root', '', ''))
+    result = asyncio.run(cr.preview_naming('source.tex', 'root', '', '', article_type))
     assert not (result.tex or result.pdf or result.directory)
     assert result.needs_name == (variant == 'missing')
     assert ('root/Example' in result.detail) == (variant in ('ok', 'blocked'))

@@ -698,6 +698,7 @@ class BibAiAssistView:
         self._parent_style_identity: tuple[str, str, str] | None = None
         #: 作者/手动命名值仅以内存快照和哈希参与身份核对；不把原值写入任务记录。
         self._parent_naming_identity: str | None = None
+        self._parent_article_identity: str | None = None
         self._original_final_dir = ""
         self._original_dialog = None
         self._initial_open_stage = ""
@@ -780,6 +781,7 @@ class BibAiAssistView:
         #: 引擎实际写出的任务书路径（从日志「任务书：…」行解析；取不到为 ""）。
         self.taskbook_path = ""
         self.log: list[str] = []
+        self._log_redactor = str
         self.notice = ""
         # B-394：批量裁决的跳过提示状态。R3 路径不渲染通用 notice，必须在
         # _conflict_section 内以可见控件呈现，所以单独存这里，每次点击覆盖（含 0）。
@@ -1070,7 +1072,7 @@ class BibAiAssistView:
         否则状态区会一直停在「准备中」，看上去像还在跑（DESIGN §10）。
         已经可预览/已应用的既成事实不回退——失败只说明这一动没成。
         """
-        text = str(detail or "").strip() or "原因未知"
+        text = getattr(self, "_log_redactor", str)(str(detail or "").strip()) or "原因未知"
         self.error = f"{op}失败：{text}"
         self.running = False
         self._bridge_missing = []
@@ -1086,7 +1088,7 @@ class BibAiAssistView:
         `不认识的类别：…`、`Permission denied`）就在最后一行。只写「退出码 2」
         等于把唯一的线索扔掉（问题 4 M3）。
         """
-        tail = [ln.strip() for ln in self.log if str(ln).strip()]
+        tail = [ln.strip() for ln in self._display_log_text().splitlines() if ln.strip()]
         detail = f"引擎返回退出码 {code}"
         if tail:
             detail = f"{detail}：{tail[-1][:160]}"
@@ -1369,6 +1371,7 @@ class BibAiAssistView:
         self._parent_paths = None
         self._parent_style_identity = None
         self._parent_naming_identity = None
+        self._parent_article_identity = None
         self.work_dir = ""
         if self._r3:
             self._store_set(self._task_store_key(), {})
@@ -1382,13 +1385,19 @@ class BibAiAssistView:
                          and self._parent_style_identity != self._task_style_identity())
         naming_changed = (self._parent_naming_identity is not None
                           and self._parent_naming_identity != self._task_naming_identity())
-        if paths_changed or style_changed or naming_changed:
+        article_changed = (self._parent_article_identity is not None
+                           and self._parent_article_identity != self._task_article_identity())
+        if paths_changed or style_changed or naming_changed or article_changed:
             self._clear_task()
             self._parent_paths = None
             self._parent_style_identity = None
             self._parent_naming_identity = None
+            self._parent_article_identity = None
+            if article_changed and self._r3:
+                self._store_set(self._task_store_key(), {})
             self.work_dir = ""
             self.notice = ("父页源稿或输出目录已更换，请生成新任务书。" if paths_changed
+                           else "稿件类型或所评书籍信息已更换，请生成新任务书。" if article_changed
                            else "父页命名值已更换，请生成新任务书。" if naming_changed
                            else "父页语种/样式/模板已更换，请生成新任务书。")
 
@@ -2542,6 +2551,9 @@ class BibAiAssistView:
                       ])
 
     # ── 引擎调用 ───────────────────────────────────────────────────────
+    def _display_log_text(self) -> str:
+        return getattr(self, "_log_redactor", str)("\n".join(self.log))
+
     async def _run(self, call, *, private_lines=None) -> int | None:
         """跑一次引擎调用；返回退出码，出错返回 None（错误已写入 self.error）。"""
         runner = self._fn("run_call")
@@ -2551,6 +2563,7 @@ class BibAiAssistView:
         lines = [] if private_lines is None else private_lines
         if private_lines is None:
             self.log = lines
+            self._log_redactor = getattr(call, "redact_line", str)
         identity = self._initial_identity() if callable(self._initial_call) else None
 
         def on_line(line) -> None:
@@ -2746,7 +2759,21 @@ class BibAiAssistView:
             naming_identity = self._task_naming_identity()
             if naming_identity is not None:
                 record["naming_identity_sha256"] = naming_identity
+            article_identity = self._task_article_identity()
+            if article_identity is not None:
+                record["article_identity_sha256"] = article_identity
         self._store_set(self._task_store_key(), record)
+
+    @staticmethod
+    def _article_digest(values) -> str:
+        payload = json.dumps(list(values), ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _task_article_identity(self) -> str | None:
+        getter = getattr(self.page, "ai_initial_article_identity", None)
+        if not callable(self._initial_call) or not callable(getter):
+            return None
+        return self._article_digest(getter())
 
     async def _run_r3(self, op: str, call, label: str, *, blocked_ok: bool = False,
                       on_result=None) -> dict | None:
@@ -2980,6 +3007,7 @@ class BibAiAssistView:
         self._parent_paths = inputs if initial else None
         self._parent_style_identity = self._task_style_identity() if initial else None
         self._parent_naming_identity = self._task_naming_identity() if initial else None
+        self._parent_article_identity = self._task_article_identity() if initial else None
         self.work_dir = work
         self.phase = "preparing"
         self.running = True
@@ -5046,7 +5074,7 @@ class BibAiAssistView:
             result.append(self._disclosure("task_details", "任务详情", technical))
         if self.log:
             result.append(self._disclosure("task_log", "处理日志", [
-                C.text("\n".join(self.log), t, "caption", selectable=True)]))
+                C.text(self._display_log_text(), t, "caption", selectable=True)]))
         return result
 
     def _parts(self, *, compact: bool = False) -> list[ft.Control]:
@@ -5174,8 +5202,14 @@ class BibAiAssistView:
                          or naming_identity is None
                          or (isinstance(stored, dict)
                              and stored.get("naming_identity_sha256") == naming_identity))
+            article_identity = self._task_article_identity()
+            # 加入类型身份之前的普通文章记录仍可恢复；只对非默认输入拒绝旧记录。
+            stored_article = stored.get("article_identity_sha256") if isinstance(stored, dict) else None
+            article_ok = (article_identity is None or stored_article == article_identity
+                          or (stored_article is None
+                              and article_identity == self._article_digest(("original", ""))))
             if (isinstance(stored, dict) and not self.task_id and
-                    stored.get("inputs") == self._task_inputs() and style_ok and naming_ok
+                    stored.get("inputs") == self._task_inputs() and style_ok and naming_ok and article_ok
                     and stored.get("work_dir") and stored.get("task_id")):
                 self.work_dir = str(stored["work_dir"])
                 self.task_id = str(stored["task_id"])
@@ -5183,6 +5217,7 @@ class BibAiAssistView:
                     self._parent_paths = tuple(self._task_inputs())
                     self._parent_style_identity = style_identity
                     self._parent_naming_identity = naming_identity
+                    self._parent_article_identity = article_identity
                 self._task(self.refresh_status)
             return
         restored = 0

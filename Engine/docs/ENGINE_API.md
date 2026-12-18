@@ -49,6 +49,8 @@ python3 convert.py --source <稿件.docx|.tex> --out <输出根目录> [--compil
 |---|---|
 | `--source` | **必填**。`.docx` / `.doc` / `.tex` |
 | `--out` | **必填**。产物写到 `<out>/<作者名>/` |
+| `--article-type` | `original`（文章）、`interview`（访谈）或 `bookreview`（书评）。前两者将 `\myarticletype` 设为 `original`，书评设为 `bookreview`。省略参数沿用原有转换逻辑。 |
+| `--review-book-title` | 书评专用，所评书籍的完整著录，按纯文本传入。人工输入优先。`--metadata-preview-out` 的书评预览提供顶层 `review_book_title`，仅供展示。未手改时不回传预览文本，以保留源宏格式。 |
 | `--metadata` | 元数据文件（上一轮模板稿等）。**第 63b 批起元数据推荐路线 = GUI「填写元数据…」表单 → `--metadata-json`**；**`.doc/.docx` 自动元数据识别已取消**（B2 方案回退、GUI 入口撤下）。**Word 源**指到 `.docx` 仍当「英文元数据第二源」（第 76 条，行为不变）。**第 63 批 E2 的 `.docx` 能力保留、但降级为高级兜底**：**仅 LaTeX 通道**支持 `.tex` / `.docx`（`.docx` → Word 解析器提取题名/作者/单位/邮箱/摘要/关键词 → 临时 `.tex`；多作者只填第一作者槽位；不承诺 Word→LaTeX 全文转换、不搬前言依赖；0 字段/坏 docx/未知二进制 → exit 2）；**`.docx` = CLI 高级、GUI 不提供、不推荐**；老式 `.doc` 任何通道都不再转换（直接给 → exit 2 提示另存 `.docx`/`.tex`；第 63b 批起 GUI 的 `textutil` 转换已撤）；**两段式 + Word 元数据文件 → exit 2**。`.tex`/无元数据逐字节不变。详见下「元数据文件契约」 |
 | `--metadata-json` | **第 63b 批（GUI 人工元数据）**：结构化 JSON 文件（多作者 1–5 / 每位多单位 / 中英题名摘要关键词 / 邮箱），供 GUI「填写元数据…」表单下传，也是 CLI 高级入口。**优先级最高**（> 旧 7 个覆盖参数 > `--metadata` 元数据文件）；空值不覆盖、缺字段仍写「【未识别…】」占位；坏 JSON/文件不存在/类型错/作者 >5/作者跳号 → **exit 2 且不产生产物**；**B-287 起两段式第一段可用**（值写进暂存 `.tex`、状态记 sha256），第二段不带 JSON、从暂存状态继承；第二段显式带 JSON 须 sha256 相同，不同/旧状态无记录 → **exit 2**（请重跑第一段）。不传时产物/argv/stdout 与批 63 逐字节相同。结构/映射/错误清单见下「`--metadata-json` 契约」 |
 | `--refs` / `--bib` / `--name` / `--author` / `--lang` / `--sty` / `--skeleton` | 见 `convert.py --help`。⚠️ 第 134 条起 `--refs` 的自动发现改保守：**有真 `.bib`**（`--bib` / 源内 `\addbibresource` / `\bibliography` 指向且文件存在 / 同目录 `.bib`）时**不自动合并**附件（要合并请显式 `--refs`）；无真 bib 时自动挑候选（真 BibTeX 优先，文本清单须过结构校验：拒 `\href{...}` / 相邻 `}{` / 疑似一行两条），日志逐条写「采用 / 跳过 + 原因」 |

@@ -1060,6 +1060,9 @@ def build_arg_parser():
     ap.add_argument("--author", default=None, help="第一作者姓名（源里读不到时必须提供）")
     ap.add_argument("--name", default=None, help="直接指定输出名，如 Lei_Li（跳过姓名推导）")
     ap.add_argument("--lang", choices=["zh", "en"], default=None, help="稿件语种（默认自动判断）")
+    ap.add_argument("--article-type", choices=["original", "interview", "bookreview"], default=None,
+                    help="显式指定文章类型；访谈使用原创文章版式")
+    ap.add_argument("--review-book-title", default=None, help="所评书出版信息（纯文本，书评用）")
     ap.add_argument("--sty", default=None, help="版面样式文件（默认中文 SLCN-MIX.sty / 英文 SLEN.sty）")
     ap.add_argument("--skeleton", default=None, help="骨架模板 .tex（默认 CN_template / EN_template）")
     # 编辑侧出版信息：作者稿里没有，缺了 PDF 页眉会是「xxxx 年第 x 期，1–10」

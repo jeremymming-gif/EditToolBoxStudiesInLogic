@@ -1064,6 +1064,8 @@ def build_latex(
     proof_autofix: bool = True,
     # P02R R02：同 build_docx 的 compile_requested（默认 True = 不做旧 PDF 闸门）。
     compile_requested: bool = True,
+    article_type: str | None = None,
+    review_book_title: str | None = None,
 ) -> BuildResult:
     """LaTeX 通道：多源合并成初排稿。
 
@@ -1095,6 +1097,15 @@ def build_latex(
                    88-04 人工成品同款写法）并在导言区注入环境定义；默认 False 时
                    产物与从前逐字节一致。**默认行为改动需 Lead 批准后才接线 CLI。**
     """
+    from . import article_type as article
+    review = None
+    if article_type == "bookreview":
+        review = article.inspect_review(body_path, [metadata_path] if metadata_path else [],
+                                        book_title=review_book_title, lang=lang)
+        article.require_book(review)
+        review.author = article.manual_author(structured, overrides, lang=lang) or review.author
+        article.require_author(review)
+
     log: list[str] = []
     warnings: list[str] = []
 
@@ -1237,7 +1248,11 @@ def build_latex(
     _add_input("normalization_param", "normalization_params", None,
                _sha256(repr({"overrides": sorted(overrides or {}),
                              "structured": sorted(structured or {})})))
+    if review is not None:
+        raw_body = article.clean_tex_source(raw_body, review)
     body = extract_body_text(raw_body)
+    if review is not None:
+        body = article.clean_tex_body(body, review)
     # 第四十六批②：参考文献**之后**的附录内容（extract_body_text 会截掉，86-05 实测）
     _post_bib_tail = _latex_post_bibliography_tail(raw_body)
     # Used-declaration analysis must include appendix content, but rendering keeps the
@@ -1455,6 +1470,15 @@ def build_latex(
                     f"{'、'.join(_tex_fields)}")
 
     is_en = "mytitleCN" in tpl_fields
+    if review is not None:
+        _review_title = review.title + (r"\\" + review.subtitle if review.subtitle else "")
+        for key, value in (("mytitle", _review_title), ("myrunningtitle", review.title),
+                           ("myfirstauthor", review.author),
+                           ("myfirstaffiliation", review.affiliation), ("myfirstemail", review.email)):
+            if value:
+                tpl = set_field(tpl, key, escape_metadata_value(value))
+                moved_vals[key] = value
+
     # ── 手工覆盖：非空值优先于旧稿里的元数据（--title-cn / 界面输入）──
     ov, unknown_keys = override_fields(overrides, is_en)
     if unknown_keys:
@@ -1507,7 +1531,7 @@ def build_latex(
         if _p[0] not in _seen:
             _cand.append(_p)
             _seen.add(_p[0])
-    for name, label in _cand:
+    for name, label in article.required(_cand, article_type):
         if name in structured_keys:
             continue
         if name not in tpl_fields:
@@ -1621,6 +1645,7 @@ def build_latex(
     if breakable_algorithm:
         body = _to_breakable_algorithms(body)
         say("   algorithm 去浮动：algorithm → breakablealgorithm（可选开关，默认关）")
+    tpl = article.prepare_template(tpl, article_type, review)
     tpl = insert_body(tpl, body)
     if breakable_algorithm:
         tpl = _inject_breakable_algorithm_def(tpl)
@@ -2604,6 +2629,8 @@ def build_docx(
     # P02R R02：是否随本次转换请求了 --compile。默认 True = 不做旧 PDF 闸门
     # （直接调用本函数的旧代码/测试逐字节不变）；convert.py 传真实 args.compile。
     compile_requested: bool = True,
+    article_type: str | None = None,
+    review_book_title: str | None = None,
 ) -> BuildResult:
     """Word 通道：.docx → 初排稿。模板选择规则同 build_latex。
 
@@ -2682,6 +2709,15 @@ def build_docx(
     # False/True 为显式回退/开启（`--no-c-class-union` / `--c-class-union`）。
     c_class_union = c_class_union_enabled(c_class_union)
 
+    from . import article_type as article
+    review = None
+    if article_type == "bookreview":
+        review = article.inspect_review(docx_path, [],
+                                        book_title=review_book_title, lang=lang)
+        article.require_book(review)
+        review.author = article.manual_author(structured, overrides, lang=lang) or review.author
+        article.require_author(review)
+
     log: list[str] = []
     warnings: list[str] = []
 
@@ -2691,8 +2727,13 @@ def build_docx(
             print("   " + s)
 
     say("① 解析 Word 文稿")
-    doc = parse_docx(docx_path, quote_threshold=quote_threshold,
-                     c_class_union=c_class_union, bibdb_store=bibdb_store)
+    if review is not None:
+        from .review_word import parse_review
+        doc = parse_review(docx_path, review, quote_threshold=quote_threshold,
+                           c_class_union=c_class_union, bibdb_store=bibdb_store)
+    else:
+        doc = parse_docx(docx_path, quote_threshold=quote_threshold,
+                         c_class_union=c_class_union, bibdb_store=bibdb_store)
     warnings.extend(doc.warnings)
     # 批68 B-021（bib-refs）：Word 文献区解析结果修复（86-10/90-06/90-07 三条真实
     # 缺陷；保守判据+失败保留原条目，默认零变化、fail-soft 不阻断出稿）。详见 bibnorm。
@@ -2918,6 +2959,9 @@ def build_docx(
     fields["myfirstaffiliation"] = doc.affiliation_cn
     fields["myfirstaffiliationEN"] = doc.affiliation_en
     fields["myfirstemail"] = doc.email
+    if review is not None:
+        fields["myfirstaffiliation"] = ((doc.affiliation_en or doc.affiliation_cn) if is_en
+                                        else (doc.affiliation_cn or doc.affiliation_en))
 
     # ── 手工覆盖：非空值优先于解析结果（--title-cn / 界面输入，见 override_fields）──
     ov, unknown_keys = override_fields(overrides, is_en)
@@ -2989,7 +3033,7 @@ def build_docx(
         if _p[0] not in _seen:
             _cand.append(_p)
             _seen.add(_p[0])
-    for name, label in _cand:
+    for name, label in article.required(_cand, article_type):
         if name in ov or name in structured_keys or name not in tpl_fields:
             continue
         if is_parsed(fields.get(name), name, tpl_defaults):
@@ -3039,14 +3083,15 @@ def build_docx(
     # P1 返工：自定义骨架连 \mythanks/\mygrants 都没有时，grants/thanks 有值却无处
     # 落盘——按上面的「填入」日志会谎报成功。如实报 warnings，由编辑人工处理。
     warnings.extend(editorial_missing_slot_notes(tpl_fields, _meta_src, _ed_wrote))
-    if is_en and doc.keywords_en:
+    if article_type != "bookreview" and is_en and doc.keywords_en:
         warnings.append(f"英文模板无关键词字段，英文关键词需人工放置：{doc.keywords_en[:40]}…")
-    elif not is_en and doc.keywords_en and "mykeywordsEN" not in tpl_fields:
+    elif article_type != "bookreview" and not is_en and doc.keywords_en and "mykeywordsEN" not in tpl_fields:
         # 实测中文稿也常带英文关键词（09 Jiawei_Zhong），但 CN 模板没有对应字段，
         # 只能提示人工放置——不要静默丢掉。
         warnings.append(f"中文模板无英文关键词字段，英文关键词需人工放置：{doc.keywords_en[:40]}…")
 
     say("④ 迁移正文")
+    tpl = article.prepare_template(tpl, article_type, review)
     tpl = insert_body(tpl, body)
 
     # B-219①：三线表产物才注入 booktabs（插在导言区 hyperref 行前，即 SLCN-MIX

@@ -2458,7 +2458,8 @@ class App:
                 page.refresh_running()
             except Exception:  # noqa: BLE001
                 pass
-        self.mark("run_start", entry=call.entry, label=label, argv=call.argv)
+        self.mark("run_start", entry=call.entry, label=label,
+                  argv=getattr(call, "log_argv", call.argv))
         return True
 
     def track_proc(self, proc) -> None:

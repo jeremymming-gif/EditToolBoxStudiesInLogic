@@ -40,13 +40,14 @@ class _Receipt:
             self.seen = True
 
 
-async def preview_naming(source, out, author, name):
+async def preview_naming(source, out, author, name, article_type="original"):
     """只读预估。无 AI、无表单临时文件、无产物动作，失败可退回手动预演。"""
     fallback = Result("暂时无法预估输出文件夹", "warn", "请用「预演转换」核对输出位置。")
     if any(value.startswith('-') for value in (source, out, author, name)):
         return fallback
     try:
-        call = EB.convert_call(source=source, out=out, author=author, name=name, dry_run=True)
+        call = EB.convert_call(source=source, out=out, author=author, name=name,
+                               article_type=article_type, dry_run=True)
         call.explicit_api_only = True
         receipt = _Receipt(call)
         code = await asyncio.wait_for(EB.run_call(call, on_stderr=receipt.read), timeout=15)
@@ -72,7 +73,7 @@ async def preview_naming(source, out, author, name):
 
 class Conversion(_Receipt):
     def __init__(self, call, preview=False):
-        self.argv = call.argv
+        self.argv = call.option_argv
         self.ordinary = (call.entry == "convert.py" and not preview and not {
             "--dry-run", "--metadata-preview-out", "--ai-taskbook-version", "--ai-workflow",
             "--verify-refs", "--verify-plan", "--coop-taskbook-only", "--coop-replies",

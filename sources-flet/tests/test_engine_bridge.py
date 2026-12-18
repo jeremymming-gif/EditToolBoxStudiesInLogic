@@ -84,6 +84,66 @@ def test_convert_verify_branches(engine):
     assert "--verify-refs" in args_of(refs) and "--no-bibdb" in args_of(refs)
 
 
+def test_article_type_and_complete_plaintext_citation_are_single_arguments(engine):
+    citation = 'Example, A & B.\nCity: Press, 2026. $20; 100% complete.'
+    call = EB.convert_call(source='source.tex', out='out', article_type='bookreview',
+                           review_book_title=citation)
+    args = args_of(call)
+    assert args[args.index('--article-type') + 1] == 'bookreview'
+    assert args[args.index('--review-book-title') + 1] == citation
+    assert citation not in json.dumps(call.to_dict(), ensure_ascii=False)
+    assert citation not in call.display
+    assert call.argv[call.argv.index('--review-book-title') + 1] == citation
+    assert call.redact_line(citation.splitlines()[1]) == '[已隐藏]'
+    assert '--article-type' not in EB.convert_call(source='source.tex', out='out').argv
+
+
+@pytest.mark.parametrize('citation', ['--dry-run', '--compile', '--ai-taskbook-version',
+                                     '--metadata-preview-out', '--review-book-title'])
+def test_citation_option_text_is_not_consumed_as_a_conversion_flag(engine, citation):
+    import argparse
+    from services.convert_result import Conversion
+
+    call = EB.convert_call(source='source.tex', out='out', article_type='bookreview',
+                           review_book_title=citation)
+    parser = argparse.ArgumentParser()
+    for flag in ('--source', '--out', '--article-type', '--review-book-title'):
+        parser.add_argument(flag)
+    assert parser.parse_args(args_of(call)).review_book_title == citation
+    run = Conversion(call)
+    assert run.ordinary
+    assert citation not in call.option_argv
+    assert '--review-book-title=[已隐藏]' in call.to_dict()['argv']
+    assert 'bookreview' in call.to_dict()['argv']
+
+
+def test_run_call_keeps_raw_streams_for_machine_parsers(tmp_path):
+    script = tmp_path / 'echo.py'
+    script.write_text('import sys\nprint(sys.argv[-1])\nprint(sys.argv[-1], file=sys.stderr)\n')
+    citation = 'Synthetic book title\nExample Press, 2026.'
+    call = EB.EngineCall('convert.py', [sys.executable, '-B', str(script), '--review-book-title', citation])
+    stdout, stderr = [], []
+    code = asyncio.run(EB.run_call(call, on_line=stdout.append, on_stderr=stderr.append))
+    assert code == 0
+    assert stdout == stderr == citation.splitlines()
+
+
+def test_run_start_marker_redacts_book_without_changing_executable_argv(engine):
+    from main import App
+    from types import SimpleNamespace
+
+    marks = []
+    app = SimpleNamespace(running=False, pages={},
+                          status_bar=SimpleNamespace(set_status=lambda text: None),
+                          mark=lambda event, **fields: marks.append((event, fields)))
+    citation = 'Synthetic citation, Example Press, 2026.'
+    call = EB.convert_call(source='source.tex', out='out', article_type='bookreview',
+                           review_book_title=citation)
+    assert App.begin_run(app, call)
+    assert citation not in json.dumps(marks, ensure_ascii=False)
+    assert citation in call.argv
+
+
 def test_period_calls_argv(engine):
     # 批 109 Wave 0 / S1：壳层永不传写入型 --merge-into；--tex 只作只读输入。
     assert args_of(EB.checkbib_call(returned="r.bib", tex="t.tex", out="o")) == [

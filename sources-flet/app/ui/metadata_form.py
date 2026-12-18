@@ -316,6 +316,7 @@ def preview_view(payload) -> dict:
             continue
         rows.append({
             "label": ("第一作者中文姓名" if row.get("field") == "author_cn"
+                      and row.get("label") in (None, "", "第一作者")
                       else str(row.get("label") or row.get("field") or "")),
             "value": str(row.get("value") or ""),
             "source": str(row.get("source") or ""),
@@ -341,6 +342,7 @@ class MetadataPanel:
         self.page = page
         self.form = MetadataForm(page.app.store.get(self.DRAFT_KEY, "") or "")
         self._payload = None
+        self.revision = 0
         self._body = None
         self._preview_box = None
         self._summary = None
@@ -600,6 +602,7 @@ class MetadataPanel:
         return path, self.form.json_string()
 
     def invalidate_preview(self) -> None:
+        self.revision += 1
         if self._payload is not None:
             self._payload = None
             self._render_preview()

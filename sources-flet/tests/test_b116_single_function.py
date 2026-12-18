@@ -284,3 +284,82 @@ def test_convert_exit1_banner_is_warn(tmp_path, monkeypatch):
     assert page._result.icon.color == page.t.palette.warn
     assert "退出码 1" in page._result.title.value
     assert page._artifact_row.visible is False
+
+
+def test_book_text_in_receipt_is_parsed_before_log_redaction(tmp_path, monkeypatch):
+    from test_b402_single_naming import edit_book
+
+    page, _ = _make_page(tmp_path)
+    page._on_article_type('bookreview', '书评')
+    edit_book(page, 'stage')
+
+    async def run(call, *, on_line, **kwargs):
+        on_line(f'SLCN-CONVERT/{call.receipt_token} ' + json.dumps({'stage': 'name'}))
+        on_line('Synthetic diagnostic: stage')
+        return 2
+
+    monkeypatch.setattr(EB, 'run_call', run)
+    asyncio.run(page._run(page._build_call()))
+    assert page._result.title.value == '请补填或更正输出名称'
+    assert page.app.recorded == ['Synthetic diagnostic: [已隐藏]']
+
+
+@pytest.mark.parametrize('book', ['missing', 'source', 'manual'])
+def test_synthetic_bookreview_preview_then_formal_conversion(tmp_path, monkeypatch, book):
+    """真实 CLI；只用临时合成源，缺书目可预览，正式拒绝交由 Engine。"""
+    import sys
+    from pathlib import Path
+    from test_b402_single_naming import build, edit_book
+
+    engine = Path(__file__).resolve().parents[2] / 'Engine'
+    monkeypatch.setattr(EB, 'base_cmd', lambda entry: [sys.executable, '-B', str(engine / entry)])
+    empty = tmp_path / 'empty'
+    empty.mkdir()
+    settings = tmp_path / 'isolated' / 'ui.json'
+    settings.parent.mkdir()
+    settings.write_text('{}', encoding='utf-8')
+    for name in ('SLCN_MANUSCRIPTS', 'SLCN_NOTES'):
+        monkeypatch.setenv(name, str(empty))
+    monkeypatch.setenv('P2_SETTINGS', str(settings))
+    source_dir = tmp_path / 'input'
+    source_dir.mkdir()
+    source = source_dir / 'review.tex'
+    source_book = r'Example, \emph{Synthetic Book}, Press, 2026.'
+    source.write_text(
+        '\\documentclass{article}\n\\title{Synthetic Review}\n\\author{Alice Example}\n'
+        + (r'\newcommand{\reviewbooktitle}{' + source_book + '}\n' if book == 'source' else '')
+        + '\\begin{document}\nSynthetic review body.\n\\end{document}\n', encoding='utf-8')
+    before = source.read_bytes()
+    page = build(source=str(source), convert_article_type='bookreview', convert_lang='en')
+    page.set_field('single_out', str(tmp_path / 'out'))
+    page.app.set_option('convert_compile', False)
+    manual = 'Example, A & B.\nCity: Example Press, 2026. 200 pp.'
+    if book == 'manual':
+        edit_book(page, manual)
+    preview = tmp_path / 'preview.json'
+    call = page._build_call(str(preview))
+    call.explicit_api_only = True
+    asyncio.run(page._run(call, None, str(preview)))
+    assert page.app.finished[-1][1] == 0
+    assert page._meta_panel._payload['article_type'] == 'bookreview'
+    assert not preview.exists() and not (tmp_path / 'out').exists()
+    if book == 'missing':
+        assert any('所评书籍信息' in hint for hint in page._meta_panel._payload['warnings'])
+    elif book == 'manual':
+        assert page._review_book_field.value == manual
+    else:
+        assert 'Synthetic Book' in page._review_book_field.value
+    call = page._build_call()
+    call.explicit_api_only = True
+    if book != 'manual':
+        assert '--review-book-title' not in call.argv
+    asyncio.run(page._run(call))
+    assert source.read_bytes() == before
+    assert page.app.finished[-1][1] == (2 if book == 'missing' else 0)
+    if book == 'missing':
+        assert not page._artifact and not (tmp_path / 'out').exists()
+        assert '所评书籍信息' in page._result.detail.value
+    else:
+        tex = next(Path(page._artifact).glob('*.tex'))
+        generated = tex.read_text(encoding='utf-8')
+        assert source_book in generated if book == 'source' else r'A \& B' in generated

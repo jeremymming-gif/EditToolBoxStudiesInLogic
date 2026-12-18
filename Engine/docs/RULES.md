@@ -10,6 +10,10 @@
 > 这里只写「看哪一行、依据是哪条案例」；③ 所有**会变的数字**（测试项数、普查计数、相似度、占位符处数）
 > 都不许手抄，由 `tools/gen_docs.py` 注入到 `README.md` 的 AUTO 块，见 README「当前状态」。
 
+## 初排稿件类型
+
+显式选择文章、访谈时，`\myarticletype` 取 `original`。显式选择书评时取 `bookreview`。书评标题写入 `\mytitle`，所评书的著录写入 `\reviewbooktitle`，无译版时 `\reviewbooktitleEN` 为 `null`。书目中的著者不能作为书评人或自动命名依据。书评采用模板的书评标题页，文后署名，省去责任编辑和另一语种摘要页。见 `convert.py`、`slcn/build.py`。
+
 ## 一、权威实现清单（先看这张表）
 
 | 规范领域 | 权威实现（代码说了算） | 人读的规范文本 | 案例条目 |
