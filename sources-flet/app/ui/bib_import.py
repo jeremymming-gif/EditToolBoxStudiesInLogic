@@ -31,7 +31,7 @@ TITLE = "入藏"
 ROLE = "write"
 
 #: 入藏来源（段控 28 高）
-MODES = (("bib", "单个 .bib"), ("paste", "粘贴文本"))
+MODES = (("bib", "单个 .bib"), ("dir", "整期目录"), ("paste", "粘贴文本"))
 #: 预览结果筛选（chip 28）
 FILTERS = (("all", "全部"), ("new", "新增"), ("updated", "更新"),
            ("conflict", "冲突"), ("skipped", "跳过"))
@@ -99,6 +99,7 @@ class BibImportView:
         self.t = getattr(page, "t", None)
         self.mode = "bib"
         self.path = self._store_get("recent.bib_import", "") or ""
+        self.dir_path = self._store_get("recent.bib_import_dir", "") or ""
         self.issue = ""
         self.slug = ""
         self.verified = False
@@ -108,6 +109,8 @@ class BibImportView:
         self.params_open = False
         self.payload: dict | None = None
         self.expect_sha = ""
+        self.expect_source_sha = ""
+        self.scan_open = False
         self._input_revision = 0
         self._preview_inputs: _ImportInputs | None = None
         self.state = "empty"
@@ -257,6 +260,8 @@ class BibImportView:
     def _source(self) -> str:
         if self.mode == "paste":
             return self.paste_text if self.paste_text.strip() else ""
+        if self.mode == "dir":
+            return self.dir_path if self.dir_path.strip() else ""
         return self.path if self.path.strip() else ""
 
     def _inputs(self) -> _ImportInputs:
@@ -273,6 +278,9 @@ class BibImportView:
 
     def _can_confirm(self) -> bool:
         return bool(self.payload) and bool(self.expect_sha) and not self._is_stale() \
+            and (self.mode != "dir" or (bool(self.expect_source_sha)
+                                       and self._directory_counts()["included"] > 0
+                                       and self.payload.get("would_write") is not False)) \
             and not self.busy and self.state not in ("loading", "running", "failure",
                                                      "stale", "success", "nothing")
 
@@ -296,8 +304,13 @@ class BibImportView:
         self._render()
 
     def _on_path(self, e) -> None:
-        self.path = e.control.value or ""
-        self._store_set("recent.bib_import", self.path)
+        value = e.control.value or ""
+        if self.mode == "dir":
+            self.dir_path = value
+            self._store_set("recent.bib_import_dir", value)
+        else:
+            self.path = value
+            self._store_set("recent.bib_import", value)
         self._invalidate("来源已修改，请重新预览")
         self._refresh_preview_button()
 
@@ -345,6 +358,7 @@ class BibImportView:
         self._input_revision += 1
         self._preview_inputs = None
         self.path = ""
+        self.dir_path = ""
         self.paste_text = ""
         self.issue = ""
         self.slug = ""
@@ -352,6 +366,8 @@ class BibImportView:
         self.force = False
         self.payload = None
         self.expect_sha = ""
+        self.expect_source_sha = ""
+        self.scan_open = False
         self.state = "empty"
         self.dirty_reason = ""
         self.confirm_layer = False
@@ -363,6 +379,13 @@ class BibImportView:
     # ── 引擎命令 ─────────────────────────────────────────────────────
     def _build_call(self, inputs: _ImportInputs, *, dry_run: bool,
                     expect_sha: str = "") -> EB.EngineCall:
+        if inputs.mode == "dir":
+            call = EB.bibdb_import_dir_call(
+                root=inputs.source, dry_run=dry_run, used_only=True,
+                expect_db_sha256=expect_sha,
+                expect_source_fingerprint="" if dry_run else self.expect_source_sha)
+            EB._append_opt(call.argv, "--db", inputs.db)
+            return call
         bib = self._paste_file(inputs.source) if inputs.mode == "paste" else inputs.source
         call = EB.bibdb_import_call(
             bib=bib, issue=inputs.issue, slug=inputs.slug, dry_run=dry_run,
@@ -428,6 +451,12 @@ class BibImportView:
             self._render()
             return
         payload = res.get("json") or {}
+        if inputs.mode == "dir" and (payload.get("scope") != "issue"
+                                     or payload.get("used_only") is not True):
+            self.state = "failure"
+            self.error = "未取得整期终稿引用筛选结果，请检查引擎版本后重试。"
+            self._render()
+            return
         # 旧版/测试替身可能不回传 sha，但本地前后指纹仍能证明库未变。
         # 生产引擎回传 sha 时继续以响应值为准，来源与库绑定不放松。
         preview_sha = str(payload.get("db_sha256_before") or start_sha or "")
@@ -450,7 +479,7 @@ class BibImportView:
             self._render()
             return
         summary = _summary_of(payload) or payload
-        if _int(summary.get("entries")) == 0:
+        if _int(summary.get("entries")) == 0 and inputs.mode != "dir":
             self.state = "failure"
             self.error = "没有解析到 BibTeX 条目；检查来源内容后重试。"
             self._mark("bib_import_preview", ok=False, code=res.get("code"),
@@ -459,13 +488,20 @@ class BibImportView:
             return
         self.payload = payload
         self.expect_sha = preview_sha
+        self.expect_source_sha = str(payload.get("source_fingerprint") or "") \
+            if inputs.mode == "dir" else ""
+        if self.expect_source_sha and (len(self.expect_source_sha) != 64 or
+                any(c not in "0123456789abcdefABCDEF" for c in self.expect_source_sha)):
+            self.expect_source_sha = ""
         self._preview_inputs = inputs
         self.dirty_reason = ""
         self.state = "ready"
         self.shown = 100
         self.filter = "all"
+        if inputs.mode == "dir" and not self.expect_source_sha:
+            self.dirty_reason = "无法确认来源指纹，请重新预览"
         self._mark("bib_import_preview", ok=True, code=res.get("code"),
-                   entries=_int(payload.get("entries")),
+                   entries=_int(summary.get("entries")),
                    sha=_sha8(self.expect_sha))
         self._render()
 
@@ -508,7 +544,8 @@ class BibImportView:
         if not res.get("ok"):
             if self._sha_mismatch(res):
                 self.state = "stale"
-                self.dirty_reason = "库指纹已变化，请重新预览"
+                self.dirty_reason = ("来源文件或库指纹已变化，请重新预览"
+                                     if inputs.mode == "dir" else "库指纹已变化，请重新预览")
                 self.error = self._error_text(res)
             else:
                 self.state = "failure"
@@ -563,6 +600,15 @@ class BibImportView:
         self._notify(_commit_notice(f"已写入 {added} 条新增 · {updated} 条更新",
                                     self.commit))
         self._render()
+        await self._refresh_library_stats()
+
+    async def _refresh_library_stats(self) -> None:
+        refresh = getattr(self.page, "_load_stats", None)
+        if callable(refresh):
+            try:
+                await refresh()
+            except Exception as exc:  # 统计刷新失败不影响已落盘结果。
+                self._mark("bib_import_stats_error", error=type(exc).__name__)
 
     def _sha_mismatch(self, res: dict) -> bool:
         text = f"{res.get('error') or ''} {res.get('stderr') or ''}"
@@ -599,6 +645,7 @@ class BibImportView:
             self.expect_sha = ""
             self.commit = None
             self._notify("已回退本次写入（生成了一条新提交，未推送）")
+            await self._refresh_library_stats()
         else:
             error = (result or {}).get("error") if isinstance(result, dict) else ""
             if isinstance(result, dict) and result.get("ok"):
@@ -643,6 +690,7 @@ class BibImportView:
                 "author": str(item.get("author") or fields.get("author")
                                or fields.get("editor") or ""),
                 "year": str(item.get("year") or fields.get("year") or ""),
+                "source": " / ".join(str(item[k]) for k in ("issue", "slug", "file") if item.get(k)),
                 "identity": str(item.get("identity") or ""),
                 "reason": str(item.get("reason") or ""),
                 "verified": item.get("verified"),
@@ -675,6 +723,7 @@ class BibImportView:
         p = t.palette
         details: list[ft.Control] = []
         key_line = " · ".join(part for part in (
+            row.get("source", ""),
             f"库键 {row['key']}" if row.get("key") else "",
             f"输入键 {row['incoming_key']}" if row.get("incoming_key") else "",
             f"第 {row['line']} 行" if row.get("line") else "",
@@ -734,7 +783,10 @@ class BibImportView:
         summary = _summary_of(payload) or payload
         changes = self._changes(payload)
         new = _int(summary.get("new"))
-        updated = _int(summary.get("updated")) + _int(summary.get("merged"))
+        updated = _int(summary.get("updated"))
+        # 整期回执仅为实际追加来源生成 merged 行；同源重复不算更新。
+        updated += (sum(row["status"] == "merged" for row in changes)
+                    if payload.get("used_only") else _int(summary.get("merged")))
         conflicts = _int(summary.get("conflicts"))
         raw_skipped = summary.get("skipped")
         skipped = (sum(_int(value) for value in raw_skipped.values())
@@ -766,6 +818,8 @@ class BibImportView:
         return rows
 
     def _consequence(self) -> str:
+        if self.mode == "dir" and (self.payload or {}).get("would_write") is False:
+            return "没有需要写入的变化"
         counts = self._counts()
         parts = []
         if counts["new"]:
@@ -841,7 +895,7 @@ class BibImportView:
                 padding=ft.Padding(left=0, top=t.px(4), right=0, bottom=t.px(4)),
                 content=ft.Column(spacing=t.sp("half"), controls=[
                     C.text(f"来源：{dict(MODES)[self.mode]} · "
-                           f"{self.path or ('粘贴文本 %d 行' % len(self.paste_text.splitlines())) or '未选择'}",
+                           f"{(self._source() if self.mode != 'paste' else '粘贴文本 %d 行' % len(self.paste_text.splitlines())) or '未选择'}",
                            t, "small", t.palette.text_muted, max_lines=1,
                            overflow=ft.TextOverflow.ELLIPSIS),
                     C.text_button("编辑参数…", lambda e: self._open_params(), t),
@@ -869,8 +923,8 @@ class BibImportView:
         else:
             field = C.floating_field(
                 t, "来源",
-                value=self.path,
-                hint=".bib 文件路径",
+                value=self.dir_path if self.mode == "dir" else self.path,
+                hint="选择一期目录" if self.mode == "dir" else ".bib 文件路径",
                 on_change=self._on_path, expand=True)
             # N01：登记本次渲染的来源框，供真实文件选择器回填。
             self._source_ref = [field]
@@ -884,9 +938,14 @@ class BibImportView:
         if self.mode in ("bib", "paste"):
             controls.append(self._check("verified", "标为已核实",
                                         self.verified))
-        more_label = "来源信息与选项 ▾" if self.more_open else "来源信息与选项 ▸"
-        controls.append(C.text_button(more_label, self._toggle_more, t))
-        if self.more_open:
+        if self.mode == "dir":
+            controls.append(C.text(
+                "仅入藏终稿实际引用的文献；未引用及无法确认的条目跳过。",
+                t, "caption", t.palette.text_muted))
+        else:
+            more_label = "来源信息与选项 ▾" if self.more_open else "来源信息与选项 ▸"
+            controls.append(C.text_button(more_label, self._toggle_more, t))
+        if self.more_open and self.mode != "dir":
             controls.append(C.text("来源追溯（可选）", t, "caption",
                                    t.palette.text_faint))
             controls.append(ft.Row(spacing=t.sp("1"), controls=[
@@ -963,24 +1022,28 @@ class BibImportView:
         if not self._source_ref:
             self._notify("来源输入框尚未就绪；请重新展开参数区再选。")
             return
-        kind = "file"
-        title = "选择来源 .bib"
+        mode = self.mode
+        kind = "dir" if mode == "dir" else "file"
+        title = "选择一期目录" if mode == "dir" else "选择来源 .bib"
         before = (self._source_ref[0].value or "").strip()
         try:
-            browse(self._source_ref, title, kind, "bib_import_src")
+            browse(self._source_ref, title, kind,
+                   "bib_import_dir" if mode == "dir" else "bib_import_src")
         except Exception as exc:  # noqa: BLE001 - 选择器实现因平台而异
             self._notify(f"文件选择器不可用：{type(exc).__name__}。可直接粘贴路径。")
             return
         self._picking = True
         source_ref = self._source_ref
-        self._task(lambda: self._watch_pick(before, source_ref))
+        self._task(lambda: self._watch_pick(before, source_ref, mode))
 
-    async def _watch_pick(self, before: str, source_ref: list | None = None) -> None:
+    async def _watch_pick(self, before: str, source_ref: list | None = None,
+                          mode: str | None = None) -> None:
         """等真实选择结果写回输入框；取消时保持原值、不报错。
 
         选择结果异步写回且不触发 on_change，因此固定使用发起选择时的控件引用；
         等待期间若选择器仍为 opening 就继续轮询，结束但值未变化则视为取消。
         """
+        mode = mode or self.mode
         try:
             for _ in range(240):
                 await asyncio.sleep(0.25)
@@ -993,8 +1056,14 @@ class BibImportView:
                     return
                 after = (field.value or "").strip()
                 if after != before and after:
-                    self.path = after
-                    self._store_set("recent.bib_import", after)
+                    if mode != self.mode:
+                        return
+                    if mode == "dir":
+                        self.dir_path = after
+                        self._store_set("recent.bib_import_dir", after)
+                    else:
+                        self.path = after
+                        self._store_set("recent.bib_import", after)
                     self._invalidate("来源已修改，请重新预览")
                     self._mark("bib_import_browse", mode=self.mode,
                                picked=True)
@@ -1059,8 +1128,9 @@ class BibImportView:
         # 窄窗的页面级 ListView 与宽窗的自滚动预览栏都遵循这一约束。
         auto_height = narrow or scrolled
         controls: list[ft.Control] = [
-            C.section_label("预览结果", t,
-                            note="预览" if self.payload is None else "预览 · 未写库"),
+            C.section_label("入藏结果" if self.state == "success" else "预览结果", t,
+                            note=("已写入" if self.state == "success" else
+                                  "预览" if self.payload is None else "预览 · 未写库")),
             ft.Container(height=t.px(6)),
         ]
         if self.state == "success":
@@ -1107,10 +1177,10 @@ class BibImportView:
         t = self.t
         counts = self._counts()
         payload = self.payload or {}
-        sha = _sha8(str(payload.get("db_sha256_before") or ""))
+        sha = _sha8(str(payload.get("db_sha256_after") or payload.get("db_sha256_before") or ""))
         band = S.summary_band(t, [
             {"label": "新增", "value": str(counts["new"]), "hint": "条 · 写进库", "tone": "success"},
-            {"label": "更新", "value": str(counts["updated"]), "hint": "条 · 覆盖旧值", "tone": "accent"},
+            {"label": "更新", "value": str(counts["updated"]), "hint": "条 · 含合并来源", "tone": "accent"},
             {"label": "冲突", "value": str(counts["conflicts"]), "hint": "条 · 进待处理", "tone": "warn"},
             {"label": "跳过", "value": str(counts["skipped"]), "hint": "条 · 未改动", "tone": "neutral"},
         ])
@@ -1151,11 +1221,114 @@ class BibImportView:
             ft.Container(height=t.px(4)),
             results,
         ]
+        if self.mode == "dir":
+            controls.insert(0, self._directory_scan(payload))
         for line in warn_lines:
             controls.append(C.text(f"注意 · {line}", t, "caption", t.palette.warn,
                                    max_lines=1, overflow=ft.TextOverflow.ELLIPSIS))
         block = ft.Column(spacing=t.sp("half"), controls=controls)
         return block
+
+    def _directory_counts(self, payload: dict | None = None) -> dict:
+        payload = self.payload if payload is None else payload
+        result = (payload or {}).get("result") or {}
+        slugs = set()
+        counts = {"manuscripts": 0, "bib_files": 0, "included": 0,
+                  "unreferenced": 0, "unconfirmed": 0, "missing": 0,
+                  "skipped_manuscripts": 0, "unconfirmed_files": 0}
+        missing = set()
+        for issue in result.get("issues") or []:
+            counts["skipped_manuscripts"] += len(issue.get("skipped") or [])
+            for row in (issue.get("files") or []) + (issue.get("skipped") or []):
+                slugs.add((issue.get("issue"), row.get("slug")))
+            for row in issue.get("files") or []:
+                selection = row.get("selection") or {}
+                if row.get("file"):
+                    counts["bib_files"] += 1
+                counts["unconfirmed_files"] += selection.get("status") in {"unresolved", "partial"}
+                for target, source in (("included", "selected"), ("unreferenced", "uncited"),
+                                       ("unconfirmed", "unresolved")):
+                    counts[target] += _int(selection.get(source))
+                missing.update((issue.get("issue"), row.get("slug"), key)
+                               for key in selection.get("missing_keys") or [])
+        counts["manuscripts"] = len(slugs)
+        counts["missing"] = len(missing)
+        return counts
+
+    def _directory_scan(self, payload: dict) -> ft.Control:
+        """只展示引擎扫描回执，不在外壳重新识别稿件、Bib 或引用关系。"""
+        t = self.t
+        result = payload.get("result") or {}
+        counts = self._directory_counts(payload)
+        issues = result.get("issues") or []
+        controls = [
+            C.text(f"期内稿件 {counts['manuscripts']} · Bib 文件 {counts['bib_files']}",
+                   t, "small", t.palette.text_muted),
+            C.text(f"纳入 {counts['included']} · 未引用跳过 {counts['unreferenced']} · "
+                   f"无法确认 {counts['unconfirmed']} · 缺少条目 {counts['missing']}",
+                   t, "caption", t.palette.text_muted),
+            C.text_button("稿件与 Bib 明细 ▾" if self.scan_open else "稿件与 Bib 明细 ▸",
+                          self._toggle_scan, t),
+        ]
+        if issues:
+            issue = issues[0]
+            status = "已核实" if issue.get("finished") else "未核实"
+            controls.insert(0, C.text(f"{issue.get('issue') or '本期'} · 来源标为{status}",
+                                      t, "small", t.palette.text_muted))
+        if counts["skipped_manuscripts"] or counts["unconfirmed_files"]:
+            controls.insert(2, C.text(
+                f"跳过稿件 {counts['skipped_manuscripts']} · 无法确认 Bib {counts['unconfirmed_files']}",
+                t, "caption", t.palette.warn))
+        if self.scan_open:
+            shown_warnings = set()
+            for issue in issues:
+                controls.append(C.text(str(issue.get("issue") or ""), t, "small"))
+                for row in issue.get("files") or []:
+                    controls.append(C.text(
+                        f"{row.get('slug') or '—'} / {row.get('file') or '—'}",
+                        t, "caption", t.palette.text_muted, selectable=True))
+                    detail = row.get("selection") or {}
+                    if detail:
+                        controls.append(C.text(
+                            f"纳入 {_int(detail.get('selected'))} · "
+                            f"未引用 {_int(detail.get('uncited'))} · "
+                            f"无法确认 {_int(detail.get('unresolved'))}",
+                            t, "caption", t.palette.text_faint))
+                    if detail.get("tex"):
+                        controls.append(C.text(f"终稿：{detail['tex']}", t, "caption",
+                                               t.palette.text_faint, selectable=True))
+                    reason = detail.get("reason") or row.get("reason") or row.get("warning")
+                    for entry in detail.get("entries") or []:
+                        label = {"used": "纳入", "uncited": "未引用", "unresolved": "无法确认"}.get(
+                            entry.get("status"), "无法确认")
+                        if entry.get("role") == "dependency":
+                            label = "依赖条目"
+                        controls.append(C.text(
+                            f"{label} {entry.get('key') or '—'}"
+                            + (f"：{entry['reason']}" if entry.get("reason") and entry["reason"] != reason else ""),
+                            t, "caption", t.palette.text_muted, selectable=True))
+                    if detail.get("missing_keys"):
+                        controls.append(C.text("缺少 Bib 条目：" + "、".join(detail["missing_keys"]),
+                                               t, "caption", t.palette.warn, selectable=True))
+                    if reason:
+                        shown_warnings.add(f"{issue.get('issue')}/{row.get('slug')}/{row.get('file')}：{reason}")
+                        if reason != "终稿引用键在 Bib 中缺失：" + "、".join(detail.get("missing_keys") or []):
+                            controls.append(C.text(str(reason), t, "caption", t.palette.text_faint))
+                for row in issue.get("skipped") or []:
+                    shown_warnings.add(f"{issue.get('issue')}/{row.get('slug')}：{row.get('reason')}")
+                    controls.append(C.text(
+                        f"跳过 {row.get('slug') or '—'}：{row.get('reason') or '无法确认'}",
+                        t, "caption", t.palette.warn, selectable=True))
+            for warning in result.get("warnings") or []:
+                if warning in shown_warnings:
+                    continue
+                controls.append(C.text(str(warning), t, "caption", t.palette.warn,
+                                       selectable=True))
+        return ft.Column(spacing=t.sp("half"), controls=controls)
+
+    def _toggle_scan(self, e=None) -> None:
+        self.scan_open = not self.scan_open
+        self._render()
 
     def _preview_table(self, *, narrow: bool) -> tuple[ft.Column, Callable[[], None]]:
         t = self.t
@@ -1249,6 +1422,10 @@ class BibImportView:
             f"库指纹 {sha} · 1 条本地提交 · 不推送",
             "页内不可撤销，只能回退本次提交。",
         ]
+        if self.mode == "dir":
+            issues = ((self.payload or {}).get("result") or {}).get("issues") or []
+            label = issues[0].get("issue") if issues else "本期"
+            lines.insert(0, f"请确认{label}已定稿。只写入预览中纳入的条目。")
         return ft.Container(
             bgcolor=p.accent_soft, border=C.box(t, p.accent),
             border_radius=t.radius("sm"),

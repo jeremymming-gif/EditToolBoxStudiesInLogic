@@ -3800,6 +3800,30 @@ def _issue_is_finished(issue_path: str) -> tuple[bool, str]:
     return False, "缺 `000 …` 目录（未定稿/非成品期）"
 
 
+def scan_issue(issue_path: str) -> IssueScan:
+    """只扫描指定一期；不枚举或读取相邻期。旧入口仍只接受编号稿件目录。"""
+    issue_path = os.path.abspath(issue_path)
+    name = os.path.basename(issue_path)
+    if not paths.ISSUE_RE.match(name) or not os.path.isdir(issue_path):
+        raise BibDBError(f"这不是一个可识别的期目录：{issue_path}")
+    finished, evidence = _issue_is_finished(issue_path)
+    files: list[BibFile] = []
+    skipped: list[dict] = []
+    for slug in sorted(os.listdir(issue_path)):
+        author_dir = os.path.join(issue_path, slug)
+        if not os.path.isdir(author_dir):
+            continue
+        if not _AUTHOR_DIR_RE.match(slug):
+            continue
+        selected, how, warning = _select_bib(author_dir, slug)
+        if selected is None:
+            skipped.append({"slug": slug, "reason": how})
+            continue
+        files.append(BibFile(name, slug, selected, os.path.join(author_dir, selected),
+                             how, warning))
+    return IssueScan(name, issue_path, finished, evidence, files, skipped)
+
+
 def scan_manuscripts(root: str, *, through_year: int | None = None,
                      finished_only: bool = False) -> list[IssueScan]:
     """**只读**扫描稿件仓各期，返回每期要导入的成品 bib 与跳过原因。
@@ -3822,19 +3846,7 @@ def scan_manuscripts(root: str, *, through_year: int | None = None,
         finished, evidence = _issue_is_finished(issue_path)
         if finished_only and not finished:
             continue
-        files: list[BibFile] = []
-        skipped: list[dict] = []
-        for slug in sorted(os.listdir(issue_path)):
-            author_dir = os.path.join(issue_path, slug)
-            if not (_AUTHOR_DIR_RE.match(slug) and os.path.isdir(author_dir)):
-                continue
-            selected, how, warning = _select_bib(author_dir, slug)
-            if selected is None:
-                skipped.append({"slug": slug, "reason": how})
-                continue
-            files.append(BibFile(name, slug, selected, os.path.join(author_dir, selected),
-                                 how, warning))
-        scans.append(IssueScan(name, issue_path, finished, evidence, files, skipped))
+        scans.append(scan_issue(issue_path))
     return scans
 
 

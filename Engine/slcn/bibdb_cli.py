@@ -2906,6 +2906,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="只导入 ≤ 该年份的期（0 = 不限）")
     ind.add_argument("--finished-only", action="store_true",
                      help="只导入有成品期证据（`000 …` 目录）的期")
+    ind.add_argument("--used-only", action="store_true",
+                     help="仅用于显式指定的一期目录：按终稿 TeX 的引用和 nocite 筛选；"
+                          "无法判定的条目列入明细并跳过，不回退全量")
+    ind.add_argument("--expect-source-fingerprint", default="", metavar="SHA",
+                     help="校验单期源文件清单及内容指纹；不符退出 2 且不写库，需重新预览")
     ind.add_argument("--force", action="store_true",
                      help="允许覆盖已核实条目（旧字段全量进 conflicts 留档）")
     ind.add_argument("--dry-run", action="store_true",

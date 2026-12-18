@@ -1827,8 +1827,10 @@ def bibdb_import_dir_call(
     dry_run: bool = True,
     force: bool = False,
     expect_db_sha256: str = "",
+    used_only: bool = False,
+    expect_source_fingerprint: str = "",
 ) -> EngineCall:
-    """入藏整期目录 / 稿件库：import-dir --json（dry_run=True 只算不写）。"""
+    """入藏目录；used_only 显式筛选一期终稿引用，来源指纹与库指纹共同保护写入。"""
     args = ["import-dir", "--json"]
     _append_opt(args, "--root", root)
     _append_opt(args, "--through-year", through_year)
@@ -1836,6 +1838,8 @@ def bibdb_import_dir_call(
     _append_flag(args, "--force", force)
     _append_flag(args, "--dry-run", dry_run)
     _append_opt(args, "--expect-db-sha256", expect_db_sha256)
+    _append_flag(args, "--used-only", used_only)
+    _append_opt(args, "--expect-source-fingerprint", expect_source_fingerprint)
     return _call("bibdb.py", args, "整期入藏预览" if dry_run else "整期写入引用库")
 
 

@@ -18,6 +18,8 @@ from slcn.bibdb_reports import (
     _record_brief,
 )  # noqa: F401
 from slcn.bibparse import pair_summary
+from slcn.bibdb_used import plan_manuscript, source_snapshot, scan_issue_used
+from slcn.bibdb_core import _fail, _normalize_sha256_arg
 
 def _change_rows(before: dict, store) -> list[dict]:
     """导入前后对比 → 逐条变化明细（给 `--dry-run --json` 与界面用）。
@@ -75,25 +77,16 @@ def _issue_dir_if_any(root: str) -> str:
 
 
 def _import_one_issue(store, issue_path: str, *, force: bool,
-                      through_year: int = 0, finished_only: bool = False) -> dict:
+                      through_year: int = 0, finished_only: bool = False,
+                      used_only: bool = False) -> dict:
     """只导入**一期**目录（界面「入藏」页选整期根目录时用）。
 
-    为什么不直接调 `slcn.bibdb.import_manuscripts()`：它按「稿件库根」扫**全部**期。
-    本批约束是核心只读，所以这里把 `import_manuscripts()` 的**编排**照搬一份，但
-    **判据一步都不重写**：选哪份 bib（`scan_manuscripts`）、怎么读（`read_bib_text`）、
-    成品期/未定稿怎么定 verified（`IssueScan.finished`）、怎么入库（`store.import_bib_text`）
-    全部调核心的公开函数。返回结构与 `import_manuscripts()` 完全相同（只含这一期）。
+    旧模式只选编号目录的成品 Bib；终稿模式由 bibdb_used 解析来源和引用。
+    两种模式沿用 Store 的去重、来源合并与核实状态规则。
     """
     issue = os.path.abspath(issue_path)
     parent = os.path.dirname(issue)
-    scans = [scan for scan in bibdb.scan_manuscripts(parent)
-             if os.path.abspath(scan.path) == issue]
-    if not scans:
-        raise bibdb.BibDBError(
-            f"这不是一个可识别的期目录：{issue}\n"
-            "  判据与 import-dir 的稿件库扫描同源：目录名要形如 `2026年第2期(87)`，"
-            "并且它的上级目录里放着各期目录。")
-    scan = scans[0]
+    scan = scan_issue_used(issue) if used_only else bibdb.scan_issue(issue)
     # --through-year / --finished-only 在「稿件库根」模式由核心扫描负责过滤；单期模式
     # 核心不走 scan_manuscripts(root) 的过滤参数，这里补同一口径（否则参数会被静默忽略）。
     year_match = re.match(r"^(\d{4})年第", scan.issue)
@@ -104,7 +97,51 @@ def _import_one_issue(store, issue_path: str, *, force: bool,
     total = bibdb.ImportReport()
     warnings: list[str] = []
     file_rows: list[dict] = []
+    change_rows: list[dict] = []
     for bib_file in scan.files:
+        if used_only:
+            jobs = plan_manuscript(bib_file)
+            for job in jobs:
+                filename = (paths.rel(job["path"], os.path.join(issue, bib_file.slug))
+                            if job.get("path") else "")
+                if not job.get("path"):
+                    reason = (job.get("selection") or {}).get("reason") or "无法确认终稿 Bib 或引用范围"
+                    scan.skipped.append({"slug": bib_file.slug, "reason": reason})
+                    warnings.append(f"{scan.issue}/{bib_file.slug}：{reason}")
+                    continue
+                source = {
+                    "kind": bibdb.KIND_PUBLISHED if scan.finished else bibdb.KIND_IMPORTED,
+                    "issue": scan.issue, "slug": bib_file.slug, "file": filename,
+                }
+                omitted = []
+                selected_text = job["selected_text"]
+                report = store.import_bib_text(selected_text, source, verified=scan.finished,
+                                               force=force)
+                for row in job["selection"]["entries"]:
+                    if row["status"] == "used":
+                        continue
+                    report.entries += 1
+                    report.skipped[row["reason"]] += 1
+                    omitted.append({
+                        "key": row["key"], "incoming_key": row["key"], "status": "skipped",
+                        "skip_code": row["status"], "reason": row["reason"],
+                        "line": row["line"], "issue": scan.issue,
+                        "slug": bib_file.slug, "file": filename,
+                    })
+                if job["selection"]["status"] in {"unresolved", "partial"}:
+                    warnings.append(f"{scan.issue}/{bib_file.slug}/{filename}："
+                                    + job["selection"]["reason"])
+                if job.get("warning"):
+                    warnings.append(f"{scan.issue}/{bib_file.slug}/{filename}：{job['warning']}")
+                total.merge(report)
+                change_rows.extend(dict(row, issue=scan.issue, slug=bib_file.slug, file=filename)
+                                   for row in report.change_rows)
+                change_rows.extend(omitted)
+                file_rows.append({
+                    "slug": bib_file.slug, "file": filename, "how": "tex-used-only",
+                    "selection": job["selection"], "report": report.summary(),
+                })
+            continue
         try:
             text, text_warning = bibdb.read_bib_text(bib_file.path)
         except bibdb.BibDBError as exc:
@@ -134,8 +171,11 @@ def _import_one_issue(store, issue_path: str, *, force: bool,
         "skipped": scan.skipped,
         "report": total.summary(),
     }
-    return {"root": parent, "issues": [row], "total": total.summary(),
-            "warnings": warnings}
+    result = {"root": parent, "issues": [row], "total": total.summary(),
+              "warnings": warnings}
+    if used_only:
+        result["changes"] = change_rows
+    return result
 
 
 # ── 子命令 ──────────────────────────────────────────────────────────────────
@@ -207,6 +247,10 @@ def cmd_import_bib(args) -> int:
 
 
 def cmd_import_dir(args) -> int:
+    used_only = bool(getattr(args, "used_only", False))
+    expected_source = getattr(args, "expect_source_fingerprint", "")
+    if (used_only or expected_source) and not getattr(args, "root", ""):
+        return _fail(args, "--used-only / --expect-source-fingerprint 必须显式指定一期目录")
     root = args.root or paths.manuscripts_root()
     if not root:
         print(f"≡ bibdb import-dir：{paths.describe()}")
@@ -215,6 +259,22 @@ def cmd_import_dir(args) -> int:
     # 判据与核心 `scan_manuscripts` 同源（`paths.ISSUE_RE`），不是另写一套。
     issue_only = _issue_dir_if_any(root)
     try:
+        if (used_only or expected_source) and not issue_only:
+            raise bibdb.BibDBError("--used-only / --expect-source-fingerprint 仅支持一期目录，"
+                                  "不接受稿件库根目录")
+        if expected_source and not used_only:
+            raise bibdb.BibDBError("--expect-source-fingerprint 需与 --used-only 同用")
+        expected_source = _normalize_sha256_arg(expected_source, "--expect-source-fingerprint")
+        if used_only and not args.dry_run and not (
+                expected_source and _normalize_sha256_arg(
+                    getattr(args, "expect_db_sha256", ""), "--expect-db-sha256")):
+            raise bibdb.BibDBError("整期入藏请先预览，写入时须同时提供来源和引用库指纹")
+        options = {"used_only": used_only, "through_year": args.through_year,
+                   "finished_only": bool(args.finished_only), "force": bool(args.force)}
+        source_files, source_fingerprint = source_snapshot(issue_only, options) \
+            if used_only else ([], "")
+        if expected_source and expected_source != source_fingerprint:
+            raise bibdb.BibDBError("期目录源文件已变化，预览已失效；请重新预览，未写库")
         path = _db_path(args)
         db_existed = os.path.isfile(path)
         path, store = _open_store(args, create=True)
@@ -223,24 +283,32 @@ def cmd_import_dir(args) -> int:
         if issue_only:
             result = _import_one_issue(store, issue_only, force=args.force,
                                        through_year=args.through_year,
-                                       finished_only=args.finished_only)
+                                       finished_only=args.finished_only,
+                                       used_only=used_only)
         else:
             result = bibdb.import_manuscripts(store, root, force=args.force,
                                               through_year=args.through_year,
                                               finished_only=args.finished_only)
-        changes = _change_rows(before, store)
-        written = False if args.dry_run else store.save()
+        changes = result.get("changes", []) if used_only else _change_rows(before, store)
+        if used_only and source_snapshot(issue_only, options)[1] != source_fingerprint:
+            raise bibdb.BibDBError("扫描期间期目录源文件已变化；请重新预览，未写库")
+        _write_guard(path, args)
+        would_write = store.dirty or store.aliases_dirty
+        written = False if args.dry_run or (used_only and not would_write) else store.save()
         stats = store.stats()
         db_sha_after = bibdb.db_sha256(path)
     except bibdb.BibDBError as exc:
-        print(f"✗ {exc}", file=sys.stderr)
-        return 2
+        return _fail(args, exc)
     payload = {"db": path, "written": written,
                "dry_run": bool(args.dry_run), "db_existed": db_existed,
                "db_sha256_before": db_sha_before, "db_sha256_after": db_sha_after,
                "root": os.path.abspath(root),
                "scope": "issue" if issue_only else "manuscripts",
+               "used_only": used_only,
+               "source_files": source_files, "source_fingerprint": source_fingerprint,
                "result": result, "stats": stats, "changes": changes}
+    if used_only:
+        payload["would_write"] = bool(would_write)
     if args.json:
         _print_json(payload)
         return 0

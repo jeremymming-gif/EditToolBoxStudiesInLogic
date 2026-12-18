@@ -234,11 +234,11 @@ def test_provenance_inputs_appear_only_once_in_optional_section(tmp_path, mode):
     assert any(node.hint_text == "如 01 Lei_Wang" and node.tooltip for node in fields)
 
 
-def test_import_modes_only_offer_file_and_paste(tmp_path):
+def test_import_modes_offer_file_issue_and_paste(tmp_path):
     host = _Host(_db(tmp_path))
     view = BI.BibImportView(host)
     labels = _labels(view._params(narrow=False))
-    assert BI.MODES == (("bib", "单个 .bib"), ("paste", "粘贴文本"))
+    assert BI.MODES == (("bib", "单个 .bib"), ("dir", "整期目录"), ("paste", "粘贴文本"))
     assert "来源" in labels and "来源 *" not in labels
     assert "截止年份" not in labels and "只要已完期" not in labels
 
