@@ -263,6 +263,47 @@ def require_author(info: Review) -> None:
         raise ValueError("未识别书评人；请在作者元数据中补填书评人（命令行 --author-cn），再点“预览元数据”核对。")
 
 
+def cli_output_identity(args, source, metadata, *, lang, structured, overrides,
+                        source_author, fail, report_name_error):
+    """CLI 命名与书评写前校验；普通文章仍调用门面提供的既有作者推断。"""
+    if args.article_type == "bookreview":
+        review = inspect_review(source, [metadata] if metadata else [],
+                                book_title=args.review_book_title, lang=lang)
+        author = review.author
+        author_why = "可靠的源稿书评人署名"
+    else:
+        author, author_why = source_author(source, metadata)
+    try:
+        name, name_why = naming.resolve_output_name(
+            explicit_name=args.name,
+            explicit_author=args.author,
+            author_from_source=author,
+            source_desc=Path(source).name,
+        )
+    except naming.AuthorNameError as exc:
+        report_name_error("name")
+        if args.article_type == "bookreview":
+            fail("未识别可靠的源稿书评人，无法自动命名；请填写输出文件夹名（命令行 --name），"
+                 "或指定命名用姓名（--author）。署名信息请在“预览元数据”中核对、补填。")
+        fail(str(exc))
+    print(f"第一作者  {author or '（未从源读到）'}  ← {author_why or '用户指定'}")
+    print(f"输出名    {name}  ← {name_why}")
+
+    for h in naming.homographs(author or args.author or ""):
+        print(f"  ⚠ 多音字需确认：{h}  如读音不对，请用 --name 显式指定")
+
+    # 先完成命名；预估不要求书目/署名。正式校验必须早于任何 --force 清理。
+    if args.article_type == "bookreview" and not args.dry_run:
+        try:
+            require_book(review)
+            review.author = manual_author(structured, overrides, lang=lang) or review.author
+            require_author(review)
+        except ValueError as exc:
+            fail(str(exc))
+    # 人工作者元数据只用于署名，不改变上述自动命名或预估回执的源稿作者。
+    return author, name
+
+
 def required(pairs, article_type):
     if article_type != "bookreview":
         return pairs

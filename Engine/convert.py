@@ -405,41 +405,12 @@ def main() -> int:
     print(f"模板      {T.describe(sel)}")
 
     # ④ 输出名（强制：拿不到就问用户，不猜）
-    if args.article_type == "bookreview":
-        from slcn import article_type as _article
-        _review = _article.inspect_review(source, [metadata] if metadata else [],
-                                         book_title=args.review_book_title, lang=lang)
-        author = _review.author
-        author_why = "可靠的源稿书评人署名"
-    else:
-        author, author_why = author_from_source(source, metadata)
-    try:
-        name, name_why = N.resolve_output_name(
-            explicit_name=args.name,
-            explicit_author=args.author,
-            author_from_source=author,
-            source_desc=os.path.basename(source),
-        )
-    except N.AuthorNameError as e:
-        receipt.report("name")
-        if args.article_type == "bookreview":
-            die("未识别可靠的源稿书评人，无法自动命名；请填写输出文件夹名（命令行 --name），"
-                "或指定命名用姓名（--author）。署名信息请在“预览元数据”中核对、补填。")
-        die(str(e))
-    print(f"第一作者  {author or '（未从源读到）'}  ← {author_why or '用户指定'}")
-    print(f"输出名    {name}  ← {name_why}")
-
-    for h in N.homographs(author or args.author or ""):
-        print(f"  ⚠ 多音字需确认：{h}  如读音不对，请用 --name 显式指定")
-
-    if args.article_type == "bookreview" and not args.dry_run:
-        try:
-            _article.require_book(_review)
-            _review.author = (_article.manual_author(structured_meta, collect_overrides(args),
-                                                     lang=lang) or _review.author)
-            _article.require_author(_review)
-        except ValueError as exc:
-            die(str(exc))
+    from slcn import article_type as _article
+    author, name = _article.cli_output_identity(
+        args, source, metadata, lang=lang, structured=structured_meta,
+        overrides=collect_overrides(args), source_author=author_from_source,
+        fail=die, report_name_error=receipt.report,
+    )
 
     out_root = os.path.abspath(args.out)
     # 同名输出根直接使用，避免套两层。桌面预估与实际交付共用这个路径。

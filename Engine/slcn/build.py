@@ -2452,7 +2452,7 @@ def _report_bib_zero_cites(tex: str, n_bib: int, say, warnings: list[str],
 
 
 def apply_proof_autofix(tex: str, lang: str) -> tuple[str, dict[str, int]]:
-    """把一校初排安全子集套到初排稿上，返回 (新文本, {规则 id: 改动数})。
+    r"""把一校初排安全子集套到初排稿上，返回 (新文本, {规则 id: 改动数})。
 
     两通道共用（Word ⑤′ 与 LaTeX 第 ⑥ 步之后），只改产物、不碰源稿。
     ZH-10/11（脚注/引用在逗号后）不是 fixable 替换，而是按**命中 span** 用
