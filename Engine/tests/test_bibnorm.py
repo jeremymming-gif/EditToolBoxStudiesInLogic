@@ -25,6 +25,7 @@ r"""bibnorm：**整行注释**的旧条目不得被当成真条目（**第 133 �
 """
 import os
 import sys
+import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ENGINE = os.path.dirname(_HERE)
@@ -34,6 +35,7 @@ for _p in (_ENGINE, os.path.join(_ENGINE, "vendor")):
 
 from slcn import bibcheck  # noqa: E402
 from slcn import bibnorm  # noqa: E402
+from slcn import bibdb  # noqa: E402
 
 FAILS = []
 
@@ -352,6 +354,164 @@ check("⑦-4 repair ②：英文编号书经新增路由归位（其余规则不
       repr(_d1.bib_entries[1]))
 check("⑦-4 repair ②：未命中条目原样保留、顺序不变",
       _d1.bib_entries[2] == _keep, repr(_d1.bib_entries[2]))
+
+# ⑧ B-405：mix 只识别完整双语外观，作者逗号不拆，不凭汉字补 cn。
+_MIX_CASES = [
+    ("Li 李甲, J.", "A Synthetic Logic 合成逻辑"),
+    ("Li 李甲, J. X. and Wang 王乙, Y.", "Synthetic Logic: {A} Study 合成逻辑研究"),
+    ("Lǚ 吕甲, É. X.-Y. and Chén 陈乙, C.", "Études on Logic 逻辑研究"),
+    ("Lu\u0308 吕甲, E\u0301.", "Logic and Inference 逻辑与推理"),
+    ("Li 李甲, J. and Wang 王乙, Y. and Chén 陈丙, C. and Zhao 赵丁, D. and Lǚ 吕戊, W.",
+     "A Synthetic Logic 合成逻辑"),
+    ("Li 李甲, J. and Wang 王乙, Y. and Chén 陈丙, C. and others",
+     "A Synthetic Logic 合成逻辑"),
+]
+for _i, (_au, _ti) in enumerate(_MIX_CASES):
+    check(f"⑧ mix 正例 {_i}：双语作者/题名（多作者、首字母、重音）",
+          bibnorm.is_mix_entry(_au, _ti))
+    check(f"⑧ mix 正例 {_i}：detect_userf 不误补（含 extra 中文元数据）",
+          bibnorm.detect_userf(_au, _ti, "中文来源") == "")
+    for _type in ("article", "book"):
+        _raw = (f"@{_type}{{Mix{_i}, author={{{_au}}}, title={{{_ti}}}, "
+                "year={2026}, journal={Synthetic Journal}, volume={1}, number={1}, "
+                "pages={1--2}, publisher={Synthetic Press}, address={Test City}}")
+        _norm, _log = bibnorm.normalize_bib(_raw)
+        _entry = bibnorm.split_entries(_norm)[0]
+        _fields = dict(bibnorm.parse_fields(_entry[1]))
+        check(f"⑧ mix {_type} {_i}：类型/键/原字段保全，且不造 userf",
+              _entry[0] == f"@{_type}{{Mix{_i},"
+              and _fields == dict(bibnorm.parse_fields(bibnorm.split_entries(_raw)[0][1]))
+              and not _log)
+        check(f"⑧ mix {_type} {_i}：重跑逐字节幂等",
+              bibnorm.normalize_bib(_norm) == (_norm, []))
+
+_NOT_MIX = [
+    ("普通中文", "李甲 and 王乙", "合成逻辑", "cn"),
+    ("普通英文", "Smith, A. and Jones, B.", "Synthetic Logic", ""),
+    ("普通日文", "山田太郎", "論理の研究", "jp"),
+    ("仅双语作者", _MIX_CASES[0][0], "Synthetic Logic", "cn"),
+    ("仅双语题名", "Li, J.", _MIX_CASES[0][1], "cn"),
+    ("仅中文题名", _MIX_CASES[0][0], "合成逻辑", "cn"),
+    ("缺作者", "", _MIX_CASES[0][1], "cn"),
+    ("缺题名", _MIX_CASES[0][0], "", "cn"),
+    ("作者缺拼音姓", "李甲, J.", _MIX_CASES[0][1], "cn"),
+    ("作者顺序错", "Li, J. 李甲", _MIX_CASES[0][1], "cn"),
+    ("作者缺中文", "Li, J.", _MIX_CASES[0][1], "cn"),
+    ("作者用全名", "Li 李甲, Jia", _MIX_CASES[0][1], "cn"),
+    ("首字母缺句点", "Li 李甲, J", _MIX_CASES[0][1], "cn"),
+    ("首字母小写", "Li 李甲, j.", _MIX_CASES[0][1], "cn"),
+    ("多作者半双语", "Li 李甲, J. and Wang, Y.", _MIX_CASES[0][1], "cn"),
+    ("缩略名单半双语", "Li 李甲, J. and Wang, Y. and others", _MIX_CASES[0][1], "cn"),
+    ("只有 others", "others", _MIX_CASES[0][1], "cn"),
+    ("others 在首位", "others and Li 李甲, J.", _MIX_CASES[0][1], "cn"),
+    ("others 在中间", "Li 李甲, J. and others and Wang 王乙, Y.", _MIX_CASES[0][1], "cn"),
+    ("others 重复", "Li 李甲, J. and others and others", _MIX_CASES[0][1], "cn"),
+    ("中文逗号", "Li 李甲，J.", _MIX_CASES[0][1], "cn"),
+    ("错误作者分隔", "Li 李甲, J., Wang 王乙, Y.", _MIX_CASES[0][1], "cn"),
+    ("非拉丁拼音姓", "Ли 李甲, J.", _MIX_CASES[0][1], "cn"),
+    ("非拉丁首字母", "Li 李甲, Я.", _MIX_CASES[0][1], "cn"),
+    ("题名顺序错", _MIX_CASES[0][0], "合成逻辑 Synthetic Logic", "cn"),
+    ("题名无分界", _MIX_CASES[0][0], "Synthetic Logic合成逻辑", "cn"),
+    ("数字不是英文题名", _MIX_CASES[0][0], "123 合成逻辑", "cn"),
+    ("非拉丁译题", _MIX_CASES[0][0], "Логика 合成逻辑", "cn"),
+    ("含日文假名", _MIX_CASES[0][0], "Synthetic Logic 論理の研究", "jp"),
+]
+for _name, _au, _ti, _uf in _NOT_MIX:
+    check(f"⑧ mix 反例 {_name}：不命中，userf 沿用原规则",
+          not bibnorm.is_mix_entry(_au, _ti) and bibnorm.detect_userf(_au, _ti) == _uf)
+    _norm, _ = bibnorm.normalize_bib(f"@misc{{NoMix, author={{{_au}}}, title={{{_ti}}}}}")
+    _fields = dict(bibnorm.parse_fields(bibnorm.split_entries(_norm)[0][1]))
+    check(f"⑧ mix 反例 {_name}：归一化不意外豁免 userf",
+          _fields.get("userf", "") == _uf)
+
+for _uf in ("cn", "jp", "mix", "manual"):
+    _raw = f"@book{{Explicit, author={{{_MIX_CASES[0][0]}}}, title={{{_MIX_CASES[0][1]}}}, userf={{{_uf}}}}}"
+    _norm, _ = bibnorm.normalize_bib(_raw)
+    check(f"⑧ mix 显式 userf={_uf}：保留人工字段，不静默删除",
+          dict(bibnorm.parse_fields(bibnorm.split_entries(_norm)[0][1]))["userf"] == _uf)
+
+_mix_book = {"author": _MIX_CASES[0][0], "title": _MIX_CASES[0][1], "edition": "2nd"}
+_mixed_fields = bibnorm.book_edition_into_title("MixBook", "book", list(_mix_book.items()), [])
+check("⑧ mix 书籍按英文体例处理版次，仍可识别双语格式",
+      bibnorm.is_english_book(_mix_book)
+      and dict(_mixed_fields)["title"] == _mix_book["title"] + ", (2nd)"
+      and "edition" not in dict(_mixed_fields)
+      and bibnorm.is_mix_entry(_mix_book["author"], dict(_mixed_fields)["title"]))
+check("⑧ 英文作者正常倒装，中文姓名保持原样",
+      bibnorm.normalize_author_field("Alice Smith and Bob Jones") == "Smith, A. and Jones, B."
+      and bibnorm.normalize_author_field("Alice Smith and Bob Jones and others")
+      == "Smith, A. and Jones, B. and others"
+      and bibnorm.normalize_author_field("李甲 and 王乙") == "李甲 and 王乙")
+check("⑧ 普通英文书籍判据与半双语边界",
+      bibnorm.is_english_book({"title": "Synthetic Logic"})
+      and not bibnorm.is_english_book({"title": _MIX_CASES[0][1], "author": "Li, J."}))
+
+# ⑨ B-405：Bib 输出与入库共用姓名保护；只测内存，不保存库。
+for _i, (_au, _ti) in enumerate([("Lin 林甲, J.", "Synthetic Logic 合成逻辑"), *_MIX_CASES]):
+    for _role in ("author", "editor"):
+        _input = {_role: "  " + _au.replace(", ", " ,  ") + "  ", "title": _ti, "year": "2026"}
+        _canon = bibdb.canonical_fields(_input)
+        check(f"⑨ canonical_fields {_role} {_i}：双语姓名逗号保留且幂等",
+              _canon == {_role: _au, "title": _ti, "year": "2026"}
+              and bibdb.canonical_fields(_canon) == _canon)
+        check(f"⑨ canonical_fields {_role} {_i}：原始/归一化字段摘要一致",
+              bibdb.content_sha256("book", _input) == bibdb.content_sha256("book", _canon))
+        _bib, _ = bibnorm.normalize_bib(
+            "@book{Synthetic," + ",".join(f"{n}={{{v}}}" for n, v in _input.items()) + "}")
+        _rendered = dict(bibnorm.parse_fields(bibnorm.split_entries(_bib)[0][1]))
+        check(f"⑨ Bib/入库 {_role} {_i}：共用清理输出相同",
+              {n: v for n, v in _rendered.items() if n != "userf"} == _canon)
+        check(f"⑨ Bib/入库 {_role} {_i}：仅 editor 不充当双语 author，仍补 cn",
+              _rendered.get("userf", "") == ("cn" if _role == "editor" else ""))
+
+for _raw, _expected in (
+    ("林甲，王乙、陈丙,赵丁", "林甲 and 王乙 and 陈丙 and 赵丁"),
+    ("林甲 and 王乙", "林甲 and 王乙"),
+    ("Lin 林甲, Jia", "Lin 林甲 and Jia"),
+    ("Lin 林甲，J.", "Lin 林甲 and J."),
+    ("Smith ,  A. and Jones,B.", "Smith, A. and Jones, B."),
+):
+    for _role in ("author", "editor"):
+        check(f"⑨ 普通姓名 {_role} {_raw}：旧分隔语义不变",
+              bibdb.canonical_fields({_role: _raw}) == {_role: _expected})
+
+with tempfile.TemporaryDirectory(prefix="slcn_b405_") as _tmp:
+    _memory = bibdb.Store(os.path.join(_tmp, "never-saved-synthetic.jsonl"))
+    _synthetic = {"author": "Lin 林甲, J. and Lǚ 吕乙, É. and others",
+                  "editor": "Chén 陈丙, C.", "title": "Synthetic Logic 合成逻辑", "year": "2026"}
+    _source = {"kind": "imported", "note": "B-405 synthetic in-memory test"}
+    _memory.import_entry("Synthetic2026", "book", _synthetic, _source, verified=False)
+    _memory.import_entry("Synthetic2026", "book", _synthetic, _source, verified=False)
+    _records = _memory.records()
+    check("⑨ 合成入库：作者/编者保全，重复导入仍仅一条",
+          len(_records) == 1 and _records[0]["fields"] == _synthetic)
+    check("⑨ 合成入库：摘要与规范字段一致，记录结构有效",
+          len(_records) == 1
+          and _records[0]["content_sha256"] == bibdb.content_sha256("book", _synthetic)
+          and not bibdb.validate_record(_records[0]))
+
+# ⑩ B-405：author/editor 顺序不影响 mix；缺 author 时仅以 editor 提供语种线索。
+for _label, _people, _title, _expected_uf in (
+    ("双语 author", [("author", "Li 李甲, J."), ("editor", "Smith, B.")], "Test 测试", ""),
+    ("双语 editor 不替代单语 author", [("author", "Smith, B."), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("仅双语 editor", [("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("空白 author", [("author", "  "), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("仅中文 editor", [("editor", "李甲")], "Test", "cn"),
+    ("仅日文 editor", [("editor", "山田太郎")], "テスト", "jp"),
+    ("仅英文 editor", [("editor", "Smith, B.")], "Test", ""),
+    ("英文 author 仍忽略中文 editor 线索", [("author", "Smith, B."), ("editor", "李甲")], "Test", ""),
+):
+    for _reverse in (False, True):
+        _ordered = list(reversed(_people)) if _reverse else _people
+        _raw = "@incollection{A," + ",".join(
+            f"{n}={{{v}}}" for n, v in [*_ordered, ("title", _title)]) + "}"
+        _normalized, _ = bibnorm.normalize_bib(_raw)
+        _fields = dict(bibnorm.parse_fields(bibnorm.split_entries(_normalized)[0][1]))
+        check(f"⑩ {_label} reverse={_reverse}：语种仅由真实 author 或 editor 线索决定",
+              _fields.get("userf", "") == _expected_uf)
+        check(f"⑩ {_label} reverse={_reverse}：姓名字段保全，重跑幂等",
+              all(_fields[n] == v.strip() for n, v in _people)
+              and bibnorm.normalize_bib(_normalized) == (_normalized, []))
 
 print()
 print(f"\n{'=' * 66}")

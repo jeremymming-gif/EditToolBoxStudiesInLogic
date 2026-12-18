@@ -501,6 +501,21 @@ class WorkflowFieldReview(IsolatedTest):
         self.assertTrue(actual.endswith(article("UNUSED", number="5")))
         self.assertEqual(hashlib.sha256(self.db_path.read_bytes()).hexdigest(), db_before)
 
+    def test_mix_requires_review_of_both_fields_and_userf_removal(self):
+        old = article(author="林甲", title="论推理", userf="cn")
+        reply = article(author="Lin 林甲, J.", title="On Inference 论推理")
+        task = self.prepare(old)
+        self.import_reply(task, reply)
+        first = self.preview()
+        rows = first.state["conflicts"]
+        self.assertEqual({row["field"] for row in rows}, {"author", "title", "userf"})
+        self.assertEqual(fields(first.bib["text"]), fields(old))
+        chosen = {row["conflict_id"]: "reply" for row in rows}
+        accepted = self.preview(decisions=chosen)
+        self.assertEqual(fields(accepted.bib["text"]), fields(reply))
+        self.assertNotIn("userf", fields(accepted.bib["text"]))
+        self.assertEqual(self.bib.read_text(encoding="utf-8"), old)
+
     def test_missing_library_keeps_reason_and_reviews_ai_fields(self):
         task = self.prepare()
         self.import_reply(task)

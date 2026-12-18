@@ -5,9 +5,8 @@ import os, re
 
 from slcn import aibib as _aibib, bibdb as _bibdb
 from slcn import coop as _coop, paths as _paths, refmark as _refmark, search as _search
-from slcn import ruleset as _ruleset, taskcard as _taskcard
-from slcn import __version__ as _ENGINE_VERSION
-from slcn.convert_metadata import WORD_EXT, die, detect_lang
+from slcn import ruleset as _ruleset
+from slcn.convert_metadata import WORD_EXT, die
 from slcn.convert_stage import (
     LLM_FULLTEXT_CHUNK_CHARS, LLM_FULLTEXT_REPORT_SUFFIX, _FINISH_WHY,
     _fulltext_chunk_items, _llm_fulltext_review, _llm_fulltext_system,
@@ -430,29 +429,10 @@ def run_verify_refs(args, res, *, out_dir, stem, verify_max):
     #    或有原文」都生成；两种旧情形的产物逐字节不变（第五节只在「0 条 + 有原文」时追加）。
     if res.bib_path or raw_ref_lines:
         print("\n⑪ 生成参考文献核实任务书", flush=True)
-        # B-288：任务书 v2 的任务卡需要 TASK-ID。ID 的输入**不复用**
-        # `params["fingerprint"]`：指纹不含稿件 sha256/语种，转发任务书后分不清稿件。
-        # `verify-max` 与 mode 拼进 scope 串：同一份 bib 换 --verify-max 必须换 ID（C1）。
-        _scope_keys = (sorted(scope.scope_keys)
-                       if scope.scope_keys is not None else ["*"])
-        _scope_keys = [*_scope_keys,
-                       f"verify-max={verify_max}", f"mode={scope.mode}"]
-        try:
-            _src_sha = (_coop.sha256_file(args.source)
-                        if os.path.isfile(args.source) else "")
-        except OSError:
-            _src_sha = ""
-        # 语种与任务卡同源：`convert.py` 的 `lang` 是局部变量（门面这一批不许改），
-        # `run_coop_taskbook()` 拿到的是同一个 `args.lang or detect_lang(...)`。
-        try:
-            _lang = args.lang or detect_lang(
-                args.source, getattr(args, "metadata", None))[0]
-        except Exception:  # noqa: BLE001  判语种失败不该连累任务书生成
-            _lang = args.lang or "zh"
-        _tid = _taskcard.task_id(
-            source_sha256=_src_sha, engine_version=_ENGINE_VERSION,
-            ruleset_id=_ruleset.RULESET_ID, schema=_taskcard.TASKBOOK_SCHEMA,
-            kind="BIB", lang=_lang, scope_keys=_scope_keys, label=stem)
+        _lang, _tid = _refmark.verification_context(
+            bib_text, source=args.source,
+            lang=args.lang, metadata=getattr(args, "metadata", None),
+            scope=scope, verify_max=verify_max, stem=stem)
         # 第 128 条：只把**本次核实范围**内的条目列进逐条清单（`scope_keys=None` = 全量，
         # 与旧行为逐字节相同；给了集合则任务书头部多一行「本次核实范围」说明）。
         md = _refmark.build(bib_text, stem, raw_ref_lines=raw_ref_lines,
@@ -565,7 +545,8 @@ def run_verify_refs(args, res, *, out_dir, stem, verify_max):
         _budget_prompts = [
             _refmark.entry_prompt(et, k, body, raw_by_key.get(k, ""),
                                   search=cfg.uses_web_search,
-                                  evidence=(evidence or {}).get(k))
+                                  evidence=(evidence or {}).get(k),
+                                  lang=_lang)
             for et, k, body in ai_entries
         ]
         _budget_est = _coop.estimate_api_budget(system, _budget_prompts, max_tokens)
@@ -613,7 +594,7 @@ def run_verify_refs(args, res, *, out_dir, stem, verify_max):
         # 并进去等于把残缺当完整（「假完整比明显缺失更危险」，第 54/59 条）。
         replies: dict[str, str] = {}
         unclean_replies: dict[str, str] = {}
-        for et, k, body in ai_entries:
+        for (et, k, body), prompt in zip(ai_entries, _budget_prompts):
             n_try += 1
             # 进度：**发起请求之前**先打一行，这样「卡住」时能一眼看出卡在哪一条
             # （界面上一条请求最长可能等 60 秒，中间没有任何输出会很像是死掉了）。
@@ -623,9 +604,7 @@ def run_verify_refs(args, res, *, out_dir, stem, verify_max):
             # 返回的字符串与从前逐字节相同）。第 66 条的教训是：解析器丢字段时，
             # 模型只能「如实」报告我们丢的信息——看上去像模型不行，其实喂的是残缺件。
             # `search=` 只在开了联网检索时追加一行引导（关着时逐字节不变）。
-            prompt = _refmark.entry_prompt(et, k, body, raw_by_key.get(k, ""),
-                                           search=cfg.uses_web_search,
-                                           evidence=(evidence or {}).get(k))
+            # 复用预算估算的完整请求，保证语种与计费估算同源。
             n_calls += 1
             # 统一入口：chat（默认，逐字节旧行为）/ responses（见 slcn/llm.py）。
             got = llm.complete(cfg, system, prompt, response_format=None,

@@ -24,6 +24,8 @@ AI 376 次调用 / 2,538,740 prompt tokens；而且模型 `deepseek-flash` 忽�
     cd Engine && /opt/homebrew/bin/python3.14 tests/test_verify_scope.py
 """
 import glob
+import contextlib
+import io
 import json
 import os
 import re
@@ -33,6 +35,8 @@ import sys
 import tempfile
 import threading
 import zipfile
+from pathlib import Path
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from xml.sax.saxutils import escape
 
@@ -302,6 +306,7 @@ for _p, _txt in ((_tex_path, TEX), (_nocite_path, TEX_NOCITE), (_bib_path, BIB))
 _ENV = {k: v for k, v in os.environ.items() if not k.startswith("SLCN_")}
 _ENV["PYTHONPATH"] = os.pathsep.join([_ENGINE, os.path.join(_ENGINE, "vendor")])
 _ENV["PYTHONIOENCODING"] = "utf-8"
+_ENV["SLCN_MANUSCRIPTS"] = os.path.join(TMP, "empty-manuscripts")
 
 
 def _run(out_root, extra, source=_tex_path):
@@ -602,6 +607,96 @@ else:
     finally:
         m4.close()
 
+# ══ (g) mix：规则、语种、预算与实际逐条请求同源（纯 mock）══════════════════
+print("\n── (g) mix：旧 API/预算上下文与披露边界 ──")
+from slcn import convert_bib, coop, taskcard  # noqa: E402
+from slcn.build import BuildResult  # noqa: E402
+from convert import build_arg_parser  # noqa: E402
+
+_mix_bib = """@article{MixArticle,
+ author={林甲}, title={论推理}, journal={测试刊}, year={2020}
+}
+@book{MixBook,
+ author={顾乙}, title={逻辑史}, publisher={测试社}, year={2021}
+}
+@book{Outside,
+ author={何丙}, title={范围外论著}, publisher={测试社}, year={2022}
+}
+"""
+_mix_dir = Path(TMP) / "mix"
+_mix_dir.mkdir()
+_mix_source = _mix_dir / "source.tex"
+_mix_tex = _mix_dir / "product.tex"
+_mix_bibpath = _mix_dir / "reference.bib"
+_mix_source.write_text("Synthetic English manuscript", encoding="utf-8")
+_mix_tex.write_text(r"\parencite{MixArticle,MixBook}", encoding="utf-8")
+_mix_bibpath.write_text(_mix_bib, encoding="utf-8")
+_mix_body = (r"LOCAL-ONLY-BODY: 林甲 discusses inference \parencite{MixArticle}. "
+             r"The work 逻辑史 is discussed \parencite{MixBook}. "
+             r"何丙 also appears in local prose.")
+_mix_res = BuildResult(str(_mix_tex), str(_mix_bibpath), None, body_text=_mix_body)
+
+
+def _mix_run(*extra, lang="en", thinking=None, retry=False):
+    args = build_arg_parser().parse_args([
+        "--source", str(_mix_source), "--out", str(_mix_dir), "--lang", lang,
+        "--no-bibdb", "--verify-refs", "--no-ai-merge", *extra])
+    captured = []
+
+    def complete(cfg, system, prompt, **kw):
+        captured.append((system, prompt, kw))
+        if retry and len(captured) == 1:
+            return None
+        return _REPLY_A
+
+    with (patch.dict(os.environ, {k: v for k, v in _ENV.items()
+                                  if not k.startswith("SLCN_")}
+                     | {"SLCN_MANUSCRIPTS": _ENV["SLCN_MANUSCRIPTS"]}, clear=True),
+          patch.object(llm, "config_from_env", return_value=llm.LLMConfig("mock", "", "mock")),
+          patch.object(llm, "request_params_from_env", return_value=(None, 256, thinking)),
+          patch.object(llm, "complete", side_effect=complete),
+          patch.object(llm, "thinking_rejected", return_value=True),
+          patch.object(llm, "LAST_FINISH", "stop"),
+          patch.object(llm, "LAST_USAGE", {}),
+          patch.object(coop, "estimate_api_budget", wraps=coop.estimate_api_budget) as estimate,
+          contextlib.redirect_stdout(io.StringIO())):
+        result = convert_bib.run_verify_refs(args, _mix_res, out_dir=str(_mix_dir),
+                                           stem="Synthetic", verify_max=200)
+    md = (_mix_dir / "Synthetic_文献核实.md").read_text(encoding="utf-8")
+    return result, captured, estimate, md
+
+
+_ret, _sent, _estimate, _md = _mix_run()
+_systems = [s for s, p, kw in _sent]
+_prompts = [p for s, p, kw in _sent]
+check("(g) 两条委派保持，只发送逐条提示，不扩大范围",
+      len(_sent) == 2 and "### `Outside`" not in _md
+      and all("Outside" not in p for p in _prompts))
+check("(g) 共享规则含 article/book 示例，任务书与 API 规范相同",
+      refmark.MIX_RULE in _md and all(refmark.MIX_RULE in s for s in _systems))
+check("(g) 任务书与逐条 API 稿件语种相同",
+      "稿件语种：英文（en）" in _md
+      and all("稿件语种：英文（en）" in p for p in _prompts))
+check("(g) 预算 system/prompts 与实际发送逐字节相同",
+      _estimate.call_count == 1 and _estimate.call_args.args[:2] == (_systems[0], _prompts))
+check("(g) 原始正文与范围外正文内容未外发，产物 Bib 未改",
+      all("LOCAL-ONLY-BODY" not in s + p and "何丙" not in s + p for s, p, kw in _sent)
+      and "LOCAL-ONLY-BODY" not in _md
+      and _mix_bibpath.read_text(encoding="utf-8") == _mix_bib)
+_blocked, _blocked_sent, _blocked_est, _blocked_md = _mix_run("--ai-budget-tokens", "1")
+check("(g) 预算超限仍退出 2、零请求，预算含 mix 上下文",
+      _blocked == 2 and not _blocked_sent
+      and _blocked_est.call_args.args[1] == _prompts)
+_zh_ret, _zh_sent, _, _zh_md = _mix_run(lang="zh")
+check("(g) 中文稿语种与任务身份一起改变，共用规则完整保留",
+      all("稿件语种：中文（zh）" in p for s, p, kw in _zh_sent)
+      and refmark.manuscript_context("zh") in _zh_md and refmark.MIX_RULE in _zh_md
+      and taskcard.extract_task_id(_zh_md) != taskcard.extract_task_id(_md))
+_retry_ret, _retry_sent, _, _retry_md = _mix_run(thinking={"type": "disabled"}, retry=True)
+check("(g) thinking 拒收只重试该条，重试 prompt 不变且后续不再发送 thinking",
+      len(_retry_sent) == 3 and _retry_sent[0][:2] == _retry_sent[1][:2]
+      and _retry_sent[0][2]["thinking"] == {"type": "disabled"}
+      and all(row[2]["thinking"] is None for row in _retry_sent[1:]))
 # ── 清理 ──────────────────────────────────────────────────────────────────
 shutil.rmtree(TMP, ignore_errors=True)
 

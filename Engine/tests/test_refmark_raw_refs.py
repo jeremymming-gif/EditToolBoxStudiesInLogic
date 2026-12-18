@@ -120,6 +120,12 @@ check("(b) 说明了为什么（解析器要求 `作者. 年. 题名[M]. 出版�
       "作者. 年. 题名[M]. 出版信息" in md_b)
 check("(b) 指明按第一节规范结构化、守第三节要求",
       "第一节的 bib 规范" in md_b and "第三节的全部要求" in md_b)
+check("(b) 未解析兜底同样遵守 mix 例外，不一律补 cn",
+      "非 mix 中文条目带 `userf = {cn}`、mix 按英文体例且不填 `userf`" in md_b)
+md_en_raw = refmark.build("", "Raw_Stem", lang="en", raw_ref_lines=RAW_LINES)
+check("(b) 英文稿未解析文献只提供共享规则与语种",
+      "稿件语种：英文（en）" in md_en_raw
+      and refmark.MIX_RULE in md_en_raw)
 
 pos, order_ok, missing = -1, True, []
 for ln in RAW_LINES:

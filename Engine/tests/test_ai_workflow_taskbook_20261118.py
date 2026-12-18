@@ -516,6 +516,49 @@ class DefaultRuleSectionsTest(unittest.TestCase):
                 self.assertNotIn("#### " + rule["title"], text)
 
 
+class MixTaskbookTest(unittest.TestCase):
+    def test_shared_rule_and_language_render_without_conflicting_cn_rule(self):
+        from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        from slcn.mix_rules import MIX_RULE
+        for lang, label in (("en", "英文"), ("zh", "中文")):
+            with self.subTest(lang=lang):
+                text = render_taskbook(context=_build(
+                    tex=r"\cite{K01}", state=_state(entry="convert"),
+                    evidence={"manuscript_lang": lang}, rules=DEFAULT_RULE_SECTIONS))
+                self.assertEqual(text.count(MIX_RULE), 1)
+                self.assertIn("非 mix 条目只看作者和题名", text)
+                self.assertEqual(text.count(f"稿件语种：{label}。"), 1)
+                self.assertNotIn("正文提及：", text)
+
+    def test_language_keeps_delegation_and_preserved_materials_unchanged(self):
+        state = _state(safe=("K03",), entry="convert")
+        before = _build(tex=r"\cite{K01,K03}", state=state)
+        after = _build(tex=r"\cite{K01,K03}", state=state,
+                       evidence={"manuscript_lang": "en"})
+        self.assertEqual(before["sets"], after["sets"])
+        self.assertEqual(before["items"], after["items"])
+        text = render_taskbook(context=after)
+        self.assertIn("@article{K01", text)
+        for private in ("@article{K02", "@book{K03", "A Book Title"):
+            self.assertNotIn(private, text)
+        self.assertNotIn("slcn.ai_result/3", text)
+
+    def test_standalone_bib_without_body_does_not_infer_mix(self):
+        from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        text = render_taskbook(context=_build(rules=DEFAULT_RULE_SECTIONS))
+        self.assertEqual(text.count("独立 Bib 未提供正文；不推断 mix 资格"), 1)
+        self.assertIn("未提供正文时，不新增 mix", text)
+        self.assertNotIn("正文提及：", text)
+
+    def test_unselected_bib_task_does_not_render_language_or_mix_rules(self):
+        from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        text = render_taskbook(context=_build(
+            state=_state(exec_cats=("text",)), evidence={"manuscript_lang": "en"},
+            rules=DEFAULT_RULE_SECTIONS))
+        for marker in ("稿件语种", "双语对照混合参考文献", "正文提及："):
+            self.assertNotIn(marker, text)
+
+
 class EditorialTaskbookTest(unittest.TestCase):
     def test_nocite_retains_evidenced_missing_key(self):
         ctx = _build(
@@ -536,9 +579,10 @@ class EditorialTaskbookTest(unittest.TestCase):
         text = render_taskbook(context=_build(
             bib=bib, tex=r"\cite{K01}", rules=DEFAULT_RULE_SECTIONS))
         self.assertIn("期刊论文", text)
+        self.assertNotIn("#### 专著 `book`", text)
         self.assertIn("@string{acm", text)
         for forbidden in ("A Book Title", "Springer-Verlag", "PREAMBLE_SENTINEL",
-                          "COMMENT_SENTINEL", "专著", "slcn.ai_result/3"):
+                          "COMMENT_SENTINEL", "slcn.ai_result/3"):
             self.assertNotIn(forbidden, text)
 
     def test_dependency_only_is_read_only_with_used_string_chain(self):

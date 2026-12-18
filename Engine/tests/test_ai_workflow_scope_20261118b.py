@@ -969,6 +969,82 @@ An anonymous sample paragraph.
 
 
 # ══ (f) 普通（非 AI）流程不受影响 ═══════════════════════════════════════════
+class MixConversionScopeTest(unittest.TestCase):
+    def test_converter_only_adds_language_without_body_disclosure(self):
+        from argparse import Namespace
+        from slcn import ai_workflow_convert as conv
+
+        with tempfile.TemporaryDirectory(prefix="slcn-b405-language-") as raw:
+            tex_path = Path(raw) / "generated.tex"
+            tex_path.write_text("Plain text.", encoding="utf-8")
+            for lang in ("en", "zh"):
+                with self.subTest(lang=lang):
+                    evidence, registered = conv._taskbook_evidence(
+                        Namespace(), Namespace(body_text="BODY-PRIVATE-SENTINEL"),
+                        execution=["bib_verify"], tex_path=str(tex_path),
+                        source="unused", bib_source="", metadata_paths=[], lang=lang)
+                    self.assertEqual(evidence, {"manuscript_lang": lang,
+                                                "generated_cite_contexts": {}})
+                    self.assertEqual(registered, {"fn_items": [], "meta_items": []})
+
+    def test_synthetic_bib_only_convert_rerun_keeps_protocol_and_scope(self):
+        with tempfile.TemporaryDirectory(prefix="slcn-b405-convert-") as raw:
+            root = Path(raw)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            source = inputs / "Anonymous.tex"
+            source_text = r"""\documentclass{article}
+\title{A Fictional Example}
+\author{Alice Example}
+\begin{document}
+\maketitle
+We discuss 林甲 and this work \cite{A}.
+
+The work 假设逻辑史 is considered \cite{B}.
+
+BODY-PRIVATE-SENTINEL is not citation context.
+\bibliographystyle{plain}
+\bibliography{Anonymous}
+\end{document}
+"""
+            source.write_text(source_text, encoding="utf-8")
+            bib_path = inputs / "Anonymous.bib"
+            bib_text = """@article{A,author={林甲},title={论虚构推理},journal={Example Journal},year={2020}}
+@book{B,author={顾乙},title={假设逻辑史},publisher={Example Press},year={2021}}
+@book{U,author={未引作者},title={UNDELEGATED-BIB-SENTINEL},year={2022}}
+"""
+            bib_path.write_text(bib_text, encoding="utf-8")
+            env = dict(os.environ, SLCN_MANUSCRIPTS=str(root / "absent-manuscripts"),
+                       SLCN_NOTES=str(root / "absent-notes"))
+            argv = [sys.executable, "-B", str(Path(_ENGINE) / "convert.py"),
+                    "--source", str(source), "--out", str(root / "out"), "--no-original",
+                    "--lang", "en", "--ai-taskbook-version", "3", "--ai-execute", "bib_verify",
+                    "--ai-work-dir"]
+            snapshots = []
+            for index in range(2):
+                work = root / f"task-{index}"
+                proc = subprocess.run([*argv, str(work)], capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                state = json.loads((work / ".aiw" / "state.json").read_text(encoding="utf-8"))
+                book = read_taskbook(work_dir=str(work))
+                self.assertTrue(book["ok"], book)
+                ctx = state["context"]
+                self.assertEqual(ctx["sets"]["T"], ["A", "B"])
+                self.assertEqual(ctx["sets"]["U"], ["U"])
+                self.assertEqual(ctx["source_evidence"]["manuscript_lang"], "en")
+                self.assertIn("稿件语种：英文。", book["text"])
+                self.assertNotIn("正文提及：", book["text"])
+                self.assertEqual(state["reply_schema"], "slcn.ai_result/3")
+                self.assertEqual(state["scope"]["exec"], ["bib_verify"])
+                self.assertFalse(state["scope"]["adopt"])
+                for hidden in ("UNDELEGATED-BIB-SENTINEL", "BODY-PRIVATE-SENTINEL", "BODY-1"):
+                    self.assertNotIn(hidden, book["text"])
+                snapshots.append((state["task_id"], book["text"]))
+            self.assertEqual(snapshots[0], snapshots[1])
+            self.assertEqual(source.read_text(encoding="utf-8"), source_text)
+            self.assertEqual(bib_path.read_text(encoding="utf-8"), bib_text)
+
+
 class PlainConvertUnaffectedTest(unittest.TestCase):
     """非 R3 流程仍然照旧查库（这里只证明流程能跑通、产物照旧生成）。"""
 

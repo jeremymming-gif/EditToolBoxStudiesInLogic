@@ -339,7 +339,7 @@ B-120 段；回归见 `tests/test_tail_block.py`。
 
 **第 288 批（B-288，任务书 v2）**：任务书文首新增「任务卡」（`slcn/taskcard.py`）——含与
 `params["fingerprint"]` **无关**的独立 `TASK-ID`（`<KIND>-<Author>-<8 hex>`；sha256 覆盖源稿
-sha256 / 引擎版本 / 规则集 / 附一 schema / kind / 语种 / 核实范围，`--verify-max` 变则 ID 变）、
+sha256 / 引擎版本 / 规则集 / 附一 schema / kind / 语种 / 核实范围；文献任务另计范围内的 Bib 条目与任务书规范，`--verify-max`、范围内条目或规范变化时 ID 改变）、
 5 条角色铁律、格式硬要求摘要、由 `proofcheck.RULES` **现生成**的 29 条免报清单（`slcn/ruleset.py`，
 `RULESET_ID=proof29+fmt11+v1`）与合成脱敏正反例（卡 ≤60 行，zh/en 双语）。正文按
 「`## 卷 A 文献核实` / `## 卷 B 全文核查` / `## 卷 C 元数据与脚注`」三卷组织，每卷卷末给
@@ -1170,8 +1170,8 @@ CLI 受控编译通过 `--on-change` 启用；`--only <序号列表>` 仅能与�
 - **`ai_workflow_taskbook.build_context(*, state, bib_text, tex_text, source_evidence,
   rule_sections) -> dict`**：按冻结原文逐字切片，产出 v3 context（集合 `O/C/R/F/T/U/M/A`、
   定义、条目、覆盖、正文单元）。`render_taskbook(*, context) -> str` 出八节固定顺序任务书。
-  `DEFAULT_RULE_SECTIONS` 为已放行的 8 类规则节常量（去真实案例、不自创判据）；
-  同一冻结输入重复渲染 SHA 一致。
+  `DEFAULT_RULE_SECTIONS` 提供通用规则和按文献类型选用的规则；
+  同一冻结输入重复渲染 SHA 一致。初排执行 `bib_verify` 时，`source_evidence` 提供 `manuscript_lang`（稿件语种）；不为 mix 追加正文或扩大委派范围；未提供正文的独立 Bib 不推断 mix。适用规则见 `docs/RULES.md` §四.1。字段采纳与回件协议不变。
 - **`ai_workflow.read_taskbook(*, work_dir, task_id='') -> dict`**：只读接口，
   返回恰好 `{ok,task_id,template_version,path,sha256,text,chars}`。只认状态登记的
   `taskbook{path,sha256}`，核 `task_id` 与文件实 SHA，不符/缺件整份降级 `ok=False, text=""`。

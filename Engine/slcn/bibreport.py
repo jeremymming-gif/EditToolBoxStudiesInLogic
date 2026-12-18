@@ -363,9 +363,11 @@ def check_spec(rep: Report, entries: list[Entry]) -> None:
                 )
 
         # ── userf：中文条目必须 `{cn}`（复用 bibnorm.detect_userf）──
-        au = f.get("author", "") or f.get("editor", "")
+        # 与归一化一致：editor 不冒充 author，仅在无 author 时提供语种线索。
+        au = f.get("author", "").strip()
         ti = f.get("title", "")
-        expect = bibnorm.detect_userf(au, ti)
+        extra = f.get("editor", "") if not au else ""
+        expect = bibnorm.detect_userf(au, ti, extra=extra)
         got = f.get("userf", "").strip()
         if expect and got != expect:
             rep.add(
@@ -376,11 +378,15 @@ def check_spec(rep: Report, entries: list[Entry]) -> None:
                 f"现状：{'未填' if not got else f'userf = {{{got}}}'}",
             )
         elif not expect and got:
+            detail = f"纯英文条目按规范不填 userf（现状 userf = {{{got}}}）"
+            if bibnorm.is_mix_entry(au, ti):
+                detail = (f"双语对照（mix）条目按英文体例不填 userf（现状 userf = {{{got}}}），"
+                          "请人工核对")
             rep.add(
                 e.key,
                 "spec",
                 LEVEL_INFO,
-                f"纯英文条目按规范不填 userf（现状 userf = {{{got}}}）",
+                detail,
             )
 
         # ── 英文作者 / 编者一律倒装（编辑部 2026-10-15 **硬规则**）──
@@ -414,7 +420,7 @@ def check_spec(rep: Report, entries: list[Entry]) -> None:
         #    按中文译著体例校验（缺（著）/缺（译）/误用 `and`），**不在这里报**。
         raw_au = f.get("author", "").strip()
         if raw_au:
-            if bibcheck.author_has_role_mark(raw_au):
+            if bibcheck.author_has_role_mark(raw_au) or bibnorm.is_mix_entry(raw_au, ti):
                 pass
             else:
                 clean_au = bibnorm._clean_field_value("author", raw_au)
@@ -430,7 +436,7 @@ def check_spec(rep: Report, entries: list[Entry]) -> None:
         # ── 多作者：逗号与 and 混用（任务书第一节第 2 条的实测错名案例）──
         if raw_au:
             seg = raw_au
-            if " and " in seg and "," in seg:
+            if " and " in seg and "," in seg and not bibnorm.is_mix_entry(raw_au, ti):
                 for part in seg.split(" and "):
                     head = part.split(",")[0].strip()
                     if "," in part and len(head.split()) > 1:

@@ -613,6 +613,8 @@ def _taskbook_evidence(args, res, *, execution, tex_path, source, bib_source,
         if cited:
             # 交给 build_context / state_v3 判「引用范围判得出」用，避免退回保守全量。
             evidence["cited_keys"] = sorted(cited)
+    if "bib_verify" in execution:
+        evidence["manuscript_lang"] = str(lang or "")
     if "bib_verify" in execution and has_body:
         generated_contexts: dict[str, str] = {}
         searchable = bibcheck.strip_comments(body)

@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 # 期刊别名 → BibLaTeX 标准字段
 FIELD_ALIASES = {
@@ -56,10 +57,61 @@ FIELD_ALIASES = {
 #     cn    ← 全中文 1000 条 / 中文作者+英文标题 38 条
 #     (无)  ← 纯英文 3551 条
 #     jp / jps ← 日文（含假名）45 条
-# 判据：**内容含中文 → cn；含假名 → jp；纯英文 → 不填**。
+# 判据：已规范的双语对照 mix → 不填；其余含假名 → jp、含中文 → cn。
 
 _KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 _CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _latin_letter(char: str) -> bool:
+    return char.isalpha() and "LATIN" in unicodedata.name(char, "")
+
+
+def _is_mix_author(author: str) -> bool:
+    """逐人严格识别「拼音姓 中文全名, 名首字母.」，不推断译名或正文资格。"""
+    value = unicodedata.normalize("NFC", author or "").strip()
+    people = re.split(r"\s+and\s+", value)
+    # 沿用任务书的多作者缩略体例；others 只能在有具名作者时位于末尾。
+    if len(people) > 1 and people[-1] == "others":
+        people = people[:-1]
+    for person in people:
+        match = re.fullmatch(
+            r"(.+?)\s+([\u4e00-\u9fff]{2,})\s*,\s*([^,]+)", person.strip())
+        if not match:
+            return False
+        surname, _chinese, initials = match.groups()
+        # Unicode 拉丁字母包括带声调的拼音；不把任意非 ASCII 文字当作拼音。
+        words = re.split(r"[\s'’\-]+", surname)
+        if (not surname[0].isupper() or not all(words)
+                or not all(_latin_letter(c) for word in words for c in word)):
+            return False
+        if not re.fullmatch(r"[^\W\d_]\.(?:[\s-]*[^\W\d_]\.)*", initials):
+            return False
+        if not all(_latin_letter(c) and c.isupper() for c in initials if c.isalpha()):
+            return False
+    return True
+
+
+def is_mix_entry(author: str, title: str) -> bool:
+    """是否已按 mix 双语格式书写（仅判外观，不断言稿件语种或正文触发资格）。
+
+    作者须逐人是「拼音姓 中文全名, 名首字母.」（可末尾 and others），
+    题名须是「英文题名 中文原题」。
+    任一字段只有单语、顺序颠倒或含假名均不算；不凭汉字推断 mix。
+    """
+    if not _is_mix_author(author):
+        return False
+    # 大小写保护花括号不改变题名的中英顺序；原值不作改写。
+    value = unicodedata.normalize("NFC", (title or "").replace("{", "").replace("}", "")).strip()
+    if _KANA.search(value):
+        return False
+    first_cn = _CJK.search(value)
+    if not first_cn or first_cn.start() == 0 or not value[first_cn.start() - 1].isspace():
+        return False
+    english = value[:first_cn.start()].strip()
+    return (any(_latin_letter(c) for c in english)
+            and all(not c.isalpha() or _latin_letter(c) for c in english))
+
 
 # 应从条目里删除的字段（编辑部惯例）
 DROP_FIELDS = {
@@ -113,6 +165,9 @@ def _clean_field_value(name: str, value: str) -> str | None:
         return re.sub(r"^0+(?=\d)", "", v.strip())
     if name in ("author", "editor"):
         v = re.sub(r"\s+", " ", v).strip()
+        if _is_mix_author(v):
+            # 已有双语姓名的逗号是「姓, 名」界符；Bib 输出和入库共用此保护。
+            return re.sub(r"\s*,\s*", ", ", v)
         # 中文多作者用顿号/逗号分隔 → 统一为 `and`（BibLaTeX 的多作者分隔符）。
         # 实测人工：`刘淘宁 and 顿新国`（源稿是 `刘淘宁，顿新国`）
         if re.search(r"[\u4e00-\u9fff]", v):
@@ -128,11 +183,13 @@ def _clean_field_value(name: str, value: str) -> str | None:
 def detect_userf(author: str, title: str, extra: str = "") -> str:
     """判断条目该用哪个 userf 值。
 
-    中文 → 'cn'；日文（含假名）→ 'jp'；纯英文 → ''（不填）。
+    中文 → 'cn'；日文（含假名）→ 'jp'；英文或已规范 mix → ''（不填）。
     """
     blob = f"{author} {title} {extra}"
     if _KANA.search(blob):
         return "jp"
+    if is_mix_entry(author, title):
+        return ""
     if _CJK.search(blob):
         return "cn"
     return ""
@@ -365,9 +422,10 @@ def _sep_fixup(key: str, etype: str, new_fields: list[tuple[str, str]],
 
 
 def is_english_book(fields: dict[str, str]) -> bool:
-    """英文书籍？（书名非空、且没有汉字/假名 —— 只看书名，与字段清理口径无关）"""
+    """英文体例书籍：单语英文题名或已规范 mix；不推断正文触发资格。"""
     ti = fields.get("title") or ""
-    return bool(ti.strip()) and not re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", ti)
+    return (bool(ti.strip()) and not re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", ti)
+            or is_mix_entry(fields.get("author", ""), ti))
 
 
 def _strip_outer_parens(s: str) -> str:
@@ -391,7 +449,7 @@ def book_edition_into_title(key: str, etype: str, new_fields: list[tuple[str, st
     ⚠️ 只在**能安全判定**时动手，其余一律原样留着（宁缺勿编）：
       · 只对 `@book`；
       · **SEP 词条除外**（它的 `edition` 是存档季节，见第 84 条）；
-      · 书名必须**没有汉字/假名**（这条口径说的是「英文书籍」；中文书的版次写法没定，别乱搬）；
+      · 书名没有汉字/假名或条目已是规范 mix（中文书的版次写法没定，别乱搬）；
       · `title` 与 `edition` 都要有值；书名里**已经**出现这个版次的字样 → 当成已经写好，不重复搬。
     """
     if etype != "book":
@@ -856,9 +914,11 @@ def normalize_bib(text: str, *, strip_urls: bool = False) -> tuple[str, list[str
 
         # 自动补 userf：中文条目没填就补 cn（实测全库有 82 条中文漏填）
         if not any(n == "userf" for n, _ in new_fields):
-            au = next((v for n, v in new_fields if n in ("author", "editor")), "")
+            # mix 只认真实 author；无 author 时 editor 仅作普通语种线索。
+            au = next((v for n, v in new_fields if n == "author"), "")
             ti = next((v for n, v in new_fields if n == "title"), "")
-            uf = detect_userf(au, ti)
+            extra = next((v for n, v in new_fields if n == "editor"), "") if not au else ""
+            uf = detect_userf(au, ti, extra=extra)
             if uf:
                 new_fields.append(("userf", uf))
                 notes.append(f"{key}: 补 userf = {{{uf}}}")

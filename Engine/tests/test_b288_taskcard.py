@@ -3,7 +3,7 @@
 
 不做端到端（那是 e2e 的事）：这里只钉**任务卡本体的契约**——
   · C1 卡在题名之后、`## 一` 之前；TASK-ID 纯函数、稳定、对 7 个输入全敏感；
-  · C2 SPEC_MD/SOURCES_MD/FORMAT_MD/_ITEM10_COOP 一字节不改；默认参数输出 == v1；
+  · C2 B-405 精准更新 mix 规范；来源与委派约束不变；默认输出仍逐字节锁定；
   · C3 golden 逐字节 + pinned sha256；
   · C4 免报清单 29 条由 `proofcheck.RULES` 生成（条数/id 集合/标题/默认动作全同源）；
   · C6 卡 ≤60 行、正反例条数、全合成脱敏；
@@ -18,6 +18,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 _ENGINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ENGINE))
@@ -50,14 +51,14 @@ BIB_SHA = "cd2e180eaa8c1a2a10865ecfc97bc27adad393cd2b5ba7c2ab68e340dd89e56e"
 SCOPE = ["Doe1999", "Quine1970", "San_Zhang2020", "mode=all", "verify-max=200"]
 TID = "BIB-San_Zhang-19db7b80"
 
-#: C2 冻结常量与 v1 输出的 pinned sha256（2026-10-31 于 base 348ed03 实测）。
-SHA_SPEC = "cba4a9acd087a8d4d0e9561e58f3d20050f142d098492105fd5141493afeb492"
+#: C2 pinned sha256；B-405 仅更新 mix 规范及语种说明，来源与委派常量保持冻结。
+SHA_SPEC = "f11840ac4806309e381079f169fc75eaeaf0ecdfbf0966ea19410875f298c469"
 SHA_SOURCES = "df25a7a11ebdd0c4159aa0086ac758e44c6c1b3de2c3909a96897f1c3c258366"
-SHA_FORMAT = "0cdf6977057211de331dfb03ed47fd17245826853753e4a21876636b60ede77f"
+SHA_FORMAT = "988dac83ec656d3e4ce81587cb58fef710afddad1d94f74747552370166c91af"
 SHA_ITEM10_COOP = "349aee002114b1ef1785088878f1909f5e1d3bba0db1fac624e53e605d54f68a"
 SHA_ITEM10_PLAIN = "959ed2a49d8805113f00c2da9b3739298f5ac16030f63e6e188a1b90dd40e82c"
-SHA_V1 = "d8393ca3e07ecc73f7c8e49d9ac2f33e33b166180240063cd1fb2d77f62fcf88"
-SHA_GOLDEN = "e69bb9e60927ab5eb2bf027de885317c0efe6c6e0f9254a5b0a882c92cd12122"
+SHA_V1 = "f70b8bab09efc04e7083ae7738d61b42c69090948e4301173a6af94a0dffaf43"
+SHA_GOLDEN = "846126c9a8a2190483c1842e8810e099ff088d1591a4a5355554e2e9c6013a88"
 
 _ok = 0
 _bad: list[str] = []
@@ -135,20 +136,23 @@ def test_c1() -> None:
 
 def test_c2() -> None:
     for label, text, want in (
-        ("②-1 SPEC_MD 一字节未改", R.SPEC_MD, SHA_SPEC),
+        ("②-1 SPEC_MD 含 B-405 mix 规范，精准锁定", R.SPEC_MD, SHA_SPEC),
         ("②-2 SOURCES_MD 一字节未改", R.SOURCES_MD, SHA_SOURCES),
-        ("②-3 FORMAT_MD 一字节未改", R.FORMAT_MD, SHA_FORMAT),
+        ("②-3 FORMAT_MD 含 B-405 mix 例外，精准锁定", R.FORMAT_MD, SHA_FORMAT),
         ("②-4 _ITEM10_COOP 一字节未改", R._ITEM10_COOP, SHA_ITEM10_COOP),
         ("②-5 _ITEM10_PLAIN 一字节未改", R._ITEM10_PLAIN, SHA_ITEM10_PLAIN),
     ):
         check(f"{label}（sha256）", sha(text) == want, sha(text))
     v1 = R.build(BIB, "San_Zhang", coop=True)
-    check("②-6 默认参数（无 task_id）任务书 == v1 逐字节", sha(v1) == SHA_V1, sha(v1))
+    check("②-6 默认参数（无 task_id）任务书 == B-405 基准逐字节", sha(v1) == SHA_V1, sha(v1))
     check("②-7 默认参数下没有任务卡", "## 任务卡" not in v1)
     full = _build()
     i = full.find("\n\n## 任务卡")
     j = full.find("\n\n---\n\n## 一、", i)
-    check("②-8 带卡输出去卡后 == v1 逐字节", full[:i] + full[j:] == v1)
+    check("②-8 同语种带卡输出去卡后 == 无卡输出逐字节",
+          full[:i] + full[j:] == R.build(BIB, "San_Zhang", coop=True, lang="zh"))
+    check("②-9 独立 Bib 默认语种未知，不标成中文稿",
+          R.manuscript_context("") in v1 and "稿件语种：中文（zh）" not in v1)
 
 
 def test_c3() -> None:
@@ -215,7 +219,66 @@ def test_c7() -> None:
     check("⑦-6 未知语种回退中文", T.render_card("BIB", "fr", TID) == T.render_card("BIB", "zh", TID))
     check("⑦-7 默认 ruleset 省略时卡头仍显示 RULESET_ID",
           f"`{RS.RULESET_ID}`" in T.render_card("BIB", "zh", TID))
-    check("⑦-8 lang 只影响卡，不影响题名/条目段", _card(_build(lang="en")) != _card(_build()))
+    check("⑦-8 lang 同时影响卡与稿件语种说明，题名/条目段保持",
+          _card(_build(lang="en")) != _card(_build())
+          and "稿件语种：英文（en）" in _build(lang="en")
+          and "稿件语种：中文（zh）" in _build()
+          and _build(lang="en").split("## 四、逐条清单")[1]
+          == _build().split("## 四、逐条清单")[1])
+
+
+def test_mix_context() -> None:
+    check("⑨-1 通用 mix 规则与示例只来自共享模块", R.MIX_RULE in R.SPEC_MD)
+    check("⑨-2 所有 cn/中文姓名旧规则明确限定非 mix",
+          "**中文文献必须带" not in R.SPEC_MD
+          and "**中文、日文姓名不倒装**" not in R.SPEC_MD
+          and "4. **非 mix 中文条目" in R.FORMAT_MD)
+    body = "  author={Doe, J.}, title={Synthetic Title}\n"
+    plain = R.entry_prompt("book", "Synthetic", body)
+    check("⑨-2a 无上下文独立 Bib 的逐条请求保持旧形状",
+          plain == "@book{Synthetic,\nauthor={Doe, J.}, title={Synthetic Title}}")
+    contextual = R.entry_prompt("book", "Synthetic", body, "Original reference", search=True,
+                               evidence={"verdict": "missing"}, lang="en")
+    check("⑨-2b 上下文不覆盖源文/检索/证据限制",
+          "Original reference" in contextual and R.RAW_PROMPT_HEADER in contextual
+          and R.SEARCH_PROMPT_LINE in contextual and R.EVIDENCE_PROMPT_HEADER in contextual
+          and R.manuscript_context("en") in contextual)
+    with tempfile.TemporaryDirectory(prefix="b405-context-") as tmp:
+        source = Path(tmp) / "source.tex"
+        source.write_text("Synthetic fixed source", encoding="utf-8")
+        base = dict(source=str(source), lang="en", metadata=None,
+                    scope=R.resolve_verify_scope(["Doe1999", "Quine1970", "San_Zhang2020"],
+                                                 {"Doe1999"}), verify_max=200, stem="San_Zhang")
+        lang, tid = R.verification_context(BIB, **base)
+        check("⑨-3 显式语种保留，任务身份可提取", lang == "en" and tid.startswith("BIB-San_Zhang-"))
+        check("⑨-4 相同上下文重跑身份稳定", R.verification_context(BIB, **base)[1] == tid)
+        check("⑨-5 范围内 Bib 改变使任务身份失效",
+              R.verification_context(BIB.replace("A Book of Logic", "A Revised Book"), **base)[1] != tid)
+        check("⑨-6 范围外 Bib 改变不扩张任务身份",
+              R.verification_context(BIB.replace("Philosophy of Logic", "Another Title"), **base)[1] == tid)
+        with patch.object(R, "SPEC_MD", R.SPEC_MD + "\nChanged mix rule"):
+            check("⑨-7 规则改变使旧任务身份失效", R.verification_context(BIB, **base)[1] != tid)
+        check("⑨-8 稿件语种改变使旧任务身份失效",
+              R.verification_context(BIB, **dict(base, lang="zh"))[1] != tid)
+        with patch("slcn.convert_metadata.detect_lang", return_value=("en", "synthetic")) as detect:
+            inferred = R.verification_context(BIB, **dict(base, lang=""))
+            check("⑨-9 自动判语种只算一次，供卡与逐条提示共用",
+                  detect.call_count == 1 and inferred == (lang, tid))
+        with patch("slcn.convert_metadata.detect_lang", side_effect=ValueError("unknown")):
+            unknown, unknown_tid = R.verification_context(BIB, **dict(base, lang=""))
+            check("⑨-9a 检测失败不伪称中文稿，未知身份与中文身份不同",
+                  unknown == "" and unknown_tid != R.verification_context(BIB, **dict(base, lang="zh"))[1])
+        bib_source = Path(tmp) / "standalone.bib"
+        bib_source.write_text(BIB, encoding="utf-8")
+        with patch("slcn.convert_metadata.detect_lang") as detect:
+            unknown, _ = R.verification_context(BIB, **dict(base, lang="", source=str(bib_source)))
+            check("⑨-9b 独立 Bib 不检测稿件语种，任务书/API 同为未知",
+                  not detect.called and unknown == ""
+                  and R.manuscript_context(unknown) in R.build(BIB, "S", lang=unknown)
+                  and R.manuscript_context(unknown) in R.entry_prompt("book", "S", body, lang=unknown))
+    check("⑨-10 模板名称拼写正确且文件存在",
+          "SCLN-MIX.sty" not in R.SPEC_MD and "SLCN-MIX.sty" in R.SPEC_MD
+          and (_ENGINE.parent / "编辑笔记" / "模板文件" / "SLCN-MIX.sty").is_file())
 
 
 def test_state() -> None:
@@ -246,6 +309,7 @@ def main() -> int:
     test_c4()
     test_c6()
     test_c7()
+    test_mix_context()
     test_state()
     print()
     print(f"断言通过 {_ok} 项，失败 {len(_bad)} 项")

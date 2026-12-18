@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 
 from . import bibcheck
+from .mix_rules import MIX_RULE
 
 # ── 编辑部 bib 规范（写进任务书，也是给 AI 的 system prompt）────────────────
 #
@@ -62,8 +63,9 @@ SPEC_MD = """\
 - **页码用双短横**：`pages = {24--43}`（《排校手册》：页码范围用双短横，不是短横）
 - **期号去掉前导零**：`number = {3}`，不要写 `03`
 - **月份保留三字母缩写**：`month = {nov}`，不要写 `11`
-- **中文文献必须带 `userf = {cn}`**：`SCLN-MIX.sty` 据此把标点改成中文样式。
-  判定只看 `author` 与 `title`：含汉字 → `cn`；含日文假名 → `jp`；纯英文 → **不填**。
+- **非 mix 中文文献必须带 `userf = {cn}`**：`SLCN-MIX.sty` 据此把标点改成中文样式。
+  非 mix 条目判定只看 `author` 与 `title`：含汉字 → `cn`；含日文假名 → `jp`；纯英文 → **不填**。
+  mix 按下述双语对照规则处理，不能因含汉字补 `cn`。
   （全库实测：cn 1038 条、jp 45 条、不填 3551 条；人工已标注的 1642 条里判定一致 1640 条 = 99.9%。
   ⚠️ **不要**用 note、publisher 等出版信息去做这个判定。）
 - **英文作者 / 编者一律倒装成「姓, 名」**（编辑部 2026-10-15 定，**硬规则**）：
@@ -78,10 +80,10 @@ SPEC_MD = """\
   · 虚词 `van`/`von`/`de` **小写**、随其后的姓氏参与排序：`B. C. van Fraassen` → `van Fraassen, B. C.`；
     要按 V 排序就写波浪号 `van~Fraassen, B. C.`（《排校手册》）。
   · 编者标记写在姓后的花括号里：`J. Salerno (ed.)` → `{Salerno (ed.)}, J.`。
-  · **中文、日文姓名不倒装**（`党学哲`、`太田方`、`焦循` 原样）。
-- **中文多作者仍用 `and`**：`author = {刘淘宁 and 顿新国}`（源稿的顿号/逗号要改）；
+  · **非 mix 中文、日文姓名不倒装**（`党学哲`、`太田方`、`焦循` 原样）；mix 姓名按下述双语对照规则。
+- **非 mix 中文多作者仍用 `and`**：`author = {刘淘宁 and 顿新国}`（源稿的顿号/逗号要改）；
   **但中文译著例外，见下一条**。
-- **中文译著写「原作者（著），译者（译）」**（《排校手册》源码 `reference.bib` 的实例：
+- **非 mix 中文译著写「原作者（著），译者（译）」**（《排校手册》源码 `reference.bib` 的实例：
   `焦循（著），沈文倬（点校）`、`黑格尔（著），杨一之（译）`）：
   `author = {阿斯海姆（著），郑建国、万林（译）}`、`{克里普克（著），梅文（译）}`、
   `{沃斯、费布鲁赫、库伊（著），吴静怡（译）}`。
@@ -209,6 +211,10 @@ SPEC_MD = """\
   「以原文为准」是**上限**，不是「可以拿常识补全」的许可。
   没有「源稿原文」的条目（例如作者自带的 `.bib`）按原样核实，不要凭空造一段原文出来。
 
+### 双语对照混合参考文献
+
+""" + MIX_RULE + """
+
 ### 3. 这一批文献的已知问题（离线核对结果，见下面逐条清单）
 """
 
@@ -270,13 +276,14 @@ FORMAT_MD = """\
 1. **key 一律不改**——正文里的 `\\parencite{key}` 靠它对应，改 key 会让全文引用悬空。
 2. **英文作者 / 编者一律倒装**（第一节第 2 条）：`{Dillard, J. P. and Segrin, C.}`。
    源稿是「名 姓」也要转；多作者用 `and`、**每个**都倒装、**不要混用**两种写法。
-   中文译著写 `{原作者（著），译者（译）}`（保留中文逗号/顿号，**不要**改成 `and`）。
+   非 mix 中文译著写 `{原作者（著），译者（译）}`（保留中文逗号/顿号，**不要**改成 `and`）；
+   mix 作者按第一节双语对照规则写。
 3. **每条写全所有已知字段**，顺序照上面的规范（author → title → journal/booktitle/editor
    → publisher → address → edition → volume → number → pages → year → userf）。
    **`doi` 与 `isbn` 一律不写**——它们只用于核实。
    ⚠️ **核实范围见第一节第 2 条第一项：所有字段都要对官方来源核一遍**（含 address /
    edition / 类型），不能只看卷/期/页码。
-4. **中文条目必须带 `userf = {cn}`**；纯英文条目**不填**。
+4. **非 mix 中文条目必须带 `userf = {cn}`**；纯英文条目与 mix 条目**不填**。
 5. 页码用 `--`；期号去前导零；月份用三字母缩写（`nov`）。
 6. **查不到的字段就省略该字段**，并在该条目上方加一行注释：
    `% ⚠ 待核实：<字段>（原因）`。
@@ -717,8 +724,55 @@ SEARCH_PROMPT_LINE = ("⚠ 本次已启用联网检索：请先用检索工具�
                       "没有检索结果就照旧省略该字段 + `% ⚠ 待核实：…`，不要假装查过）。")
 
 
+def manuscript_context(lang: str) -> str:
+    """任务书与逐条请求共用语种说明；不包含正文。"""
+    label = {"en": "英文（en）", "zh": "中文（zh）"}.get(lang, "未知（未确认）")
+    return f"稿件语种：{label}。mix 资格须逐条核对；没有正文依据不推断。"
+
+
+def verification_context(bib_text: str, *, source: str, lang: str,
+                         metadata: str | None, scope: VerifyScope,
+                         verify_max: int, stem: str) -> tuple[str, str]:
+    """共用稿件语种与任务身份；不接收或扫描正文。"""
+    import hashlib
+    import json
+    import os
+
+    from . import __version__, coop, ruleset, taskcard
+    from .convert_metadata import detect_lang
+
+    # B-288：任务书 v2 的任务卡需要 TASK-ID。ID 的输入**不复用**
+    # `params["fingerprint"]`：指纹不含稿件 sha256/语种，转发任务书后分不清稿件。
+    # `verify-max` 与 mode 拼进 scope 串：同一份 bib 换 --verify-max 必须换 ID（C1）。
+    scope_keys = (sorted(scope.scope_keys) if scope.scope_keys is not None else ["*"])
+    scope_keys = [*scope_keys, f"verify-max={verify_max}", f"mode={scope.mode}"]
+    try:
+        src_sha = coop.sha256_file(source) if os.path.isfile(source) else ""
+    except OSError:
+        src_sha = ""
+    # 语种与任务卡同源：`convert.py` 的 `lang` 是局部变量（门面这一批不许改），
+    # `run_coop_taskbook()` 拿到的是同一个 `args.lang or detect_lang(...)`。
+    try:
+        if not lang and os.path.splitext(source)[1].lower() in {".tex", ".docx", ".doc"}:
+            lang = detect_lang(source, metadata)[0]
+    except Exception:  # noqa: BLE001 判语种失败不该连累任务书生成
+        lang = ""
+    entries = [e for e in bibcheck.split_entries(bib_text) if scope.keeps(e[1])]
+    # 附件 bib 或规范变化，都使旧任务卡失效；不将正文拼入任务书。
+    identity = json.dumps({"entries": entries,
+                           "rules": [SPEC_MD, SOURCES_MD, FORMAT_MD]},
+                          ensure_ascii=False, sort_keys=True)
+    scope_keys.append("bib-context=" + hashlib.sha256(identity.encode("utf-8")).hexdigest())
+    tid = taskcard.task_id(
+        source_sha256=src_sha, engine_version=__version__,
+        ruleset_id=ruleset.RULESET_ID, schema=taskcard.TASKBOOK_SCHEMA,
+        kind="BIB", lang=lang, scope_keys=scope_keys, label=stem)
+    return lang, tid
+
+
 def entry_prompt(etype: str, key: str, body: str, raw: str = "",
-                 search: bool = False, evidence: dict | None = None) -> str:
+                 search: bool = False, evidence: dict | None = None,
+                 *, lang: str | None = None) -> str:
     """⑪ 「AI 预跑」逐条请求的提示词。
 
     `raw` 为空时返回值与从前**逐字节相同**（`@type{key,\\n…}`），保证没原文的条目
@@ -734,11 +788,16 @@ def entry_prompt(etype: str, key: str, body: str, raw: str = "",
     `% 来源：` 的 URL 会在合并前被白名单校验（见 `slcn/aibib.py`）。
     默认 None 时返回值与 P1 之前**逐字节相同**（硬要求）。
 
+    `lang` 为稿件语种：只发语种说明，不发正文。
+    不传时保持旧逐条请求形状，独立 Bib 不会凭空获得正文证据。
+
     请求形状仍是「一条请求 = 一条条目」：回复解析（`slcn/aibib.py`）只认 bibtex 文本，
     多出来的说明行不影响它，也不需要第二个解析口径。
     """
     one = f"@{etype}{{{key},\n{body.strip()}}}"
     tail = ""
+    if lang is not None:
+        tail += "\n" + manuscript_context(lang)
     if evidence is not None:
         tail += "\n" + EVIDENCE_PROMPT_HEADER + "\n" + "\n".join(evidence_prompt_lines(evidence))
     if search:
@@ -856,7 +915,7 @@ def _raw_refs_section(raw_ref_lines: list[str]) -> list[str]:
         "这种人年制写法；这份稿子的文献区对不上，工具**一条都没解析出来**，可原文里确实"
         "有这些行。所以把它们原样贴在这里：请让 AI 按**第一节的 bib 规范**把这些行"
         "结构化成 bib 条目，并遵守**第三节的全部要求**（整份可直接编译的 bibtex、"
-        "key 一律不改、中文条目带 `userf = {cn}`……）。",
+        "key 一律不改、非 mix 中文条目带 `userf = {cn}`、mix 按英文体例且不填 `userf`……）。",
         "",
         "⚠️ 以下内容**未经解析**，是按 Word 段落原样抄下来的：可能有一行被拆成两条、"
         "或两条被并成一行（Word 的软换行不一定是条目边界），也可能带着行内多余空格。"
@@ -879,7 +938,7 @@ def build(bib_text: str, stem: str, note: str = "",
           bibdb_hits: list[dict] | None = None,
           coop: bool = False,
           task_id: str = "",
-          lang: str = "zh",
+          lang: str = "",
           ruleset: str = "") -> str:
     """生成整份 markdown 任务书。
 
@@ -918,8 +977,9 @@ def build(bib_text: str, stem: str, note: str = "",
 
     `task_id` / `lang` / `ruleset` = **任务书 v2 任务卡**（B-288）：`task_id` 非空时
     在首个 `#` 之后、`## 一` 之前插入一张 ≤60 行的任务卡（`slcn/taskcard.py`）；
-    空串（默认）时**一行都不插**，输出与旧签名调用逐字节相同。`lang` 只决定卡的语言
-    （zh/en），`ruleset` 是卡头显示的规则集 id（空串 → `slcn.ruleset` 现取）。
+    空串（默认）时**一行都不插**。`lang` 决定卡的语言与稿件语种说明（zh/en），
+    未提供时稿件语种为未知；任务卡显示语言仍沿用中文回退，不代表稿件语种。
+    `ruleset` 是卡头显示的规则集 id（空串 → `slcn.ruleset` 现取）。
     """
     format_md = FORMAT_MD.replace(_ITEM10_PLAIN, _ITEM10_COOP) if coop else FORMAT_MD
     raw_by_key = raw_by_key or {}
@@ -969,6 +1029,7 @@ def build(bib_text: str, stem: str, note: str = "",
         "",
         f"- 条目总数：**{n_total}**",
         f"- 离线核对：必补字段 **{n_must}** 项，建议核对 {n_nice} 项",
+        "- " + manuscript_context(lang),
     ]
     if scope_line:
         L.append(scope_line)

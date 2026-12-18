@@ -36,7 +36,7 @@ for _p in (_ENGINE, os.path.join(_ENGINE, "vendor")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from slcn import bibcheck, bibreport, refmark  # noqa: E402
+from slcn import bibcheck, bibnorm, bibreport, refmark  # noqa: E402
 
 BIBREPORT_PY = os.path.join(_ENGINE, "slcn", "bibreport.py")
 
@@ -566,6 +566,90 @@ check("② 真实稿报告里「第三节第 5 条」一次都不出现",
       "第三节第 5 条" not in _md_real, "")
 check("② 真实稿报告里出现了修正后的「第三节第 6 条」",
       "第三节第 6 条" in _md_real, "")
+
+# ③ B-405：完整双语格式按英文回读，显式 userf 只提示、不删。
+_MIX_AUTHOR = "Lǚ 吕甲, É. X.-Y. and Chén 陈乙, C. and Wang 王丙, B. and others"
+_MIX_TITLE = "Synthetic Logic: {A} Study 合成逻辑研究"
+for _type, _extra in (
+    ("article", "journal={Synthetic Journal}, volume={1}, number={1}, pages={1--2}"),
+    ("book", "publisher={Synthetic Press}, address={Test City}"),
+):
+    _mix = (f"@{_type}{{Mix, author={{{_MIX_AUTHOR}}}, title={{{_MIX_TITLE}}}, "
+            f"year={{2026}}, {_extra}}}")
+    _raw_mix_rep = bibreport.analyze(_mix)
+    check(f"③ mix {_type}：未经归一化直接回读也不误报作者写法",
+          not details(_raw_mix_rep, "Mix", bibreport.LEVEL_PROBLEM)
+          and not any("多作者用" in m or "逗号与 and 混用" in m
+                      for m in details(_raw_mix_rep, "Mix")))
+    for _value in ("", "cn", "jp", "mix", "manual"):
+        _with_uf = _mix[:-1] + (f", userf={{{_value}}}" if _value else "") + "}"
+        _normalized, _ = bibnorm.normalize_bib(_with_uf)
+        _rep_mix = bibreport.analyze(_normalized, _normalized)
+        _messages = details(_rep_mix, "Mix")
+        check(f"③ mix {_type} userf={_value or '无'}：不误报中文标点或错名",
+              not details(_rep_mix, "Mix", bibreport.LEVEL_PROBLEM)
+              and not any("中文/日文条目必须" in m or "多作者用" in m
+                          or "逗号与 and 混用" in m for m in _messages), str(_messages))
+        _uf_messages = details(_rep_mix, "Mix", bibreport.LEVEL_INFO, "userf")
+        check(f"③ mix {_type} userf={_value or '无'}：显式错误有专属人工核对提示",
+              (len(_uf_messages) == 1 and "双语对照（mix）" in _uf_messages[0]
+               and "按英文体例不填" in _uf_messages[0]
+               and f"userf = {{{_value}}}" in _uf_messages[0]
+               and "人工核对" in _uf_messages[0]) if _value else not _uf_messages)
+        check(f"③ mix {_type} userf={_value or '无'}：回读后原字段保全",
+              dict(bibnorm.parse_fields(bibnorm.split_entries(_normalized)[0][1])).get("userf", "")
+              == _value and bibnorm.normalize_bib(_normalized) == (_normalized, []))
+
+for _au, _ti, _expect in (
+    ("李甲", "合成逻辑", "cn"),
+    (_MIX_AUTHOR, "Synthetic Logic", "cn"),
+    ("Li, J.", _MIX_TITLE, "cn"),
+    ("山田太郎", "論理の研究", "jp"),
+):
+    _rep_nonmix = bibreport.analyze(f"@misc{{Other, author={{{_au}}}, title={{{_ti}}}}}")
+    check(f"③ 非 mix {_au[:12]}：中文/日文及半双语仍要求 userf={_expect}",
+          any(f"userf = {{{_expect}}}" in m
+              for m in details(_rep_nonmix, "Other", bibreport.LEVEL_PROBLEM)))
+
+_en = "@article{English, author={Smith, A. and Jones, B.}, title={Logic: A Study}, year={2026}, journal={Synthetic Journal}, volume={1}, number={1}, pages={1--2}}"
+_rep_en = bibreport.analyze(_en)
+check("③ 普通英文回读继续检查标题首字母保护，不误补 userf",
+      not details(_rep_en, "English", needle="userf")
+      and any("首字母没保护" in m for m in details(_rep_en, "English")))
+_rep_uf_en = bibreport.analyze(_en[:-1] + ", userf={cn}}")
+check("③ 普通英文显式 userf 仍有提示，且不误称 mix",
+      details(_rep_uf_en, "English", bibreport.LEVEL_INFO, "userf")
+      == ["纯英文条目按规范不填 userf（现状 userf = {cn}）"]
+      and not details(_rep_uf_en, "English", needle="双语对照"))
+
+# ④ B-405：回读与归一化共用真实 author 语义，不以 editor 替代。
+for _label, _people, _title, _expected_uf in (
+    ("双语 author", [("author", "Li 李甲, J."), ("editor", "Smith, B.")], "Test 测试", ""),
+    ("双语 editor 不替代单语 author", [("author", "Smith, B."), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("仅双语 editor", [("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("空白 author", [("author", "  "), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("仅中文 editor", [("editor", "李甲")], "Test", "cn"),
+    ("仅日文 editor", [("editor", "山田太郎")], "テスト", "jp"),
+    ("仅英文 editor", [("editor", "Smith, B.")], "Test", ""),
+    ("英文 author 仍忽略中文 editor 线索", [("author", "Smith, B."), ("editor", "李甲")], "Test", ""),
+):
+    for _reverse in (False, True):
+        _ordered = list(reversed(_people)) if _reverse else _people
+        _raw = "@incollection{A," + ",".join(
+            f"{n}={{{v}}}" for n, v in [*_ordered, ("title", _title)]) + "}"
+        _raw_report = bibreport.analyze(_raw)
+        _raw_uf = details(_raw_report, "A", bibreport.LEVEL_PROBLEM, "userf")
+        check(f"④ {_label} reverse={_reverse}：直接回读语种要求正确",
+              (len(_raw_uf) == 1 and f"userf = {{{_expected_uf}}}" in _raw_uf[0])
+              if _expected_uf else not _raw_uf)
+        _normalized, _ = bibnorm.normalize_bib(_raw)
+        _normalized_report = bibreport.analyze(_normalized)
+        check(f"④ {_label} reverse={_reverse}：归一化与回读语种对齐",
+              not details(_normalized_report, "A", needle="userf"))
+        _explicit_cn = bibreport.analyze(_raw[:-1] + ", userf={cn}}")
+        check(f"④ {_label} reverse={_reverse}：mix 提示仅属于真实双语 author",
+              bool(details(_explicit_cn, "A", needle="双语对照（mix）"))
+              == (_label == "双语 author"))
 
 print(f"\n{'=' * 66}")
 print(f"失败 {len(FAILS)} 项" + (f"：{FAILS}" if FAILS else "（全部通过）"))
