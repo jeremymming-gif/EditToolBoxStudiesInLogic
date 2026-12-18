@@ -447,6 +447,262 @@ finally:
                          {"Used": "citation", "Parent": "dependency", "Unused": ""})
         self.assertEqual(self.write_and_keys(preview)[1], {"Used", "Parent"})
 
+    def _library_records(self):
+        return [json.loads(line) for line in self.db.read_text(encoding="utf-8").splitlines()
+                if line.strip()]
+
+    def _dependency_library_scenario(self, relation, identity, *, nocite_all=False):
+        """先真实写入第一稿，再由同一期第二稿触发库内依赖身份检查。"""
+        seed_key = "CanonicalParent" if identity == "different-key-same-content" else "Parent"
+        incoming_parent = entry("Parent")
+        seed_parent = incoming_parent.replace("@book{Parent,", "@book{" + seed_key + ",", 1)
+        if identity == "same-key-different-content":
+            seed_parent = seed_parent.replace("Lin, J.", "Stone, R.").replace(
+                "Synthetic Parent", "Unrelated Collected Essays").replace("2026", "1991")
+        seed_slug, incoming_slug = "01 Seed", "02 Incoming"
+        self.paper(body=rf"\cite{{{seed_key},Shared}}", name=seed_slug,
+                   refs=seed_parent + entry("Shared"))
+        seed_preview = self.preview()
+        self.assertEqual(self.selected(seed_preview), {seed_key, "Shared"})
+        written, keys = self.write_and_keys(seed_preview)
+        self.assertTrue(written["written"], "第一稿必须已正常写入临时库")
+        self.assertEqual(keys, {seed_key, "Shared"})
+        before = self.db.read_bytes()
+        body = r"\nocite{*}" if nocite_all else r"\cite{Child,Shared,Standalone}"
+        # 其他 Bib 排在含依赖的资源之前，以检测逐资源提交造成的局部来源泄漏。
+        folder, _tex, _bib = self.paper(body=body, name=incoming_slug,
+                                      resources=("other.bib", "reference.bib"),
+                                      refs=entry("Standalone") + entry("Shared"))
+        (folder / "reference.bib").write_text(
+            entry("Child", ", " + relation + "={Parent}") + incoming_parent,
+            encoding="utf-8")
+        preview = self.preview()
+        self.assertEqual(self.db.read_bytes(), before, "预览不能改变已写入的第一稿")
+        rows = [row for issue in preview["result"]["issues"] for row in issue["files"]
+                if row["slug"] == incoming_slug]
+        self.assertEqual({row["file"] for row in rows}, {"other.bib", "reference.bib"})
+        return seed_key, incoming_slug, before, preview, rows
+
+    def _assert_dependency_library_rejected(self, relation, identity, *, nocite_all=False):
+        seed_key, slug, before, preview, rows = self._dependency_library_scenario(
+            relation, identity, nocite_all=nocite_all)
+        # 先完成确认写入，再集中核验预览和库；避免预览失败掩盖实际写库泄漏。
+        written, keys = self.write_and_keys(preview)
+        with self.subTest(check="whole-manuscript-preview"):
+            for row in rows:
+                selection = row["selection"]
+                self.assertEqual(selection["status"], "unresolved")
+                self.assertEqual(selection["selected"], 0)
+                self.assertTrue(selection["entries"])
+                self.assertTrue(all(item["status"] == "unresolved" for item in selection["entries"]))
+                reason = selection["reason"]
+                self.assertTrue(reason)
+                self.assertIn("Parent", reason)
+                self.assertRegex(reason, r"依赖|crossref|xdata")
+                self.assertRegex(reason, r"改键|合并|键|key")
+            self.assertFalse(preview["would_write"])
+        with self.subTest(check="no-accepted-changes-for-second-manuscript"):
+            self.assertFalse(any(row.get("slug") == slug and row.get("status") != "skipped"
+                                 for row in preview.get("changes", [])))
+        with self.subTest(check="no-new-records"):
+            self.assertEqual(keys, {seed_key, "Shared"})
+        with self.subTest(check="no-second-manuscript-sources"):
+            self.assertFalse(any(source.get("slug") == slug for record in self._library_records()
+                                 for source in record.get("sources", [])))
+        with self.subTest(check="library-bytes-unchanged"):
+            self.assertFalse(written["written"])
+            self.assertEqual(self.db.read_bytes(), before)
+
+    def test_library_crossref_same_parent_key_collision_skips_all_resources(self):
+        self._assert_dependency_library_rejected("crossref", "same-key-different-content")
+
+    def test_library_xdata_same_parent_key_collision_skips_all_resources(self):
+        self._assert_dependency_library_rejected("xdata", "same-key-different-content")
+
+    def test_library_crossref_parent_content_merge_to_other_key_skips_all_resources(self):
+        self._assert_dependency_library_rejected("crossref", "different-key-same-content")
+
+    def test_library_xdata_parent_content_merge_to_other_key_skips_all_resources(self):
+        self._assert_dependency_library_rejected("xdata", "different-key-same-content")
+
+    def test_library_nocite_star_crossref_parent_key_collision_still_skips(self):
+        self._assert_dependency_library_rejected("crossref", "same-key-different-content", nocite_all=True)
+
+    def test_library_nocite_star_xdata_parent_key_collision_still_skips(self):
+        self._assert_dependency_library_rejected("xdata", "same-key-different-content", nocite_all=True)
+
+    def test_library_nocite_star_crossref_parent_content_merge_still_skips(self):
+        self._assert_dependency_library_rejected("crossref", "different-key-same-content", nocite_all=True)
+
+    def test_library_nocite_star_xdata_parent_content_merge_still_skips(self):
+        self._assert_dependency_library_rejected("xdata", "different-key-same-content", nocite_all=True)
+
+    def _assert_same_dependency_key_content_is_idempotent(self, relation):
+        _seed_key, slug, _before, preview, rows = self._dependency_library_scenario(
+            relation, "same-key-same-content")
+        self.assertTrue(all(row["selection"]["status"] == "ok" for row in rows))
+        incoming_keys = {item["key"] for row in rows for item in row["selection"]["entries"]
+                         if item["status"] == "used"}
+        self.assertEqual(incoming_keys, {"Child", "Parent", "Shared", "Standalone"})
+        self.assertTrue(preview["would_write"])
+        written, keys = self.write_and_keys(preview)
+        self.assertTrue(written["written"])
+        self.assertEqual(keys, {"Child", "Parent", "Shared", "Standalone"})
+        records = {row["key"]: row for row in self._library_records()}
+        self.assertEqual(records["Child"]["fields"][relation], "Parent")
+        for key in ("Parent", "Shared"):
+            self.assertEqual({source["slug"] for source in records[key]["sources"]}, {"01 Seed", slug})
+            self.assertEqual(len(records[key]["sources"]), 2)
+        before_repeat = self.db.read_bytes()
+        repeat = self.preview()
+        self.assertFalse(repeat["would_write"])
+        written, repeated_keys = self.write_and_keys(repeat)
+        self.assertEqual(repeated_keys, keys)
+        self.assertFalse(written["written"])
+        self.assertEqual(self.db.read_bytes(), before_repeat)
+
+    def test_library_crossref_same_parent_key_and_content_imports_idempotently(self):
+        self._assert_same_dependency_key_content_is_idempotent("crossref")
+
+    def test_library_xdata_same_parent_key_and_content_imports_idempotently(self):
+        self._assert_same_dependency_key_content_is_idempotent("xdata")
+
+    def test_library_different_keys_same_content_without_dependency_merge_normally(self):
+        self.paper(body=r"\cite{Canonical}", name="01 Seed", refs=entry("Canonical"))
+        self.assertEqual(self.write_and_keys(self.preview())[1], {"Canonical"})
+        self.paper(body=r"\cite{Alias}", name="02 Incoming",
+                   refs=entry("Canonical").replace("@book{Canonical,", "@book{Alias,", 1))
+        preview = self.preview()
+        written, keys = self.write_and_keys(preview)
+        self.assertTrue(written["written"])
+        self.assertEqual(keys, {"Canonical"})
+        record = self._library_records()[0]
+        self.assertEqual({source["key"] for source in record["sources"]}, {"Canonical", "Alias"})
+        self.assertEqual({source["slug"] for source in record["sources"]}, {"01 Seed", "02 Incoming"})
+        before = self.db.read_bytes()
+        repeat = self.preview()
+        self.assertFalse(repeat["would_write"])
+        self.assertFalse(self.write_and_keys(repeat)[0]["written"])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_library_nocite_star_directly_selects_parent_without_changing_dependency(self):
+        self.paper(body=r"\nocite{*}", refs=entry("Child", ", crossref={Parent}") + entry("Parent"))
+        preview = self.preview()
+        selection = self.selections(preview)[0]
+        self.assertTrue(selection["nocite_all"])
+        self.assertEqual(selection["direct_selected"], 2)
+        self.assertEqual(selection["dependency_keys"], [])
+        self.assertEqual({item["key"]: item["role"] for item in selection["entries"]},
+                         {"Child": "citation", "Parent": "citation"})
+        self.assertEqual(self.write_and_keys(preview)[1], {"Child", "Parent"})
+        records = {row["key"]: row for row in self._library_records()}
+        self.assertEqual(records["Child"]["fields"]["crossref"], "Parent")
+
+    def _assert_unverified_parent_fields_preserved(self, relation, *, incoming_inherits,
+                                                  seed_written=False):
+        """无成品标记：后稿不能覆盖先稿已采用的未核实父项，含仅直接引用父项的后稿。"""
+        (self.issue / "000 Contents").rmdir()
+        parent = entry("Parent").replace("Synthetic Press", "Alpha Press")
+        changed_parent = parent.replace("Alpha Press", "Beta Press")
+        self.paper(body=r"\cite{SeedChild,Shared}", name="01 Seed",
+                   refs=entry("SeedChild", ", " + relation + "={Parent}")
+                   + parent + entry("Shared"))
+        if seed_written:
+            seeded, keys = self.write_and_keys(self.preview())
+            self.assertTrue(seeded["written"])
+            self.assertEqual(keys, {"SeedChild", "Parent", "Shared"})
+            records = {row["key"]: row for row in self._library_records()}
+            self.assertIs(records["Parent"]["verified"], False)
+            self.assertEqual(records["Parent"]["fields"]["publisher"], "Alpha Press")
+            self.assertEqual(records["SeedChild"]["fields"][relation], "Parent")
+        incoming_refs = changed_parent
+        if incoming_inherits:
+            incoming_refs = entry("Child", ", " + relation + "={Parent}") + incoming_refs
+        cited = "Child" if incoming_inherits else "Parent"
+        folder, _tex, _bib = self.paper(
+            body=rf"\cite{{{cited},Shared,Standalone}}", name="02 Incoming",
+            resources=("other.bib", "reference.bib"),
+            refs=entry("Standalone") + entry("Shared"))
+        (folder / "reference.bib").write_text(incoming_refs, encoding="utf-8")
+        self.paper(body=r"\cite{Good}", name="03 Normal", refs=entry("Good"))
+        sources_before = {path.relative_to(self.issue).as_posix(): path.read_bytes()
+                          for path in self.issue.rglob("*") if path.is_file()}
+        before, before_mtime = self.db.read_bytes(), self.db.stat().st_mtime_ns
+        preview = self.preview()
+        self.assertEqual(self.db.read_bytes(), before, "预览必须零写库")
+        self.assertEqual(self.db.stat().st_mtime_ns, before_mtime)
+        # 即使预览错误放行，也执行确认并分别核验覆盖、其他资源和来源泄漏。
+        written, keys = self.write_and_keys(preview)
+        records = {row["key"]: row for row in self._library_records()}
+        incoming = [row for issue in preview["result"]["issues"] for row in issue["files"]
+                    if row["slug"] == "02 Incoming"]
+        with self.subTest(check="incoming-all-resources-rejected"):
+            self.assertEqual({row["file"] for row in incoming}, {"other.bib", "reference.bib"})
+            for row in incoming:
+                selection = row["selection"]
+                self.assertEqual(selection["status"], "unresolved")
+                self.assertEqual(selection["selected"], 0)
+                self.assertTrue(selection["entries"])
+                self.assertTrue(all(item["status"] == "unresolved" for item in selection["entries"]))
+                self.assertIn("Parent", selection["reason"])
+                self.assertRegex(selection["reason"], r"依赖|crossref|xdata")
+                self.assertRegex(selection["reason"], r"冲突|内容|字段|覆盖|更新")
+        with self.subTest(check="seed-and-normal-still-import"):
+            self.assertTrue(written["written"])
+            self.assertEqual(keys, {"SeedChild", "Parent", "Shared", "Good"})
+            self.assertEqual(records["SeedChild"]["fields"][relation], "Parent")
+            self.assertEqual({source["slug"] for source in records["Good"]["sources"]}, {"03 Normal"})
+        with self.subTest(check="original-parent-publisher-preserved"):
+            self.assertIs(records["Parent"]["verified"], False)
+            self.assertEqual(records["Parent"]["fields"]["publisher"], "Alpha Press")
+            self.assertFalse(records["Parent"].get("conflicts"),
+                             "被拒绝的后稿不得留下 replaced-unverified 冲突或更新记录")
+        with self.subTest(check="no-second-manuscript-source-or-preview-change"):
+            self.assertFalse(any(source.get("slug") == "02 Incoming" for record in records.values()
+                                 for source in record.get("sources", [])))
+            self.assertFalse(any(row.get("slug") == "02 Incoming" and row.get("status") != "skipped"
+                                 for row in preview.get("changes", [])))
+            for key in ("SeedChild", "Parent", "Shared"):
+                self.assertEqual({source["slug"] for source in records[key]["sources"]}, {"01 Seed"})
+        with self.subTest(check="sources-readonly-and-repeat-idempotent"):
+            self.assertEqual(sources_before, {
+                path.relative_to(self.issue).as_posix(): path.read_bytes()
+                for path in self.issue.rglob("*") if path.is_file()})
+            committed, committed_mtime = self.db.read_bytes(), self.db.stat().st_mtime_ns
+            repeat = self.preview()
+            self.assertFalse(repeat["would_write"])
+            self.assertFalse(self.write_and_keys(repeat)[0]["written"])
+            self.assertEqual(self.db.read_bytes(), committed)
+            self.assertEqual(self.db.stat().st_mtime_ns, committed_mtime)
+
+    def test_unverified_parent_crossref_publisher_conflict_same_batch(self):
+        self._assert_unverified_parent_fields_preserved("crossref", incoming_inherits=True)
+
+    def test_unverified_parent_xdata_publisher_conflict_same_batch(self):
+        self._assert_unverified_parent_fields_preserved("xdata", incoming_inherits=True)
+
+    def test_unverified_parent_crossref_direct_citation_conflict_same_batch(self):
+        self._assert_unverified_parent_fields_preserved("crossref", incoming_inherits=False)
+
+    def test_unverified_parent_xdata_direct_citation_conflict_same_batch(self):
+        self._assert_unverified_parent_fields_preserved("xdata", incoming_inherits=False)
+
+    def test_unverified_parent_crossref_publisher_conflict_existing_library(self):
+        self._assert_unverified_parent_fields_preserved(
+            "crossref", incoming_inherits=True, seed_written=True)
+
+    def test_unverified_parent_xdata_publisher_conflict_existing_library(self):
+        self._assert_unverified_parent_fields_preserved(
+            "xdata", incoming_inherits=True, seed_written=True)
+
+    def test_unverified_parent_crossref_direct_citation_conflict_existing_library(self):
+        self._assert_unverified_parent_fields_preserved(
+            "crossref", incoming_inherits=False, seed_written=True)
+
+    def test_unverified_parent_xdata_direct_citation_conflict_existing_library(self):
+        self._assert_unverified_parent_fields_preserved(
+            "xdata", incoming_inherits=False, seed_written=True)
+
     def test_missing_cited_key_has_visible_reason(self):
         self.paper(body=r"\cite{Missing}")
         preview = self.preview()

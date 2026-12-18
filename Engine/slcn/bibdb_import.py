@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import os, re, sys
 
 from slcn import bibdb, fsutil, paths
@@ -18,6 +19,7 @@ from slcn.bibdb_reports import (
     _record_brief,
 )  # noqa: F401
 from slcn.bibparse import pair_summary
+from slcn.ai_bib_candidate import dep_keys
 from slcn.bibdb_used import plan_manuscript, source_snapshot, scan_issue_used
 from slcn.bibdb_core import _fail, _normalize_sha256_arg
 
@@ -76,6 +78,46 @@ def _issue_dir_if_any(root: str) -> str:
     return ""
 
 
+def _check_issue_dependencies(store, jobs, *, verified: bool, force: bool) -> None:
+    """先检查继承条目的身份是否稳定，再允许整篇进入正式库。"""
+    selected = {entry.key: (entry, job["source"]) for job in jobs
+                for entry in job["entries"] if entry.key in job["keep"]}
+    parents = {key for entry, _ in selected.values() for key in dep_keys(entry.fields)}
+    if not selected:
+        return
+    # 库内已有章节也可能依赖后稿直接引用的父项（含 DOI 异键命中）。
+    protected = {key for row in store.records() for key in dep_keys(row.get("fields") or {})}
+    if not parents and not protected:
+        return
+    trial = deepcopy(store)
+    for job in jobs:
+        trial.import_bib_text(job["selected_text"], job["source"], verified=verified, force=force)
+    for key in sorted(parents | protected):
+        old, record = store.get(key), trial.get(key)
+        old_sha = old.get("content_sha256") if old else None
+        new_sha = record.get("content_sha256") if record else None
+        unsafe = key in protected and old_sha != new_sha
+        if key in parents:
+            entry, source = selected[key]
+            expected_sha = bibdb.content_sha256(entry.etype, entry.fields)
+            target, _ = trial._processed_sha(dict(source, key=key))
+            unsafe |= (old is not None and old_sha != expected_sha) or (
+                record is None or record is not target or new_sha != expected_sha)
+        if unsafe:
+            reason = f"依赖键 {key} 在引用库中会改键、合并或与既有字段冲突，已跳过整篇"
+            for job in jobs:
+                job["selected_text"] = ""
+                job["keep"] = set()
+                selection = job["selection"]
+                selection.update(status="unresolved", reason=reason, selected=0,
+                                 direct_selected=0, dependency_keys=[], uncited=0,
+                                 unresolved=len(selection["entries"]),
+                                 unresolved_keys={k: reason for k in selection["cited_keys"]})
+                for row in selection["entries"]:
+                    row.update(status="unresolved", reason=reason, role="")
+            return
+
+
 def _import_one_issue(store, issue_path: str, *, force: bool,
                       through_year: int = 0, finished_only: bool = False,
                       used_only: bool = False) -> dict:
@@ -109,10 +151,15 @@ def _import_one_issue(store, issue_path: str, *, force: bool,
                     scan.skipped.append({"slug": bib_file.slug, "reason": reason})
                     warnings.append(f"{scan.issue}/{bib_file.slug}：{reason}")
                     continue
-                source = {
+                job["source"] = {
                     "kind": bibdb.KIND_PUBLISHED if scan.finished else bibdb.KIND_IMPORTED,
                     "issue": scan.issue, "slug": bib_file.slug, "file": filename,
                 }
+            jobs = [job for job in jobs if job.get("path")]
+            _check_issue_dependencies(store, jobs, verified=scan.finished, force=force)
+            for job in jobs:
+                source = job["source"]
+                filename = source["file"]
                 omitted = []
                 selected_text = job["selected_text"]
                 report = store.import_bib_text(selected_text, source, verified=scan.finished,

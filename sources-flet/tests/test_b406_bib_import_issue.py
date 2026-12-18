@@ -93,7 +93,7 @@ def test_issue_counts_use_actual_view_method_and_separate_missing_keys(tmp_path)
     view.payload = issue_preview()
     assert view._directory_counts() == {
         "manuscripts": 3, "bib_files": 2, "included": 1, "unreferenced": 1,
-        "unconfirmed": 1, "missing": 1, "skipped_manuscripts": 1, "unconfirmed_files": 1}
+        "unconfirmed": 1, "missing": 1, "skipped_manuscripts": 2, "unconfirmed_files": 1}
     view.payload["result"]["issues"][0]["files"].append({
         "slug": "02 Unconfirmed", "file": "second.bib",
         "selection": {"status": "ok", "selected": 0, "uncited": 0,
@@ -101,6 +101,12 @@ def test_issue_counts_use_actual_view_method_and_separate_missing_keys(tmp_path)
     counts = view._directory_counts()
     assert counts["manuscripts"] == 3 and counts["bib_files"] == 3
     assert counts["missing"] == 1 and counts["unconfirmed"] == 1
+    second = view.payload["result"]["issues"][0]["files"][-1]["selection"]
+    second.update(status="unresolved", unresolved=2)
+    counts = view._directory_counts()
+    assert counts["skipped_manuscripts"] == 2 and counts["unconfirmed_files"] == 2
+    second.update(status="ok", selected=1, unresolved=0)
+    assert view._directory_counts()["skipped_manuscripts"] == 1
 
 
 def test_missing_bib_uses_skipped_manuscript_without_counting_fake_file(tmp_path):
@@ -249,7 +255,7 @@ def test_unreadable_bib_is_visible_even_when_no_entries_were_read(tmp_path):
                      selected=0, uncited=0, unresolved=0)
     view.scan_open = True
     labels = _labels(view._directory_scan(view.payload))
-    assert "跳过稿件 1 · 无法确认 Bib 2" in labels
+    assert "跳过稿件 3 · 无法确认 Bib 2" in labels
     assert "Bib 无法读取" in labels
 
 

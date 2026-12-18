@@ -1236,21 +1236,27 @@ class BibImportView:
         counts = {"manuscripts": 0, "bib_files": 0, "included": 0,
                   "unreferenced": 0, "unconfirmed": 0, "missing": 0,
                   "skipped_manuscripts": 0, "unconfirmed_files": 0}
-        missing = set()
+        missing, skipped, included = set(), set(), set()
         for issue in result.get("issues") or []:
-            counts["skipped_manuscripts"] += len(issue.get("skipped") or [])
+            skipped.update((issue.get("issue"), row.get("slug")) for row in issue.get("skipped") or [])
             for row in (issue.get("files") or []) + (issue.get("skipped") or []):
                 slugs.add((issue.get("issue"), row.get("slug")))
             for row in issue.get("files") or []:
                 selection = row.get("selection") or {}
                 if row.get("file"):
                     counts["bib_files"] += 1
-                counts["unconfirmed_files"] += selection.get("status") in {"unresolved", "partial"}
+                identity = (issue.get("issue"), row.get("slug"))
+                if selection.get("status") in {"unresolved", "partial"}:
+                    counts["unconfirmed_files"] += 1
+                    skipped.add(identity)
+                if _int(selection.get("selected")):
+                    included.add(identity)
                 for target, source in (("included", "selected"), ("unreferenced", "uncited"),
                                        ("unconfirmed", "unresolved")):
                     counts[target] += _int(selection.get(source))
                 missing.update((issue.get("issue"), row.get("slug"), key)
                                for key in selection.get("missing_keys") or [])
+        counts["skipped_manuscripts"] = len(skipped - included)
         counts["manuscripts"] = len(slugs)
         counts["missing"] = len(missing)
         return counts
