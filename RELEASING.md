@@ -167,13 +167,12 @@ git tag "$V" && git push origin "$V"
 
 | job | 干什么 |
 |---|---|
-| `test` | macos-14 与 windows-latest 各跑一遍**不依赖稿件库**的引擎套件 + `sources-flet/tests` pytest |
-| `macos` | PyInstaller onefile 出引擎 sidecar `SLCNEngine` → `flet pack` 出 `编辑部工具箱.app`（sidecar 放进 `Contents/MacOS/`）→ 打成 `EditToolBox-<版本>-macOS-arm64.zip`，并附说明 `FIRST-OPEN-macOS.txt` |
-| `windows` | `Engine/tools/build_win_sidecar.ps1` 只取 `SLCNEngine.exe` → `flet pack` 出 `编辑部工具箱.exe` → `EditToolBox-<版本>-Windows-x64.zip`（exe + sidecar + `FIRST-OPEN-Windows.txt` + `sha256.txt`） |
-| `release` | 汇总资产 + 生成 `latest.json`（应用启动时比对它，**只提示、不自动替换**），写 Flet 口径正文（含两个平台的「首次打开」处理办法与已知限制）并建 Release |
+| `test` | macos-15 与 windows-latest 各跑一遍**不依赖稿件库**的引擎套件 + `sources-flet/tests` pytest |
+| `macos` | PyInstaller `--onedir` 出目录形态引擎 sidecar，放进 `.app/Contents/Resources/SLCNEngine/`；`flet pack` 出目录形态 `编辑部工具箱.app` → 打成 `EditToolBox-<版本>-macOS-arm64.zip`，并附说明 `FIRST-OPEN-macOS.txt` |
+| `windows` | `sources-flet/packaging/build_win_sidecar_onedir.ps1` 出目录形态 sidecar `SLCNEngine/` → `flet pack` 出 `编辑部工具箱.exe` → `EditToolBox-<版本>-Windows-x64.zip`（exe + `SLCNEngine/` + `FIRST-OPEN-Windows.txt` + `sha256.txt`） |
+| `release` | 汇总资产 + 生成 `latest.json`（含安装包 SHA-256 与文件大小，供应用内检查、下载、校验、安装更新；受设置开关控制），写 Flet 口径正文（含两个平台的「首次打开」处理办法与已知限制）并建 Release |
 
-> 打包口径与 `.github/workflows/build-flet.yml` 一致：两条流水线共用同一套 sidecar/flet pack 步骤，
-> 改一处必须同步改另一处（`test` job 除外：它只跑测试）。
+> 正式发布包只由 `release.yml` 构建；`build-flet.yml` 只做手动双平台预构建，不建 Release。两条流水线都使用目录形态的引擎 sidecar；Windows 预构建与正式构建共用同一 `build_win_sidecar_onedir.ps1` 和 flet pack 步骤。修改打包脚本、资源或参数时须同步核对两条工作流（`test` job 只跑测试）。
 
 > ⚠️ **两份说明的文件名必须是纯 ASCII**：GitHub 上传资产时会把文件名里的非 ASCII 字符
 > **直接删掉** —— `首次打开（macOS）.txt` 会变成 `macOS.txt`（2026-10-17 发 v1.0.1 时实测）。

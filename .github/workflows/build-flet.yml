@@ -1,8 +1,8 @@
 name: Build Flet Shell
 
 # B-246c P4：Flet 单壳双平台打包（Windows / macOS）。
-#   · 引擎 sidecar：Windows 用 Engine/tools/build_win_sidecar.ps1（旧 build-win.ps1 的引擎段）；
-#     macOS 用等价的 PyInstaller --onedir（目录形态，与 release.yml 同口径）。
+#   · 引擎 sidecar：Windows 与 macOS 均用 PyInstaller --onedir（目录形态，入口表与 release.yml 一致）。
+#     Windows 用 sources-flet/packaging/build_win_sidecar_onedir.ps1；macOS 步骤见下。
 #   · 应用：flet pack（Windows 单文件 exe；macOS 目录形态 .app，主程序 onedir —— 原因见
 #     「flet pack（macOS…」步骤注释）。
 #     sidecar 落点：macOS = .app/Contents/Resources/SLCNEngine/（Contents/MacOS 留同名 launcher）；
@@ -79,15 +79,13 @@ jobs:
           python -m pip show flet pyinstaller | sed -n '1,12p'
 
       # ── 引擎 sidecar ────────────────────────────────────────────────
-      - name: 引擎 sidecar（Windows：Engine/tools/build_win_sidecar.ps1）
+      - name: 引擎 sidecar（PyInstaller --onedir，入口表与 engine_main.py 一致）
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          pwsh -NoProfile -ExecutionPolicy Bypass -File Engine/tools/build_win_sidecar.ps1
-          New-Item -ItemType Directory -Force build-flet | Out-Null
-          Copy-Item dist/win-sidecar/dist/SLCNEngine.exe build-flet/SLCNEngine.exe
-          & build-flet/SLCNEngine.exe --version | Out-Host
+          pwsh -NoProfile -ExecutionPolicy Bypass -File sources-flet/packaging/build_win_sidecar_onedir.ps1
+          & build-flet/dist-engine/SLCNEngine/SLCNEngine.exe --version | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "sidecar 自检失败（SLCNEngine.exe --version）" }
 
       - name: 引擎 sidecar（macOS：PyInstaller --onedir，等价入口表）
@@ -116,7 +114,7 @@ jobs:
           ./build-flet/SLCNEngine/SLCNEngine --version
 
       # ── Flet 应用 ───────────────────────────────────────────────────
-      - name: flet pack（Windows：onefile + 版本资源）
+      - name: flet pack（onefile + 版本资源）
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
@@ -125,10 +123,13 @@ jobs:
           New-Item -ItemType Directory -Force build-flet | Out-Null
           Push-Location build-flet
           try {
+            # 打包图标只把 ico 嵌进 exe 资源（Explorer 显示）；运行期窗口/侧栏/托盘图标由
+            # ui/brand.py 读 packaging/assets 真实文件，必须 --add-data 入包，否则回退默认图标。
             flet pack ..\sources-flet\app\main.py --name 编辑部工具箱 `
               --product-name "编辑部工具箱" --product-version "$V" --file-version "$V.0" `
               --company-name "SLCN Toolbox" --copyright "SLCN Toolbox" `
               --icon ..\sources-flet\packaging\assets\logo.ico `
+              --add-data "..\sources-flet\packaging\assets;packaging\assets" `
               --hidden-import ui.bib_overview ui.bib_query ui.bib_normalize ui.bib_import ui.bib_review `
               --hidden-import ui.bib_edit ui.bib_dupes ui.bib_fieldfix ui.bib_health ui.bib_prefs `
               --distpath dist --yes
@@ -159,16 +160,16 @@ jobs:
           ls -la build-flet/dist
 
       # ── sidecar 定位自检（engine_bridge，不经 GUI） ────────────────
-      - name: sidecar 定位自检（macOS 传目录形态，验证 --onedir 解析）
+      - name: sidecar 定位自检（传目录形态，验证 --onedir 解析）
         run: |
           if [ "${{ matrix.platform }}" = "windows" ]; then
-            python sources-flet/packaging/sidecar_check.py build-flet/SLCNEngine.exe --run-help
+            python sources-flet/packaging/sidecar_check.py build-flet/dist-engine/SLCNEngine --run-help
           else
             python sources-flet/packaging/sidecar_check.py build-flet/SLCNEngine --run-help
           fi
 
       # ── 组装 zip ───────────────────────────────────────────────────
-      - name: 组装并校验 zip（Windows）
+      - name: 组装并校验 zip（exe + sidecar + FIRST-OPEN + sha256）
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
@@ -177,22 +178,24 @@ jobs:
           $pkg = "pkg-win"
           New-Item -ItemType Directory -Force $pkg | Out-Null
           Copy-Item build-flet/dist/编辑部工具箱.exe $pkg/
-          Copy-Item build-flet/SLCNEngine.exe $pkg/
+          # --onedir sidecar：整个目录进包（SLCNEngine\SLCNEngine.exe + SLCNEngine\_internal\）
+          Copy-Item -Recurse -Force build-flet/dist-engine/SLCNEngine $pkg/SLCNEngine
           Copy-Item sources-flet/packaging/FIRST-OPEN-Windows.txt $pkg/
           $lines = Get-ChildItem $pkg -File | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
           }
+          # 目录形态 sidecar：目录本身不能直接哈希，单独记内部可执行文件一行
+          $sidecarRel = "SLCNEngine/SLCNEngine.exe"
+          $sh = (Get-FileHash (Join-Path $pkg $sidecarRel) -Algorithm SHA256).Hash.ToLower()
+          $lines += "$sh  $sidecarRel"
           # 用 LF 和无 BOM 的 UTF-8，保留中文文件名并兼容 shasum。
           $manifest = ($lines -join "`n") + "`n"
           $manifest | Set-Content -Encoding utf8NoBOM -NoNewline "$pkg/sha256.txt"
-          $zip = "EditToolBox-$V-Windows-x64.zip"
-          Compress-Archive -Path "$pkg/*" -DestinationPath $zip -Force
-          $zhash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          Write-Host "zip: $zip"
+          Compress-Archive -Path "$pkg/*" -DestinationPath "EditToolBox-$V-Windows-x64.zip" -Force
+          $zhash = (Get-FileHash "EditToolBox-$V-Windows-x64.zip" -Algorithm SHA256).Hash.ToLower()
           Write-Host "sha256: $zhash"
           "### Windows artifact" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          "zip: $zip" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           "sha256: $zhash" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: macOS 检查 dist
