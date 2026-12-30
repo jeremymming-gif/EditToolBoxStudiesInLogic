@@ -468,3 +468,226 @@ def test_preview_album_shows_all_articles_auto_included(tmp_path, monkeypatch):
     assert not (tmp_path / TS.FILE_NAME).exists(), "预览不得提前创建 目录设置.json"
     assert any(event == "toc_preview" and fields.get("ok") is True
                for event, fields in page.marks), page.marks
+
+
+# B-407：显式书评末组，旧设置及异步报告归属。
+def _symposium_panel(tmp_path, chosen=None, *, kind=""):
+    import json
+    panel, report, page = _make_panel(tmp_path, settings={
+        "columnKind": kind, "columnName": "合成栏目", "columnNameEN": "Synthetic",
+        "columnHost": "合成主持", "bookSymposiumArticles": chosen or []})
+    report.with_suffix(".json").write_text(json.dumps({"articles": [
+        {"folderName": x, "chineseTitle": f"合成篇目 {x}"} for x in ("A", "B", "C")
+    ]}), encoding="utf-8")
+    panel._auto_load_settings(str(report))
+    panel._ensure_articles(str(report))
+    return panel, report, page
+
+
+def test_b407_legacy_defaults_and_exact_roundtrip(tmp_path):
+    assert TS.normalize({"columnKind": "专栏"})["bookSymposiumArticles"] == []
+    data = TS.normalize({"bookSymposiumArticles": [" B ", "B", "B"]})
+    assert data["bookSymposiumArticles"] == [" B ", "B", "B"]
+    path = str(tmp_path / TS.FILE_NAME)
+    assert TS.save(path, data)[0]
+    assert TS.read(path) == (data, "")
+    for invalid in (None, "B", [None], [""], [3]):
+        normalized = TS.normalize({"bookSymposiumArticles": invalid})
+        assert normalized["bookSymposiumArticles"] == invalid
+        assert TOC.column_issue(normalized, ["A", "B"])[0]
+
+
+def test_b407_select_start_explicit_range_and_clear(tmp_path):
+    panel, report, _ = _symposium_panel(tmp_path)
+    panel.selected = ["A"]
+    panel._on_symposium_select("B", "ignored")
+    assert panel.values["bookSymposiumArticles"] == ["B", "C"]
+    assert panel.selected == ["A"]
+    texts = _texts(ft.Column(controls=panel._editor_controls()))
+    assert any("B → C" in x and "2 篇" in x for x in texts)
+    assert not any("默认无" in x or "不按书评类型" in x for x in texts)
+    assert panel.column_issue() == (False, "")
+    path, error = panel.sync_settings()
+    assert not error
+    assert TS.read(path)[0]["bookSymposiumArticles"] == ["B", "C"]
+    panel._on_kind_select("专辑", "专辑")
+    assert panel._is_article_selected("A") and not panel._is_article_selected("B")
+    assert panel.selected == ["A"]
+    assert any("书评专栏以外全部 1 篇" in x for x in _texts(panel.editor_box))
+    panel._on_kind_select("专栏", "专栏")
+    assert panel.values["bookSymposiumArticles"] == ["B", "C"]
+    panel._on_symposium_select("", "无书评专栏")
+    assert panel.values["bookSymposiumArticles"] == [] and panel.selected == ["A"]
+
+
+def test_b407_invalid_selection_kept_and_visible(tmp_path):
+    panel, _, _ = _symposium_panel(tmp_path)
+    for chosen, message in ((["gone"], "过期"), (["B"], "稿序不符"),
+                            (["C", "C"], "稿序不符")):
+        panel.values["bookSymposiumArticles"] = list(chosen)
+        blocked, hint = panel.column_issue()
+        assert blocked and message in hint
+        panel._ensure_articles(panel._report())
+        panel._render_editor()
+        assert panel.values["bookSymposiumArticles"] == chosen
+        assert any("选篇已失效" in x for x in _texts(panel.editor_box))
+        _, error = panel.sync_settings(force=True)
+        assert not error  # 草稿可保存；生成由共享门阻止。
+        assert TS.read(panel._settings_path())[0]["bookSymposiumArticles"] == chosen
+
+
+def test_b407_overlap_matches_legacy_numbered_column_names():
+    values = {"columnKind": "专栏", "columnName": "合成专题",
+              "columnNameEN": "Synthetic Area", "columnHost": "主持人",
+              "columnArticles": ["02 B"], "bookSymposiumArticles": ["B"]}
+    assert TOC.column_issue(values, ["A", "B"])[0]
+
+
+def test_b407_overlap_and_empty_album_never_auto_trim(tmp_path):
+    panel, _, _ = _symposium_panel(tmp_path, ["B", "C"], kind="专栏")
+    panel.selected = ["A", "B"]
+    assert "重复选篇" in panel.column_issue()[1]
+    assert panel.selected == ["A", "B"]
+    panel._toggle_article("B", False)
+    assert panel.column_issue() == (False, "")
+    panel._on_kind_select("专辑", "专辑")
+    panel._on_symposium_select("A", "A")
+    assert "专辑不能为空" in panel.column_issue()[1]
+    assert panel.values["bookSymposiumArticles"] == ["A", "B", "C"]
+    assert panel.selected == ["A"]
+
+
+def test_b407_switch_report_keeps_old_draft_in_its_own_file(tmp_path):
+    panel, report, page = _symposium_panel(tmp_path)
+    panel._on_symposium_select("B", "B")
+    other = tmp_path / "other"
+    other.mkdir()
+    other_report = other / "信息检查.txt"
+    other_report.write_text("synthetic", encoding="utf-8")
+    page.set_field("toc_report", str(other_report))
+    panel._auto_load_settings(str(other_report))
+    panel._ensure_articles(str(other_report))
+    assert panel.values["bookSymposiumArticles"] == []
+    assert TS.read(str(tmp_path / TS.FILE_NAME))[0]["bookSymposiumArticles"] == ["B", "C"]
+    assert not (other / TS.FILE_NAME).exists()
+    page.set_field("toc_report", str(report))
+    panel._auto_load_settings(str(report))
+    panel._ensure_articles(str(report))
+    assert panel.values["bookSymposiumArticles"] == ["B", "C"]
+    assert panel.column_issue() == (False, "")
+
+
+def test_b407_same_folder_report_switch_revalidates_without_extending_range(tmp_path):
+    import json
+    panel, report, page = _symposium_panel(tmp_path, ["B", "C"])
+    other_report = tmp_path / "信息检查-second.txt"
+    other_report.write_text("synthetic", encoding="utf-8")
+    other_report.with_suffix(".json").write_text(json.dumps({"articles": [
+        {"folderName": x} for x in ("A", "B", "C", "D")]}), encoding="utf-8")
+    page.set_field("toc_report", str(other_report))
+    panel._auto_load_settings(str(other_report))
+    panel._ensure_articles(str(other_report))
+    assert "稿序不符" in panel.column_issue()[1]
+    assert panel.values["bookSymposiumArticles"] == ["B", "C"]
+    panel._on_symposium_select("C", "old callback", report=str(report))
+    assert panel.values["bookSymposiumArticles"] == ["B", "C"]
+    panel._on_symposium_select("C", "current")
+    assert panel.values["bookSymposiumArticles"] == ["C", "D"]
+
+
+def test_b407_preview_displays_engine_validation_without_replacing_selection(tmp_path, monkeypatch):
+    panel, _, _ = _symposium_panel(tmp_path, ["gone"])
+    _preview_calls(monkeypatch, {"templateSource": "内置", "columnArticles": [],
+                               "bookSymposiumArticles": ["gone"],
+                               "columnValidationError": "书评选篇过期"})
+    asyncio.run(panel._preview_task())
+    assert panel.values["bookSymposiumArticles"] == ["gone"]
+    assert any("引擎：书评选篇过期" in x for x in _texts(panel.info))
+
+
+def test_b407_late_preview_and_article_load_cannot_cross_reports(tmp_path, monkeypatch):
+    panel, report, page = _symposium_panel(tmp_path, ["B", "C"])
+    page.set_field("issue_dir", str(tmp_path))
+    other_report = tmp_path / "信息检查-other.txt"
+    other_report.write_text("synthetic", encoding="utf-8")
+
+    async def switch_report(*args, **kwargs):
+        page.set_field("toc_report", str(other_report))
+        return {"ok": True, "json": {"templateSource": "过期预览",
+                "bookSymposiumArticles": ["A"], "articles": [{"folderName": "X"}]}}
+
+    monkeypatch.setattr(TOC.asyncio, "to_thread", switch_report)
+    asyncio.run(panel._preview_task())
+    assert panel.payload == {}
+    assert panel.values["bookSymposiumArticles"] == ["B", "C"]
+    page.set_field("toc_report", str(report))
+    asyncio.run(panel._load_articles())
+    assert [row["name"] for row in panel.available] == ["A", "B", "C"]
+    assert panel._articles_for == str(report)
+
+
+def test_b407_copy_for_empty_selected_and_invalid_states(tmp_path):
+    panel, _, _ = _symposium_panel(tmp_path)
+    texts = _texts(panel._symposium_control())
+    assert "选中篇目及其后的稿件归入书评专栏。" in texts
+    assert not any("默认无" in x or "推测" in x or "连续末组" in x for x in texts)
+    panel._on_symposium_select("B", "B")
+    texts = _texts(panel.editor_box)
+    assert "2 篇：B → C" in texts
+    assert not any("目录不带栏目信息" in x for x in texts)
+    panel.values["bookSymposiumArticles"] = ["gone"]
+    texts = _texts(ft.Column(controls=panel._editor_controls()))
+    assert "选篇已失效，请重新选择起始篇目。" in texts
+    assert not any("['gone']" in x for x in texts)
+    panel.values["bookSymposiumArticles"] = ["C", "B"]
+    blocked, hint = panel.column_issue()
+    assert blocked is True, "反向选篇必须拒绝，不得自动按报告稿序接受"
+    assert "稿序不符" in hint
+    assert "选篇已失效，请重新选择起始篇目。" in _texts(panel._symposium_control())
+    assert panel.values["bookSymposiumArticles"] == ["C", "B"]
+
+
+def test_b407_preview_cannot_replace_new_choice(tmp_path, monkeypatch):
+    panel, _, _ = _symposium_panel(tmp_path, ["B", "C"])
+
+    async def change_choice(*args, **kwargs):
+        panel._on_symposium_select("C", "C")
+        return {"ok": True, "json": {"templateSource": "旧响应",
+                "bookSymposiumArticles": ["B", "C"]}}
+
+    monkeypatch.setattr(TOC.asyncio, "to_thread", change_choice)
+    asyncio.run(panel._preview_task())
+    assert panel.values["bookSymposiumArticles"] == ["C"]
+    assert panel.payload == {}
+    assert panel.info.content is None
+
+
+def test_b407_malformed_members_render_without_python_list_or_crash(tmp_path):
+    panel, _, _ = _symposium_panel(tmp_path, kind="专辑")
+    for raw in (3, {"bad": 1}, [None], [""], "bad"):
+        panel.values["bookSymposiumArticles"] = raw
+        assert panel.column_issue()[0]
+        texts = _texts(ft.Column(controls=panel._editor_controls()))
+        assert "选篇已失效，请重新选择起始篇目。" in texts
+        TOC.preview_lines({"bookSymposiumArticles": raw}, column_kind="专辑")
+        TOC.result_lines({"bookSymposiumArticles": raw})
+
+
+def test_b407_album_all_five_articles_are_reviews_shows_actual_zero(tmp_path):
+    panel, report, _ = _symposium_panel(tmp_path, kind="专辑")
+    panel.available = [{"name": name, "title": name} for name in "ABCDE"]
+    panel._articles_for = str(report)
+    panel._on_symposium_select("A", "第 1 篇")
+    texts = _texts(panel.editor_box)
+    assert panel.column_issue()[0]
+    assert any("专辑不能为空" in text for text in texts)
+    assert "书评专栏以外 0 篇：没有可自动收入专辑的篇目。" in texts
+    assert not any("载入篇目后" in text or "本期全部篇目自动收入" in text for text in texts)
+    assert panel.values["bookSymposiumArticles"] == list("ABCDE")
+
+    # 留下一篇专辑稿时恢复实际数量；清除书评时仍保留原先的全收入契约。
+    panel._on_symposium_select("B", "第 2 篇")
+    assert any("书评专栏以外全部 1 篇自动收入" in text for text in _texts(panel.editor_box))
+    assert panel.column_issue() == (False, "")
+    panel._on_symposium_select("", "无书评专栏")
+    assert any("本期全部 5 篇自动收入" in text for text in _texts(panel.editor_box))

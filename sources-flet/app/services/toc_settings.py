@@ -21,6 +21,7 @@ def defaults() -> dict:
         "columnNameEN": "",
         "columnHost": "",
         "columnArticles": [],
+        "bookSymposiumArticles": [],
         "templateFolder": "",
         "titleWrapLimit": 20.0,
         "titleWrapLimitEN": 30.0,
@@ -46,6 +47,9 @@ def normalize(raw) -> dict:
     articles = raw.get("columnArticles")
     if isinstance(articles, list):
         data["columnArticles"] = [str(x).strip() for x in articles if str(x).strip()]
+    # 显式篇目不能被 strip、去重或丢弃；坏值保留给界面/引擎报错。
+    symposium = raw.get("bookSymposiumArticles", [])
+    data["bookSymposiumArticles"] = list(symposium) if isinstance(symposium, list) else symposium
     data["titleWrapLimit"] = _float(raw.get("titleWrapLimit"), 20.0)
     data["titleWrapLimitEN"] = _float(raw.get("titleWrapLimitEN"), 30.0)
     data["singlePageToc"] = bool(raw.get("singlePageToc", True))

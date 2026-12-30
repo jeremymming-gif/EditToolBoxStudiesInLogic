@@ -807,6 +807,214 @@ check("(j3) 专栏 + 空白栏目名称 ⇒ rc2、stderr 信息不完整、不�
       f"rc={_j2.returncode} err={_j2.stderr[-200:]!r}")
 
 
+# ── B-407：书评分区（全部为临时目录中的合成报告）──────────────────────
+print("\n── B-407：六种组合、严格末组、模板继承和本轮交付 ──")
+from dataclasses import replace
+import contextlib
+import importlib.util
+import io
+from unittest import mock
+
+_b407_root = tempfile.mkdtemp(prefix="slcn_b407_toc_")
+_b407_issue = make_issue(_b407_root)
+_b407_report = make_mixed_report(_b407_issue)
+_b407_names = [name for name, *_ in MIXED_ARTICLES]
+_b407_books = _b407_names[-2:]
+
+for _kind in ("", "专栏", "专辑"):
+    for _books in ([], _b407_books):
+        _settings = TOC.TocSettings(**base_fields(
+            columnKind=_kind, columnArticles=_b407_names[:2]),
+            bookSymposiumArticles=list(_books))
+        check(f"B407 {_kind or '普通'}/{bool(_books)} 校验通过",
+              _settings.section_validation_error(_b407_names) == "")
+        _outputs = TOC.run(_b407_report, _settings, stamp=f"B407{_kind}{bool(_books)}")
+        for _path, _zh in zip(_outputs, (False, True)):
+            _text = pathlib.Path(_path).read_text(encoding="utf-8")
+            _title = "书评专栏" if _zh else "Book Symposium"
+            _pages = [f"& {item[3]}\\\\" for item in MIXED_ARTICLES]
+            check(f"B407 {_kind or '普通'}/{bool(_books)}/{_zh} 全部篇目各一次且页序不变",
+                  all(_text.count(p) == 1 for p in _pages)
+                  and [_text.index(p) for p in _pages] == sorted(_text.index(p) for p in _pages)
+                  and _text.count(_title) == bool(_books)
+                  and _text.count("% SLCN-BOOK-SYMPOSIUM") == bool(_books))
+            if _books:
+                _heading = TT.book_symposium_heading(_zh)
+                check(f"B407 {_kind or '普通'}/{_zh} 独立标题与末组，无书评主持人或栏目缩进",
+                      _heading in _text
+                      and _text.index(_pages[-3]) < _text.index(_heading) < _text.index(_pages[-2])
+                      and "主持人" not in _text.split(_heading)[1]
+                      and "~~~~" not in _text.split(_heading)[1])
+        check(f"B407 {_kind or '普通'}/{bool(_books)} 双语产物齐全", len(_outputs) == 2)
+        if _kind == "专辑" and _books:
+            check("B407 专辑自动收录剩余全部，旧选篇子集忽略",
+                  all(_settings.in_toc(n, _b407_names) == (n not in _books) for n in _b407_names))
+
+_bad_sections = [
+    ("重复", TOC.TocSettings(bookSymposiumArticles=[_b407_names[-1]] * 2)),
+    ("过期", TOC.TocSettings(bookSymposiumArticles=["99 Old_Article"])),
+    ("非末组", TOC.TocSettings(bookSymposiumArticles=_b407_names[:2])),
+    ("不连续", TOC.TocSettings(bookSymposiumArticles=[_b407_names[-3], _b407_names[-1]])),
+    ("倒序", TOC.TocSettings(bookSymposiumArticles=list(reversed(_b407_books)))),
+    ("空成员", TOC.TocSettings(bookSymposiumArticles=[""])),
+    ("类型错误", TOC.TocSettings(bookSymposiumArticles="Kappa_Ten")),
+    ("null", TOC.TocSettings(bookSymposiumArticles=None)),
+    ("非文本", TOC.TocSettings(bookSymposiumArticles=[42])),
+    ("专栏重叠", TOC.TocSettings(**base_fields(columnArticles=["10 Kappa_Ten"]),
+                              bookSymposiumArticles=_b407_books)),
+    ("空专辑", TOC.TocSettings(**base_fields(columnKind="专辑"),
+                             bookSymposiumArticles=_b407_names)),
+]
+for _label, _settings in _bad_sections:
+    _isolated_issue = make_issue(tempfile.mkdtemp(prefix="slcn_b407_invalid_"))
+    _isolated_report = make_mixed_report(_isolated_issue)
+    _logs = []
+    check(f"B407 {_label} 提前拒绝且零产物",
+          bool(_settings.section_validation_error(_b407_names))
+          and TOC.run(_isolated_report, _settings, log=_logs.append) == []
+          and not os.path.exists(TOC.toc_work_dir(_isolated_issue)))
+
+_numbered = [f"{i:02} {name}" for i, name in enumerate(_b407_names, 1)]
+check("B407 完整编号精确匹配，尾词/旧编号/多余空白不能认领",
+      TOC.TocSettings(bookSymposiumArticles=_numbered[-2:]).section_validation_error(_numbered) == ""
+      and all(TOC.TocSettings(bookSymposiumArticles=[name]).section_validation_error(_numbered)
+              for name in (_b407_names[-1], "99 Kappa_Ten", "10 Kappa_Ten "))
+      and bool(TOC.TocSettings(bookSymposiumArticles=[_numbered[-1]])
+               .section_validation_error(_numbered + [_numbered[-1]])))
+
+_roundtrip_dir = tempfile.mkdtemp(prefix="slcn_b407_settings_")
+_default = TOC.TocSettings()
+_default_path = _default.save(_roundtrip_dir)
+check("B407 旧设置不新增关闭字段、缺键默认关闭",
+      "bookSymposiumArticles" not in json.loads(pathlib.Path(_default_path).read_text())
+      and TOC.TocSettings.load(_roundtrip_dir).bookSymposiumArticles == [])
+_book_settings = TOC.TocSettings(bookSymposiumArticles=_b407_books)
+_book_settings.save(_roundtrip_dir)
+check("B407 新选篇设置往返不丢失",
+      TOC.TocSettings.load(_roundtrip_dir).bookSymposiumArticles == _b407_books)
+_old_out = TOC.generate_tex(_b407_report, "ch", _default, stamp="OLD")
+_off_out = TOC.generate_tex(_b407_report, "ch", replace(_default, bookSymposiumArticles=[]), stamp="OFF")
+check("B407 显式关闭与默认旧生成逐字节一致",
+      pathlib.Path(_old_out).read_bytes() == pathlib.Path(_off_out).read_bytes())
+
+for _books in (_b407_books, _b407_names):
+    for _single in (True, False):
+        _settings = TOC.TocSettings(bookSymposiumArticles=_books, singlePageToc=_single)
+        for _flag in ("ch", "en"):
+            _out = TOC.generate_tex(_b407_report, _flag, _settings, stamp=f"PAGE{_single}{len(_books)}")
+            _text = pathlib.Path(_out).read_text()
+            _tables = 1 if _single or len(_books) == len(_b407_names) else 2
+            check(f"B407 {_flag} 单页={_single} 书评={len(_books)} 自然分页表数正确",
+                  _text.count(TT.BEGIN_TABULARX) == _tables
+                  and _text.count(TT.END_TABULARX) == _tables
+                  and ("\\par\\noindent\n\\begin{tabularx}" in _text) == (_tables == 2)
+                  and "\\newpage" not in _text and "\\clearpage" not in _text
+                  and _text.count("% SLCN-BOOK-SYMPOSIUM") == 1)
+
+# 本期/上一期/显式模板均只用合成输入，旧标题和尾部条目不能串入。
+for _multi in (False, True):
+    for _source in ("current", "previous", "explicit"):
+        _issue = make_issue(tempfile.mkdtemp(prefix="slcn_b407_inherit_"))
+        _report = make_mixed_report(_issue)
+        _template_issue = (_issue if _source == "current" else
+                           os.path.join(os.path.dirname(_issue), "2026年第4期(89)"))
+        _toc_dir = pathlib.Path(_template_issue) / TT.TOC_DIR
+        _toc_dir.mkdir(parents=True)
+        for _flag, _file in (("ch", "Chinese Content.tex"), ("en", "contents.tex")):
+            _parts = TT.builtin(_file)
+            _old_body = (TT.book_symposium_heading(_flag == "ch")
+                         + "\nOldSymposiumTitle & 777\\\\\n")
+            if _multi:
+                _old_body += ("\\end{tabularx}\n\\par\\noindent\n"
+                              "\\begin{tabularx}{\\textwidth}{Xr}\n"
+                              "OldTailArticle & 888\\\\\n")
+            (_toc_dir / _file).write_text(_parts.head + "\n" + _old_body + _parts.tail)
+        _settings = TOC.TocSettings(**base_fields(columnArticles=_b407_names[:2]),
+                                    templateFolder=_template_issue if _source == "explicit" else "")
+        for _flag, _file in (("ch", "Chinese Content.tex"), ("en", "contents.tex")):
+            _choice = TOC.resolve_template(_issue, _settings, _file)
+            _out = TOC.generate_tex(_report, _flag, _settings, stamp="INHERIT")
+            _text = pathlib.Path(_out).read_text()
+            check(f"B407 {_source}/{_flag}/多表={_multi} 安全继承或回退且无旧条目标题",
+                  "OldSymposiumTitle" not in _text and "OldTailArticle" not in _text
+                  and "Book Symposium" not in _text and "书评专栏" not in _text
+                  and _text.count(TT.BEGIN_TABULARX) == 1
+                  and (_choice.source == TOC.TEMPLATE_BUILTIN) == _multi)
+
+_multi_text = ("\\begin{tabularx}{\\textwidth}{Xr}\nOldFirst & 1\\\\\n"
+               "\\end{tabularx}\n"
+               r"escaped \% \begin{tabularx}{\textwidth}{Xr}" + "\nOldTail & 2\\\\\n"
+               "\\end{tabularx}\n\\end{document}")
+_parts = TT.split(_multi_text, "synthetic-multiple-tables")
+check("B407 split 自身拒绝多表，转义百分号不能隐藏第二表",
+      _parts.head == "" and _parts.tail == "" and _parts.columnBlock == [])
+_fallback_logs = []
+_fallback = TOC.generate_tex(_b407_report, "ch", _default, stamp="DIRECTSPLIT",
+                             template=TOC.TemplateChoice(_parts, "synthetic", "synthetic"),
+                             log=_fallback_logs.append)
+_fallback_text = pathlib.Path(_fallback).read_text()
+check("B407 直接 split 传入生成时告警回退，旧条目清零",
+      any("回退内置模板" in line for line in _fallback_logs)
+      and "OldFirst" not in _fallback_text and "OldTail" not in _fallback_text
+      and _fallback_text.count(TT.BEGIN_TABULARX) == 1)
+_parts = TT.builtin("Chinese Content.tex")
+_shape = TT.split(_parts.head + "\n" + "\n".join(_parts.columnBlock)
+                  + "\n" + TT.book_symposium_heading(True)
+                  + "\nNewArticle & Writer & 1\\\\\n" + _parts.tail, "synthetic-single")
+check("B407 单表中文书评标题不能混入旧栏目块",
+      all("书评专栏" not in line for line in _shape.columnBlock)
+      and any("专栏：XXX" in line for line in _shape.columnBlock))
+_shape_named_book = TT.split(_parts.head + "\n" + "\n".join(_parts.columnBlock)
+                            .replace("专栏：XXX", "专栏：书评专栏研究")
+                            + _parts.tail, "synthetic-column-name")
+check("B407 独立书评标题排除不误删普通栏目名称",
+      any("专栏：书评专栏研究" in line for line in _shape_named_book.columnBlock))
+
+_spec = importlib.util.spec_from_file_location("b407_toc_cli", ENGINE / "toc.py")
+_cli = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_cli)
+_cli_book_issue = make_issue(tempfile.mkdtemp(prefix="slcn_b407_cli_"))
+_cli_book_report = make_mixed_report(_cli_book_issue)
+_cli_book_result = os.path.join(_cli_book_issue, "result.json")
+for _invalid in (False, True):
+    _settings = TOC.TocSettings(bookSymposiumArticles=_b407_books if not _invalid else _b407_names[:2])
+    _settings.save(_cli_book_issue)
+    _stdout, _stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(_stdout), contextlib.redirect_stderr(_stderr):
+        _rc = _cli.main(["--report", _cli_book_report, "--preview"])
+    _pv = json.loads(_stdout.getvalue().splitlines()[-1])
+    check(f"B407 CLI preview 错误={_invalid} 使用共用校验并返回书评成员",
+          _rc == 0 and _pv["bookSymposiumArticles"] == _settings.bookSymposiumArticles
+          and bool(_pv["columnValidationError"]) == _invalid)
+    _stdout, _stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(_stdout), contextlib.redirect_stderr(_stderr):
+        _rc = _cli.main(["--report", _cli_book_report, "--result-json", _cli_book_result])
+    check(f"B407 CLI 正式错误={_invalid} 正确退出且返回书评成员",
+          _rc == (2 if _invalid else 0)
+          and json.loads(pathlib.Path(_cli_book_result).read_text())["bookSymposiumArticles"] == _b407_books)
+
+# 本轮成功/部分失败分别验证：旧时间戳文件即使存在也不能回捞。
+TOC.TocSettings().save(_cli_book_issue)
+_delivered = {}
+def _capture_delivery(root, *, sources, **kwargs):
+    _delivered.update(sources)
+    raise RuntimeError("B407 capture delivery sources")
+
+with mock.patch.object(_cli._td, "deliver", side_effect=_capture_delivery):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            _cli.main(["--report", _cli_book_report, "--place"])
+        except RuntimeError as _exc:
+            check("B407 CLI 显式传本次双语 sources", str(_exc) == "B407 capture delivery sources"
+                  and set(_delivered) == {"zh", "en"}
+                  and all(os.path.isfile(p) for p in _delivered.values()))
+for _outputs in ([], [_delivered["en"]], ["/tmp/slcn-b407/toc/missing.tex"]):
+    with mock.patch.object(_cli._toc, "run", return_value=_outputs), \
+            mock.patch.object(_cli._td, "deliver") as _deliver:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            _rc = _cli.main(["--report", _cli_book_report, "--place"])
+        check(f"B407 CLI 本轮不齐 {_outputs!r} rc2、不回捞旧文件", _rc == 2 and not _deliver.called)
+
 print()
 if fails:
     print(f"失败 {len(fails)} 项：" + "；".join(fails))

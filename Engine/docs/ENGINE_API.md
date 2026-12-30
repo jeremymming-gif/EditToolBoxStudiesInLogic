@@ -655,16 +655,18 @@ python3 bibdb.py       <子命令> [参数…]   # 编辑部引用库（子命�
   引擎返回失败、CLI rc2、**一个文件都不写**（不静默产出空目录；`--preview` 同样 rc2、不输出假 JSON）。
   B-375 起还校验解析出的条目对得上报告所在期目录里的真实稿件子目录（假报告同样 rc2 零写入；合法报告
   被复制到期目录外时不做这条比对，仍按「总第 ? 期」rc1 警告）。
-  本期设置读同目录的 `目录设置.json`（字段：`columnKind`/`columnName`/`columnNameEN`/`columnHost`/`columnArticles`/`templateFolder`/`titleWrapLimit`/`titleWrapLimitEN`；缺失字段逐项回落默认值 —— 中文断行 20 / 英文断行 30，英文值 2026-10-17 按期 90 成品校准，见案例第 110 条）。
+  本期设置读同目录的 `目录设置.json`（字段：`columnKind`/`columnName`/`columnNameEN`/`columnHost`/`columnArticles`/`bookSymposiumArticles`/`templateFolder`/`titleWrapLimit`/`titleWrapLimitEN`；缺失字段逐项回落默认值 —— 中文断行 20 / 英文断行 30，英文值 2026-10-17 按期 90 成品校准，见案例第 110 条）。
   **B-375 栏目判据（唯一实现在引擎）**：`columnKind` 只能是「专栏」或「专辑」，选了栏目就要求
   `columnName`/`columnNameEN`/`columnHost` strip 后都非空（纯空格算缺），否则**拒绝生成**（rc2、零写入）；
   `columnKind` 为空 = 本期无栏目，四个栏目字段一律忽略；`columnKind` 只有空白也按无栏目处理，
   但 CLI 打印一行「栏目类型为空或只有空格，按「本期无栏目」处理」、`--preview` 在 `columnKindNote` 带出
   （不静默归一）。目录**永远列出当前报告全部篇目**；
   专栏的 `columnArticles` 只给勾选篇目加 ~~~~ 栏目标记（可 0 篇，未勾选仍按普通条目列出）；
-  专辑 = 全部篇目都带栏目标记，忽略 `columnArticles`（空/半截/旧子集）。结果 JSON 的
+  专辑 = 书评专栏以外全部篇目都带栏目标记，忽略 `columnArticles`（空/半截/旧子集）。结果 JSON 的
   `articles.inToc` 恒等于 `articles.total`（都 = 目录列出的篇数；日志里的「（N 篇）」才是带标记篇数）。
   英文栏目标签只用 `columnNameEN`：专栏 `Column: <EN>`、专辑 `Special Issue: <EN>`，绝不回退中文名。
+  `bookSymposiumArticles` 缺失或空列表表示无书评专栏，非空时必须是当前报告完整文件夹名的有序连续末组；不按稿件类型推断，不支持散选。重复、过期、不唯一、顺序不符、与专栏重叠或使专辑为空均拒绝生成。预览 JSON 始终返回该字段；正式结果 JSON 仅在启用书评专栏时返回，缺省表示未启用；标题为「书评专栏」/`Book Symposium`，无主持人。保持报告稿序，原栏目和普通篇目不自动重排。 缺失字段沿用既有无书评专栏设置；非法字段类型或成员不自动清洗，作为校验错误拒绝生成。
+  双语交付仅使用本轮明确生成的两份 TeX；两侧成品在复制前一并检查。无法重建的手排结构拒绝覆盖并保留原件，提示先另存后再生成；支持只更新页码不代表支持重生成同一版式。
 - `toc` **自动单页适配（B-375 round2）**：只对编译后页数 > 1 的目录做；解析当前 `\vdistance` 基准（旧式 `\dimexpr 基准 - Npt \relax` 只取基准、不嵌套累计），先试允许下限内的最大压缩量，仍 > 1 页 ⇒ 明确失败（rc2 + 原因 + 回滚 `000*`），否则二分最小通过量（收敛 3pt、≤6 次二分、总编译 ≤8 次），按该值写每间距宏并复核 1 页；1 页的目录不重编、宏不变。结果 JSON 的 `singlePageFit` 只在真实编译成功时出现；纯 tex / `--preview` 不编译。
 - `toc --compile`：落位/编译目录 PDF 的唯一交付入口，产物顺序为：①《信息检查<时间戳>.txt/.json》由 `infocheck` 生成；② 两份带时间戳的目录 `.tex` 由 `toc` 生成；③ `deliver()` 落位并**覆盖写入** `000*/Chinese Content.tex/.pdf`、`000*/contents.tex/.pdf`（目录 `.tex` 由第②步产物复制而来，供下一期继承；**这是合并的输入**）；④ `<期目录>/合并.pdf` 由 GUI「合并文件」页单独完成。整期编译各篇论文走 `compileall.py`（跳过 `000` 目录）。
 
@@ -674,9 +676,9 @@ python3 bibdb.py       <子命令> [参数…]   # 编辑部引用库（子命�
 `proofcheck` 的 `1` 表示「有命中」而不是失败，外壳不要把它显示成错误；
 `toc` 的篇目预览必须调 `--preview`（**别在界面里自己解析报告**），否则会出现
 「清单里勾了 3 篇、生成时只认 2 篇」这种对不上的情况。
-**B-375**：`--preview` 的 `columnValidationError` 非空（同时 `columnEnabled=false`）表示栏目设置不完整；
-外壳据此**禁用所有生成入口**（主按钮 / 重新生成 / 仅 TeX / 整期串行的 toc 步骤）并说明缺项，
-**不要在界面里自己拼这份判据**。正式生成（`toc.py --compile` 的 toc 步骤）遇到不完整设置一律 rc2。
+`--preview` 的 `columnValidationError` 非空表示栏目或书评分区设置无效；`columnEnabled` 只表示原专栏/专辑是否启用，不代表分区校验通过。
+外壳据此**禁用所有生成入口**（主按钮 / 重新生成 / 仅 TeX / 整期串行的 toc 步骤）并显示校验原因，
+**不要在界面里自己拼这份判据**。正式生成（`toc.py --compile` 的 toc 步骤）遇到无效设置一律 rc2。
 `columnKindNote` 非空表示 `columnKind` 只有空白、已按无栏目处理：外壳原样显示即可，**不是禁用条件**。
 `--preview` 的 `templateSource` 取 `本期成品`/`显式指定`/`上一期`/`内置模板` 之一，与正式生成同一解析口径，供预览信息卡直接显示。
 
@@ -703,9 +705,10 @@ python3 bibdb.py       <子命令> [参数…]   # 编辑部引用库（子命�
 
 **整期终稿入藏（`import-dir --used-only`）**：
 
-- 必须显式提供一期目录，不接受稿件库根或自动探测。标准主稿可声明多个 Bib，支持静态 `input` / `include`、常见引用命令（含 `footcite`、多重引用）与 `nocite`；`\nocite{*}` 纳入声明资源的全部条目。未引用和无法判定的内容跳过，不回退全量。动态宏、条件分支、`refsection` 等复杂结构不保证可判定，也不保证与任意最终 PDF 的文献表逐条一致。
+- 必须显式提供一期目录，不接受稿件库根或自动探测。标准主稿可声明多个 Bib，支持静态 `input` / `include`、常见引用命令（含 `footcite`、多重引用）与 `nocite`；`\nocite{*}` 纳入声明资源的全部条目。未引用和无法判定的内容跳过，不回退全量。只放行可静态证明不改变引用参数、资源或分支的格式构造，不执行 TeX。吞参别名、改变语义的局部重定义、动态加载、未解条件、变换映射、`refsection` 等无法判定时整稿跳过；不保证与任意最终 PDF 的文献表逐条一致。
 - 顶层 `used_only: true`，`scope: "issue"`；`source_fingerprint` 是来源清单、内容与选项的指纹，`source_files` 给出参与快照的相对路径及文件/目录/链接信息，可读取的文件含 `sha256`、`bytes`。外壳原样保存指纹，不自行重算筛选或文件摘要。
 - `result.issues[*].files[*].selection` 给出主稿 `tex`、整体 `status` / `reason`、逐条 `entries[]`（`key`、`line`、`status: used|uncited|unresolved`、`reason`）；可判定文件另有 `selected` / `uncited` / `unresolved` 计数、`cited_keys`、`nocite_all`、`missing_keys` 与 `unresolved_keys`。文件无法读取时可能只有失败状态及原因，外壳不得将缺失明细解释为全部采用。
+- 文件 `selection.reason_code` 及期级 `skipped[*].reason_code` 使用 `ok`、`no_citations`、`missing_resource`、`missing_keys`、`unresolved`，分别对应已纳入、未检出引用、缺资源、缺键、无法确认。缺键只在全部声明资源完整读取和解析后确证。外壳按稿件合并多个资源，失败证据优先；`selected=0` 的成功资源不单独算一篇已纳入稿件，无分类或不一致回执按无法确认展示。预览及确认均显示各类篇数和实际纳入比例，不把部分入藏显示为全期成功。
 - 顶层 `changes` 保留逐条入库变化与跳过原因；文件和期级 `report`、`result.total` 用于汇总。部分条目跳过仍可 rc0，须同时显示警告和跳过明细，不能把进程成功解释为全部入藏。
 - `would_write` 表示本次筛选和合并是否造成实际库变更；为 `false` 时不启用确认，重复入藏不重写库。`written` 表示实际写入，预览时始终为 `false`。
 - 确认重用同一期目录、目标库及筛选选项，去掉 `--dry-run`，同时传回预览的 `source_fingerprint`（`--expect-source-fingerprint`）与 `db_sha256_before`（`--expect-db-sha256`），均为完整 SHA256。来源或库变化返回 rc2 且不写库；提示重新预览，不自动重试写入。
@@ -1168,7 +1171,7 @@ python3 Engine/refreshpages.py --issue "$ISSUE" --recover "$RECOVERY_ID" --json
 
 预览列出已有页码、拟更新的主 TeX 与正文 PDF、编译范围和目录策略。`PLAN_ID` 取对应预览的 `plan_id`。`--regenerate-toc` 显式选择重生成目录；`--order-result` 接受改名操作的成功 JSON 文件，写 `-` 时从 stdin 读取。该结果须属于同一期并覆盖全部现有篇目；排除项会沿用到页码刷新。预览和应用须使用完全相同的选项与改名结果字节，否则计划 ID 不匹配。正文从第 1 页开始，按编译得到的物理页数累计。应用在隔离工作区编译，稳定后才更新原位页码 TeX、正文 PDF 和本期目录产物，结果提供旧页段、新页段、目录产物和复编状态。写锁和恢复记录默认放在用户目录 `.editorial-toolbox/issue-write`；可用 `SLCN_ISSUE_STATE_DIR` 指定期目录之外的状态根。存在未完成写入时须先按结果提供的 `recovery_id` 恢复，恢复模式不能与刷新参数并用。
 
-目录刷新与目录生成共用期目录的 `目录设置.json`：`singlePageToc` 缺失或为 `true` 时要求每份 1 页；为 `false` 时允许每份 1–2 页并跳过单页压缩。保留手调目录时仅校验页数；重生成时调用同一页数适配入口。超限在发布前拒绝，保留原有 000、正文 TeX 和 PDF。成功且本轮刷新目录的 JSON 附带 `maxPages`、`compressionSkipped`。
+目录刷新与目录生成共用期目录的 `目录设置.json`：`singlePageToc` 缺失或为 `true` 时要求每份 1 页；为 `false` 时允许每份 1–2 页并跳过单页压缩。保留手调目录时先验证中英文单表或双表结构，逐条核对题名、作者、顺序和页码，只替换可确认的页码数字并校验页数；未知表格、分隔行、额外条目或无法唯一对应的内容均拒绝修改。重生成时调用同一页数适配入口，无法重建的手排结构仍拒绝覆盖，提示先另存原件。超限在发布前拒绝，保留原有 000、正文 TeX 和 PDF。成功且本轮刷新目录的 JSON 附带 `maxPages`、`compressionSkipped`。
 
 页码声明只额外允许两个精确动态形式：`\mylastpage` 的 `\pageref*{LastPage}`、`\mypages` 的 `\getpagerefnumber{LastPage}`。引擎仅在暂存副本中将其整数化并强制整期刷新，其他非整数宏仍拒绝。
 

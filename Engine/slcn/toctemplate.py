@@ -21,6 +21,7 @@ import os
 import re
 
 from . import content_templates as _tpl
+from .latex import strip_comments
 
 BEGIN_TABULARX = "\\begin{tabularx}"
 END_TABULARX = "\\end{tabularx}"
@@ -83,7 +84,8 @@ def load(folder: str, file_name: str):
     with open(path, encoding="utf-8", errors="replace") as fh:
         content = fh.read()
     text = content.replace("\r\n", "\n").replace("\r", "\n")
-    return split(text, source=os.path.basename(os.path.normpath(folder)))
+    parts = split(text, source=os.path.basename(os.path.normpath(folder)))
+    return parts if parts.head else None
 
 
 def builtin(file_name: str):
@@ -123,6 +125,11 @@ def split(text: str, source: str) -> Parts:
     判据用 `}{` 出现的次数：`\\begin{tabularx}{\\textwidth}` 只有 1 处，
     `\\begin{tabularx}{\\textwidth}{l@...}` 有 2 处。
     """
+    # 多表的第一处 end 不是文档尾。直接调用 split 的刷新入口也不能继承后表旧条目。
+    # 空 head 让生成入口按现有 canonicalize_head 错误路径告警并回退内置模板。
+    tokens = re.findall(r"\\(begin|end)\s*\{tabularx\}", strip_comments(text))
+    if tokens.count("begin") > 1 or tokens.count("end") > 1:
+        return Parts(head="", columnBlock=[], tail="", source=source)
     lines = text.split("\n")
 
     # ⚠️ 只认**没被注释掉**的 `\begin/\end{tabularx}`：89 期人工 contents.tex 的
@@ -155,7 +162,8 @@ def split(text: str, source: str) -> Parts:
     for line in lines[spec_idx + 1:end_idx]:
         if is_comment_line(line):
             continue          # 注释行不是本期版式的一部分（87 的注释栏目行不复活，S5）
-        if "专栏" in line or "专辑" in line or "Column:" in line:
+        # 只继承带栏目标签的行；独立书评标题不含这些标签，由本期设置重建。
+        if re.search(r"(?:专栏|专辑)[：:]|(?:Column|Special Issue):", line):
             column_block.append(line)
         elif "主持人" in line:
             column_block.append(line)
@@ -168,6 +176,14 @@ def split(text: str, source: str) -> Parts:
                  columnBlock=column_block,
                  tail="\n".join(lines[end_idx:]),
                  source=source)
+
+
+def book_symposium_heading(is_chinese: bool) -> str:
+    r"""刷新入口的稳定形态：标记独占一行，其后是跨全表的独立标题行，无主持人。"""
+    columns, title = (3, "书评专栏") if is_chinese else (2, "Book Symposium")
+    return ("% SLCN-BOOK-SYMPOSIUM\n"
+            f"\\multicolumn{{{columns}}}{{@{{}}l@{{}}}}{{\\large\\bfseries {title}}}"
+            "\\\\[3mm]")
 
 
 def patch_header(head: str, *, volume: str, issue: str, year: str,

@@ -22,14 +22,39 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-FIXTURE_ROOT = Path("/tmp/slcn-l15-retry-independent")
-MISSINGENV_ROOT = Path("/tmp/slcn-2b-manual/fixture")
 EXPECTED_CANDIDATE_SHA = (
     "d2341a0d5b58518fdba5787e6b13beba87ee5ff020ab332e41a09b5b423d483d"
 )
 HINT_LINE = "环境 skelenv 未定义：已核实候选第 201 行"
 DECL = "\\newenvironment{skelenv}{}{}"
 MARKER = (DECL + "\n").encode()
+
+
+# Historical synthetic inputs. Keep the LF bytes stable across checkouts: the
+# admission test verifies the exact pre-repair candidate, not just its TeX.
+MAIN_TEX = br"""\documentclass{article}
+\usepackage{probe}
+\begin{document}
+Main text.
+\begin{thebibliography}{1}
+\bibitem{p} Synthetic reference.
+\end{thebibliography}
+\end{document}
+"""
+MISSING_TEX = br"""\documentclass{article}
+\author{Synthetic Author}
+\newcommand{\mycmd}{hello}
+\begin{document}
+\begin{missingenv}
+A \& B
+\end{missingenv}
+\end{document}
+"""
+SKELETON_BLOCK = br"""\begin{skelenv}
+Skeleton environment content.
+\end{skelenv}
+
+"""
 
 
 def _sha(path: Path) -> str:
@@ -73,12 +98,27 @@ class _FixtureCase(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def _write_skeleton(self) -> Path:
+        template = REPO.parent / "编辑笔记" / "模板文件" / "EN_template.tex"
+        data = template.read_bytes().replace(b"\r\n", b"\n")
+        data = data.replace(b"fontset=windows", b"fontset=fandol")
+        anchor = br"\printtitlepage"
+        skeleton = self.root / "portable-template.tex"
+        skeleton.write_bytes(data.replace(anchor, SKELETON_BLOCK + anchor, 1))
+        self.assertEqual(_sha(skeleton),
+                         "3ed4399bac4123449c8866eb6ed57626d42bf708bfe9479accc71f773118c349")
+        return skeleton
+
     def _prepare_synthetic(self, name: str):
         src = self.root / "in"
         src.mkdir(exist_ok=True)
-        shutil.copy(FIXTURE_ROOT / "in" / "main.tex", src / "main.tex")
-        shutil.copy(FIXTURE_ROOT / "in" / "probe.sty", src / "probe.sty")
-        shutil.copy(FIXTURE_ROOT / "portable-template.tex", self.root / "portable-template.tex")
+        (src / "main.tex").write_bytes(MAIN_TEX)
+        (src / "probe.sty").write_bytes(MARKER)
+        self.assertEqual(_sha(src / "main.tex"),
+                         "7fd6242d9c1848306aea8b827787be08eb248a4e6915e36637b42f5c12b05b26")
+        self.assertEqual(_sha(src / "probe.sty"),
+                         "81dfda7d472a2e952120ada522ab3860ac9b7cb57a4a12acf32b6e4be095955f")
+        self._write_skeleton()
         return src
 
     def _convert(self, source: Path, out: Path, name: str, skeleton: Path):
@@ -176,10 +216,10 @@ class TestL15NegativeGuards(_FixtureCase):
         """Acceptance §4 line 62: missingenv with zero declarations stays old path."""
         src = self.root / "missing"
         src.mkdir()
-        shutil.copy(MISSINGENV_ROOT / "main.tex", src / "main.tex")
+        (src / "main.tex").write_bytes(MISSING_TEX)
         self.assertEqual(_sha(src / "main.tex"),
                          "fe5d2a28ef30a5b96ab6f4d8ec0833313b4ec782220f0ea22e8a7048327da3d5")
-        skeleton = FIXTURE_ROOT / "portable-template.tex"
+        skeleton = self._write_skeleton()
         out = self.root / "out"
         proc = self._convert(src / "main.tex", out, "MissingEnv", skeleton)
         candidate = self._candidate(out, "MissingEnv")

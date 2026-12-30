@@ -35,6 +35,9 @@ MODES = (("bib", "单个 .bib"), ("dir", "整期目录"), ("paste", "粘贴文�
 #: 预览结果筛选（chip 28）
 FILTERS = (("all", "全部"), ("new", "新增"), ("updated", "更新"),
            ("conflict", "冲突"), ("skipped", "跳过"))
+_ISSUE_CLASSES = {"ok": "已纳入", "no_citations": "未检出引用",
+                  "missing_resource": "缺资源", "missing_keys": "缺键",
+                  "unresolved": "无法确认"}
 _STATE_KIND = {"ready": None, "empty": "empty", "loading": "loading",
                "running": "running", "failure": "failure", "stale": "stale",
                "cancelled": "cancelled", "success": "success"}
@@ -1229,6 +1232,48 @@ class BibImportView:
         block = ft.Column(spacing=t.sp("half"), controls=controls)
         return block
 
+    def _directory_groups(self, payload: dict) -> dict:
+        """只归并回执；同一期同一稿仅一类，失败证据优先于单文件成功。"""
+        manuscripts = {}
+        for issue in (payload.get("result") or {}).get("issues") or []:
+            for source in ("files", "skipped"):
+                for index, row in enumerate(issue.get(source) or []):
+                    # 缺标识的旧回执不能误并为同一篇，也不能报作成功。
+                    identity = (issue.get("issue"), row.get("slug") or (source, index))
+                    selection = (row.get("selection") or {}) if source == "files" else row
+                    code = selection.get("reason_code")
+                    if not row.get("slug") or (code == "ok" and (source == "skipped"
+                            or selection.get("status") != "ok" or selection.get("missing_keys"))):
+                        code = "unresolved"
+                    elif code == "ok" and _int(selection.get("selected")) == 0:
+                        code = ""  # 同稿其他资源可能有已采用条目。
+                    elif code not in _ISSUE_CLASSES:
+                        if code or source == "skipped":
+                            code = "unresolved"
+                        elif selection.get("status") == "ok" and not selection.get("missing_keys"):
+                            code = "ok" if _int(selection.get("selected")) > 0 else ""
+                        else:
+                            code = "unresolved"
+                    manuscripts.setdefault(identity, set()).add(code)
+        groups = {code: [] for code in _ISSUE_CLASSES}
+        for (issue, slug), codes in manuscripts.items():
+            code = next((code for code in ("unresolved", "missing_resource", "missing_keys",
+                                           "ok", "no_citations") if code in codes), "unresolved")
+            groups[code].append(f"{issue or '本期'} / {slug if isinstance(slug, str) else '未标识稿件'}")
+        return groups
+
+    def _directory_coverage(self, payload: dict) -> list[str]:
+        groups = self._directory_groups(payload)
+        included, total = len(groups["ok"]), sum(map(len, groups.values()))
+        lines = ["按稿分类：" + " · ".join(
+            f"{label} {len(groups[code])} 篇" for code, label in _ISSUE_CLASSES.items())]
+        if included < total:
+            lines.append(f"仅纳入 {included}/{total} 篇。请核对跳过的稿件。" if included
+                         else "本期没有可纳入的稿件。")
+        elif not total:
+            lines.append("未找到稿件，请检查期目录。")
+        return lines
+
     def _directory_counts(self, payload: dict | None = None) -> dict:
         payload = self.payload if payload is None else payload
         result = (payload or {}).get("result") or {}
@@ -1268,6 +1313,8 @@ class BibImportView:
         counts = self._directory_counts(payload)
         issues = result.get("issues") or []
         controls = [
+            *[C.text(line, t, "caption", t.palette.warn if index else t.palette.text_muted)
+              for index, line in enumerate(self._directory_coverage(payload) if payload else [])],
             C.text(f"期内稿件 {counts['manuscripts']} · Bib 文件 {counts['bib_files']}",
                    t, "small", t.palette.text_muted),
             C.text(f"纳入 {counts['included']} · 未引用跳过 {counts['unreferenced']} · "
@@ -1286,6 +1333,10 @@ class BibImportView:
                 f"跳过稿件 {counts['skipped_manuscripts']} · 无法确认 Bib {counts['unconfirmed_files']}",
                 t, "caption", t.palette.warn))
         if self.scan_open:
+            for code, names in self._directory_groups(payload).items():
+                if names:
+                    controls.append(C.text(f"{_ISSUE_CLASSES[code]}：" + "；".join(names), t,
+                                           "caption", t.palette.text_muted, selectable=True))
             shown_warnings = set()
             for issue in issues:
                 controls.append(C.text(str(issue.get("issue") or ""), t, "small"))
@@ -1318,8 +1369,7 @@ class BibImportView:
                                                t, "caption", t.palette.warn, selectable=True))
                     if reason:
                         shown_warnings.add(f"{issue.get('issue')}/{row.get('slug')}/{row.get('file')}：{reason}")
-                        if reason != "终稿引用键在 Bib 中缺失：" + "、".join(detail.get("missing_keys") or []):
-                            controls.append(C.text(str(reason), t, "caption", t.palette.text_faint))
+                        controls.append(C.text(str(reason), t, "caption", t.palette.text_faint))
                 for row in issue.get("skipped") or []:
                     shown_warnings.add(f"{issue.get('issue')}/{row.get('slug')}：{row.get('reason')}")
                     controls.append(C.text(
@@ -1432,6 +1482,7 @@ class BibImportView:
             issues = ((self.payload or {}).get("result") or {}).get("issues") or []
             label = issues[0].get("issue") if issues else "本期"
             lines.insert(0, f"请确认{label}已定稿。只写入预览中纳入的条目。")
+            lines[1:1] = self._directory_coverage(self.payload or {})
         return ft.Container(
             bgcolor=p.accent_soft, border=C.box(t, p.accent),
             border_radius=t.radius("sm"),

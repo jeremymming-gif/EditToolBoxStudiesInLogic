@@ -901,6 +901,7 @@ class TocSettings:
     titleWrapLimitEN: float = 30
     # B-395：勾选生成单页目录（默认 true，旧行为）；不勾选允许 1–2 页。
     singlePageToc: bool = True
+    bookSymposiumArticles: list[str] = field(default_factory=list)
 
     fileName = "目录设置.json"
 
@@ -964,6 +965,32 @@ class TocSettings:
         """本期是否按栏目排版（专栏/专辑）。四项齐全才算启用（见 column_validation_error）。"""
         return self.column_kind in COLUMN_KINDS and not self.missing_column_fields()
 
+    def section_validation_error(self, report_names: list[str]) -> str:
+        """分区共用校验；书评只认当前报告的完整文件夹名，不沿用旧栏目尾词匹配。"""
+        error = self.column_validation_error()
+        if error:
+            return error
+        selected = self.bookSymposiumArticles
+        if not isinstance(selected, list) or any(
+                not isinstance(name, str) or not name.strip() for name in selected):
+            return "书评专栏成员必须是完整报告文件夹名的列表（本次没有生成任何文件）。"
+        if not selected:
+            return ""
+        if len(set(selected)) != len(selected):
+            return "书评专栏成员重复（本次没有生成任何文件）。"
+        if any(report_names.count(name) != 1 for name in selected):
+            return "书评专栏含过期、无法唯一确认或非当前报告完整文件夹名的成员（本次没有生成任何文件）。"
+        if report_names[-len(selected):] != selected:
+            return "书评专栏必须与当前报告的连续末组逐项同序，请先调整选篇或稿序（本次没有生成任何文件）。"
+        if self.is_column_enabled:
+            if self.is_album:
+                if len(selected) == len(report_names):
+                    return "专辑没有剩余稿件，不能生成空专辑（本次没有生成任何文件）。"
+            elif any(any(_article_name_matches(name, stored)
+                         for stored in self.columnArticles) for name in selected):
+                return "书评专栏与专栏成员重叠（本次没有生成任何文件）。"
+        return ""
+
     def in_toc(self, report_article_name: str,
                all_report_articles: list[str] | tuple[str, ...] | None = None) -> bool:
         r"""某篇是否属于本期栏目（是否带 ~~~~ 栏目标记）。
@@ -971,7 +998,7 @@ class TocSettings:
         B-375 口径：目录永远列出当前报告全部篇目，本方法**不决定条目去留**，只回答
         「是否属于本期栏目」——调用方还要叠加「本期是否有栏目」再决定要不要标记。
         · 无栏目：恒 True（没有栏目标记，全部按普通目录条目排版）；
-        · 专辑：当前报告全部稿件都算（设置里存的 columnArticles 空/半截/旧子集一律忽略，
+        · 专辑：当前报告除书评专栏外的全部稿件都算（columnArticles 空/半截/旧子集忽略，
           重启后读到旧的空列表也不会少收稿件）；
         · 专栏：只有 columnArticles 里勾选到的算（允许一篇都没有，没有「至少一篇」规则）。
         all_report_articles 传当前报告的篇名清单；不传时视为就是当前报告里的名字。
@@ -980,6 +1007,8 @@ class TocSettings:
             return True
         target = (report_article_name or "").strip()
         if not target:
+            return False
+        if target in self.bookSymposiumArticles:
             return False
         if self.is_album:
             if all_report_articles is None:
@@ -1031,6 +1060,7 @@ class TocSettings:
             titleWrapLimit=float(data.get("titleWrapLimit", 20)),
             titleWrapLimitEN=float(data.get("titleWrapLimitEN", 30)),
             singlePageToc=bool(data.get("singlePageToc", True)),
+            bookSymposiumArticles=data.get("bookSymposiumArticles", []),
         )
 
     def save(self, folder: str) -> str:
@@ -1046,6 +1076,8 @@ class TocSettings:
                 "titleWrapLimit": self.titleWrapLimit,
                 "titleWrapLimitEN": self.titleWrapLimitEN,
                 "singlePageToc": self.singlePageToc,
+                **({"bookSymposiumArticles": self.bookSymposiumArticles}
+                   if self.bookSymposiumArticles else {}),
             }, fh, ensure_ascii=False, indent=2)
         return path
 
@@ -1152,6 +1184,11 @@ def generate_tex(report_path: str, flag: str, settings: TocSettings,
         return None
     # 当前报告的全部篇名（专辑「全收」/结果 JSON 的 inToc 判定都以此为准）
     report_names = [name for name, _block in articles]
+    settings_error = settings.section_validation_error(report_names)
+    if settings_error:
+        log(f"❌ {settings_error}")
+        log(f"{label}目录TeX文件生成失败")
+        return None
     volume, issue, year = parse_issue_info(lines)
     total_issue = _tt.total_issue_number(report_dir) or ""
     # 双月刊：第 N 期 → 2N 月出版（2、4、6、8、10、12 月）
@@ -1205,7 +1242,7 @@ def generate_tex(report_path: str, flag: str, settings: TocSettings,
     if settings.is_column_enabled:
         # B-375：日志报「带栏目标记」的篇数：专辑 = 全部当前报告；专栏 = 勾选生效数（可 0）
         if settings.is_album:
-            count = len(report_names)
+            count = len(report_names) - len(settings.bookSymposiumArticles)
         else:
             count = sum(1 for name in report_names
                         if settings.in_toc(name, report_names))
@@ -1255,6 +1292,19 @@ def generate_tex(report_path: str, flag: str, settings: TocSettings,
         entries.append(chinese_entry(entry, in_column, wrap_limit) if is_chinese
                        else english_entry(entry, in_column, wrap_limit))
     body = "\n\n\\vdistance\n\n".join(entries)
+    if settings.bookSymposiumArticles:
+        first = len(entries) - len(settings.bookSymposiumArticles)
+        prefix = "\n\n\\vdistance\n\n".join(entries[:first])
+        suffix = "\n\n\\vdistance\n\n".join(entries[first:])
+        title = _tt.book_symposium_heading(is_chinese)
+        if first and not settings.singlePageToc:
+            # 两个不可拆表格之间允许自然分页；标题与书评条目在同一表中。
+            spec = _tt.canonical_column_spec(f"{base_name}.tex", is_column=column_layout)
+            boundary = ("\n\n\\end{tabularx}\n\\par\\noindent\n"
+                        "\\begin{tabularx}{\\textwidth}" + spec + "\n")
+        else:
+            boundary = "\n\n\\vdistance\n\n" if first else ""
+        body = prefix + boundary + title + "\n\n" + suffix
 
     # ---- 拼装 ----
     result = head

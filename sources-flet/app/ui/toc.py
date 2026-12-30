@@ -83,6 +83,18 @@ def read_result(report: str) -> dict:
     return {}
 
 
+def submitted_settings(call: EB.EngineCall) -> dict:
+    """在 begin_run 的同步通知内读取实际 --settings；缺省与引擎一致。
+
+    只在新调用提交时取一次，之后保存草稿或重绘不改变这份运行快照。
+    读取失败保守返回空字典，使它不能与当前有效设置相等。
+    """
+    args = call.argv
+    path = args[args.index("--settings") + 1] if "--settings" in args else ""
+    data, error = TS.read(path)
+    return data if not error else {}
+
+
 def latest_report(issue: str) -> str:
     try:
         reports = sorted(Path(issue).glob("信息检查*.txt"), key=lambda p: p.stat().st_mtime)
@@ -198,6 +210,11 @@ def preview_lines(payload: dict, *, column_kind: str = "",
         lines = [f"模板来源：{note}"]
     else:
         lines = ["模板来源：（未知）"]
+    symposium = payload.get("bookSymposiumArticles") or []
+    if not isinstance(symposium, list) or any(not isinstance(x, str) for x in symposium):
+        symposium = []  # 非法设置的原因由 columnValidationError 展示。
+    if symposium:
+        lines.append(f"书评专栏 / Book Symposium：{symposium[0]} → {symposium[-1]} · {len(symposium)} 篇")
     if str(column_kind or "").strip() == "专辑":
         # 2026-11-06 用户决定(c) + 独立验收 task-6(1)：专辑的有效集合 = 当前报告全部
         # 篇目，settings.columnArticles（通常是空/旧子集）不是专辑的生效集合，预览卡
@@ -205,7 +222,9 @@ def preview_lines(payload: dict, *, column_kind: str = "",
         # preview 回传的 articles），且只用于显示，不写回 columnArticles。
         count = report_articles if report_articles is not None \
             else len(payload.get("articles") or [])
-        lines.append(f"栏目：本期全部 {max(0, int(count))} 篇自动收入（无需勾选）")
+        count = max(0, int(count) - len(symposium))
+        scope = "书评专栏以外全部" if symposium else "本期全部"
+        lines.append(f"栏目：{scope} {count} 篇自动收入（无需勾选）")
         return lines
     articles = payload.get("columnArticles") or []
     lines.append(f"栏目：{'已启用' if payload.get('columnEnabled') else '本期无栏目'}"
@@ -233,6 +252,11 @@ def result_lines(payload: dict) -> list[str]:
     column = payload.get("column") or {}
     if column.get("enabled"):
         lines.append(f"本期栏目：{column.get('title', '')}")
+    symposium = payload.get("bookSymposiumArticles") or []
+    if not isinstance(symposium, list) or any(not isinstance(x, str) for x in symposium):
+        symposium = []
+    if symposium:
+        lines.append(f"书评专栏 / Book Symposium：{symposium[0]} → {symposium[-1]} · {len(symposium)} 篇")
     if payload.get("manualEdits"):
         lines.append(f"人工改动 {len(payload.get('manualEdits') or [])} 处（见结果 JSON）")
     else:
@@ -291,7 +315,16 @@ COLUMN_FIELDS = (
 ENABLED_COLUMN_KINDS = ("专栏", "专辑")
 
 
-def column_issue(values) -> tuple[bool, str]:
+def _same_article_name(report_name: str, stored_name: str) -> bool:
+    """与引擎一致：兼容旧设置中的带序号文件夹名。"""
+    target = str(report_name or "").strip()
+    stored = str(stored_name or "").strip()
+    if not target or not stored:
+        return False
+    return stored == target or (bool(stored.split()) and stored.split()[-1] == target)
+
+
+def column_issue(values, article_names: list[str] | None = None) -> tuple[bool, str]:
     """页面级唯一栏目有效性判断（TocPanel / pages / assembly 共用）。
 
     返回 `(是否阻止生成, 说明文案)`。纯空格按空处理；专栏/专辑缺任意一项即阻断，
@@ -299,6 +332,21 @@ def column_issue(values) -> tuple[bool, str]:
     """
     data = values or {}
     kind = str(data.get("columnKind") or "").strip()
+    symposium = data.get("bookSymposiumArticles", [])
+    if not isinstance(symposium, list) or any(not isinstance(x, str) or not x.strip() for x in symposium):
+        return True, "书评专栏选篇无效，请重新选择起始篇目。"
+    # 未打开面板时没有报告清单，交给引擎在写产物前完成校验。
+    if symposium and article_names is not None:
+        if any(article_names.count(x) != 1 for x in symposium):
+            return True, "书评专栏含过期或不属于当前报告的篇目；请重新选择。"
+        if len(set(symposium)) != len(symposium) or symposium != article_names[-len(symposium):]:
+            return True, "书评专栏选篇与当前稿序不符；请调整稿序并重新检查，或重选起始篇目。"
+        if kind == "专栏" and any(
+                _same_article_name(name, stored)
+                for name in symposium for stored in (data.get("columnArticles") or [])):
+            return True, "有稿件同时选入专栏和书评专栏，请取消重复选篇。"
+        if kind == "专辑" and len(symposium) == len(article_names):
+            return True, "书评专栏之外没有篇目，专辑不能为空；请调整起始篇目或关闭专辑。"
     if not kind:
         return False, ""
     if kind not in ENABLED_COLUMN_KINDS:
@@ -462,6 +510,8 @@ class TocPanel:
         set_field("toc_report") 让每次渲染都可能把字段改回最新报告，B 的
         「本次生成完成」就这样串到了 A。回填只允许页面显式动作做。
         """
+        if getattr(self, "page", None) is None:
+            return ""
         report = self.page.field("toc_report")
         if report:
             return report
@@ -505,6 +555,9 @@ class TocPanel:
         """报告字段变化（键入/粘贴/清空/浏览回填）：同步最近值并触发归属重算。"""
         current = value if value is not None else self.page.field("toc_report")
         current = str(current or "").strip()
+        self.payload = {}
+        self.info.content = None
+        self._safe_update(self.info)
         store = getattr(getattr(self.page, "app", None), "store", None)
         set_recent = getattr(store, "set_recent", None)
         if callable(set_recent):
@@ -738,7 +791,12 @@ class TocPanel:
         模块级 `column_issue(values)` 是唯一判断源；这里只委托面板当前 values，
         保证面板、页面按钮、整期串行用的都是同一套四项必填规则。
         """
-        return column_issue(self.values)
+        data = dict(self.values, columnArticles=list(self.selected))
+        names = ([row["name"] for row in self.available]
+                 if getattr(self, "_articles_for", "") == self._report() else None)
+        if data.get("bookSymposiumArticles") and names is None:
+            return True, "请先载入当前报告，再核对书评专栏选篇。"
+        return column_issue(data, names)
 
     # ── 批 123（用户 m02698）：专栏篇目勾选 ──────────────────────────────
     def _normalize_selected(self) -> None:
@@ -768,7 +826,8 @@ class TocPanel:
         # 2026-11-06 用户决定(c)：专辑的有效选择永远是「当前报告全部篇目」；
         # 只影响展示/生成口径，不写回 selected（columnArticles 仍保存专栏历史）。
         if self._album_mode():
-            return True
+            members = self.values.get("bookSymposiumArticles")
+            return name not in (members if isinstance(members, list) else [])
         tail = name.split()[-1]
         return any(stored == name or stored.split()[-1] == tail for stored in self.selected)
 
@@ -813,6 +872,8 @@ class TocPanel:
                 self._mark_dirty()
             return
         self._articles_for = report
+        self.payload = {}
+        self.info.content = None
         if report and report == getattr(self, "_report_empty", ""):
             self.available = []
             return
@@ -1008,6 +1069,7 @@ class TocPanel:
         # 2026-11-06 用户决定(b)：四项不完整时紧贴四项字段给可见提示（与 header 按钮
         # tooltip、页面门用的是同一句 column_issue 文案）；补齐或切回无栏目后消失。
         rows.append(self._gate_hint_control())
+        rows.append(self._symposium_control())
         kind = str(self.values.get("columnKind") or "").strip()
         if kind == "专栏" and self.available:
             # 批 123（用户 m02698）：专栏直接勾选篇目，不再依赖「逐篇加入」。
@@ -1043,9 +1105,12 @@ class TocPanel:
                                    t, "caption", t.palette.text_faint))
         elif kind == "专辑":
             # 2026-11-06 用户决定(c)：专辑 = 当期全部篇目自动收入；不显示逐篇勾选/手动增删。
-            count = len(self.available)
+            count = sum(self._is_article_selected(row["name"]) for row in self.available)
             if count:
-                note = f"本期全部 {count} 篇自动收入（自动，无需勾选）。"
+                scope = "书评专栏以外全部" if self.values.get("bookSymposiumArticles") else "本期全部"
+                note = f"{scope} {count} 篇自动收入（自动，无需勾选）。"
+            elif self.available:
+                note = "书评专栏以外 0 篇：没有可自动收入专辑的篇目。"
             elif str(getattr(self, "_report_empty", "") or ""):
                 # B1：报告确认 0 篇时如实告知，不再误导用户重复生成报告。
                 note = "当前报告没有篇目（0 篇）：本期没有可自动收入的篇目。"
@@ -1054,9 +1119,49 @@ class TocPanel:
             rows.append(C.text(note, t, "caption", t.palette.text_muted))
         else:
             # 2026-11-06 用户决定(a)：本期无栏目 → 目录不带栏目信息，勾选/手动增删全部隐藏。
-            rows.append(C.text("本期无栏目：目录不带栏目信息，无需勾选篇目。",
+            note = ("已选篇目归入书评专栏，其余为普通篇目。"
+                    if self.values.get("bookSymposiumArticles")
+                    else "本期无栏目：目录不带栏目信息，无需勾选篇目。")
+            rows.append(C.text(note,
                                t, "caption", t.palette.text_faint))
         return rows
+
+    def _symposium_control(self) -> ft.Control:
+        chosen = self.values.get("bookSymposiumArticles", [])
+        names = [row["name"] for row in self.available]
+        valid = (isinstance(chosen, list) and bool(chosen)
+                 and all(isinstance(x, str) for x in chosen)
+                 and len(set(chosen)) == len(chosen)
+                 and chosen == names[-len(chosen):])
+        ordered = names[-len(chosen):] if valid else []
+        options = [("", "无书评专栏")]
+        options += [(row["name"], f"{i + 1}. {row['name']} · {row.get('title', '')}")
+                    for i, row in enumerate(self.available)]
+        label = dict(options).get(ordered[0]) if valid else "无书评专栏" if chosen == [] else "选篇待修正"
+        self.symposium_start = C.select_box(
+            self.t, "书评专栏起始篇目", value_text=label,
+            options=options, on_select=lambda key, label, report=self._report():
+            self._on_symposium_select(key, label, report=report), expand=True)
+        summary = (f"{len(chosen)} 篇：{ordered[0]} → {ordered[-1]}"
+                   if valid else "选篇已失效，请重新选择起始篇目。" if chosen != []
+                   else "选中篇目及其后的稿件归入书评专栏。")
+        return ft.Column(controls=[
+            C.text("书评专栏 / Book Symposium", self.t, "small", weight="semibold"),
+            self.symposium_start, C.text(summary, self.t, "caption"),
+        ])
+
+    def _on_symposium_select(self, key: str, label: str, *, report: str | None = None) -> None:
+        names = [row["name"] for row in self.available]
+        if ((report is not None and report != self._report()) or
+                (key and (getattr(self, "_articles_for", "") != self._report() or key not in names))):
+            self._notice("篇目来自旧报告，请载入当前报告后重新选择。", "warn")
+            return
+        self.values["bookSymposiumArticles"] = names[names.index(key):] if key else []
+        self.payload = {}
+        self.info.content = None
+        self._safe_update(self.info)
+        self._mark_dirty()
+        self._render_editor()
 
     def _gate_hint_control(self) -> ft.Control:
         """编辑区可见的「缺项」提示容器（module 级 column_issue 是唯一判断源）。"""
@@ -1064,7 +1169,7 @@ class TocPanel:
         if box is None:
             box = ft.Container()
             self.gate_hint = box
-        blocked, hint = column_issue(self.values)
+        blocked, hint = self.column_issue()
         box.content = C.notice_bar(hint, self.t, "warn") if blocked else None
         return box
 
@@ -1135,6 +1240,7 @@ class TocPanel:
     # ── 预览 / 生成 ────────────────────────────────────────────────────
     async def _preview_task(self) -> None:
         report = self._report()
+        snapshot = self._snapshot()
         if not report:
             self._notice('请先选信息检查报告（可运行「检查 tex 信息」生成）', "error")
             self.page.mark("validation_error", step="toc", reason="missing report")
@@ -1170,6 +1276,8 @@ class TocPanel:
                                              notes=self.app.notes_repo)
         except Exception as exc:  # noqa: BLE001
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "json": {}}
+        if report != self._report() or snapshot != self._snapshot():
+            return  # 旧报告/旧草稿的异步预览不得覆盖当前状态。
         payload = result.get("json") or {}
         if not result.get("ok") or not payload:
             error_text = first_line(result.get("error")) or "引擎没有返回 JSON"
@@ -1181,11 +1289,10 @@ class TocPanel:
             self.page.mark("toc_preview", ok=False, error=str(result.get("error") or ""))
             return
         self.payload = payload
-        self.values["columnArticles"] = list(self.payload.get("columnArticles") or [])
-        if not self.selected:
-            self.selected = list(self.values["columnArticles"])
         if not self.available:
             await self._load_articles()
+            if report != self._report():
+                return
         warning = str(payload.get("columnValidationError") or "").strip()
         # task-6(1)：专辑行显示「本期全部 N 篇自动收入」；N 优先用面板已载入的当前
         # 报告篇目数，载入失败/为空时用引擎 preview 回传的 articles 数（只显示，不写回）。
@@ -1211,12 +1318,15 @@ class TocPanel:
 
     async def _load_articles(self) -> None:
         issue = self.page.field("issue_dir")
+        report = self._report()
         if not issue:
             return
         try:
             result = await asyncio.to_thread(
                 EB.read_json_command, EB.infocheck_call(folder=issue, preview=True), timeout=180)
         except Exception:  # noqa: BLE001
+            return
+        if report != self._report() or issue != self.page.field("issue_dir"):
             return
         self.available = article_rows(result.get("json") or {})
         if self.available:
@@ -1312,7 +1422,8 @@ class TocPanel:
                        error=str(result.get("error") or ""))
 
     def refresh_result(self, report: str = "", code=None, failed: bool = False,
-                       cancelled: bool = False, *, this_run: bool = False) -> None:
+                       cancelled: bool = False, *, this_run: bool = False,
+                       payload: dict | None = None, settings_changed: bool = False) -> None:
         """OBS-2：toc 步骤在页外（整期串行/其他视图）跑完后刷新面板反馈区。
 
         面板可能不在 DOM（其他视图/串行运行），所有 update 都走 _safe_update。
@@ -1321,7 +1432,9 @@ class TocPanel:
         """
         t = self.t
         report = str(report or self._report() or "")
-        payload = read_result(report) if report else {}
+        # 页面已缓存同一报告的结果时直接复用，编辑设置不重读磁盘结果。
+        if payload is None:
+            payload = read_result(report) if report else {}
         rows: list = []
         stale = bool(failed or cancelled)
         if cancelled:
@@ -1334,6 +1447,9 @@ class TocPanel:
             rows.append(C.notice_bar(
                 f"本次生成未成功（退出码 {code}）：原因见整期日志；修好后点「重新生成目录」。",
                 t, "error"))
+        elif payload and settings_changed:
+            rows.append(C.notice_bar("上次生成结果：设置已更改，当前设置尚需重新生成目录。",
+                                     t, "warn"))
         elif payload and this_run:
             rows.append(C.notice_bar("本次生成完成。", t, "success"))
         elif payload:

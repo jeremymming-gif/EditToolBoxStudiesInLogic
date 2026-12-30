@@ -833,3 +833,351 @@ def test_fresh_page_has_no_previous_end_state(tmp_path):
     page2, _issue2, _report2 = _build_page(sub, settings=COLUMN)
     assert page2._toc_run_failed is False and page2._toc_run_cancelled is False
     assert any("还没有生成目录" in text for text in _texts(page2._toc_box))
+
+
+# B-407：六组合与真实页面共享生成门（合成报告，不启动引擎）。
+@pytest.mark.parametrize("kind", ["", "专栏", "专辑"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_b407_six_combinations_save_explicit_members(tmp_path, kind, enabled):
+    from test_b121_toc_settings import _args_of
+    selected = ["Yanjun_Li"] if enabled else []
+    page, issue, _ = _build_page(tmp_path, settings={
+        **COLUMN, "columnKind": kind, "columnArticles": ["Jingru_Kou"],
+        "bookSymposiumArticles": selected})
+    panel = ASM.toc_panel(page)
+    assert ASM.toc_column_gate(page) == (False, "")
+    assert page._primary_disabled("toc") is False
+    for text_only in (False, True):
+        page.app.store.data.setdefault("options", {})["toc_text_only"] = text_only
+        call = ASM.build_step_call(page, "toc")
+        args = _args_of(call)
+        saved, error = TS.read(args[args.index("--settings") + 1])
+        assert not error
+        assert saved["bookSymposiumArticles"] == selected
+        assert saved["columnArticles"] == ["Jingru_Kou"]
+    assert panel.selected == ["Jingru_Kou"]
+    texts = _texts(panel.editor_box)
+    assert any("书评专栏 / Book Symposium" in x for x in texts)
+
+
+@pytest.mark.parametrize("kind, members, column_members, expected", [
+    ("", ["gone"], [], "过期"),
+    ("", ["Jingru_Kou"], [], "稿序不符"),
+    ("专栏", ["Yanjun_Li"], ["Yanjun_Li"], "重复选篇"),
+    ("专辑", ["Jingru_Kou", "Yanjun_Li"], [], "专辑不能为空"),
+])
+def test_b407_invalid_selection_blocks_all_generation_paths(
+        tmp_path, monkeypatch, kind, members, column_members, expected):
+    page, issue, _ = _build_page(tmp_path, settings={
+        **COLUMN, "columnKind": kind, "columnArticles": column_members,
+        "bookSymposiumArticles": members})
+    before = (issue / TS.FILE_NAME).read_bytes()
+    calls, tasks = [], []
+    monkeypatch.setattr(EB, "toc_call", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(page.page, "run_task", lambda *args, **kwargs: tasks.append(args))
+    assert page._primary_disabled("toc") is True
+    assert expected in page._primary_reason("toc")
+    for text_only in (False, True):
+        page.app.store.data.setdefault("options", {})["toc_text_only"] = text_only
+        ASM.run_step(page, "toc")
+        with pytest.raises(ValueError, match=expected):
+            ASM.build_step_call(page, "toc")
+    page._primary_action("toc")
+    assert not calls and not tasks
+    assert (issue / TS.FILE_NAME).read_bytes() == before
+    assert not (issue / TOC.TMP_DIR).exists()
+    assert ASM.toc_panel(page).values["bookSymposiumArticles"] == members
+
+
+def test_b407_preview_and_result_show_fixed_bilingual_range():
+    payload = {"bookSymposiumArticles": ["B", "C"], "articles": [1, 2, 3, 4]}
+    lines = TOC.preview_lines(payload, column_kind="专辑")
+    assert "栏目：书评专栏以外全部 2 篇自动收入（无需勾选）" in lines
+    for lines in (lines, TOC.result_lines(payload)):
+        assert "书评专栏 / Book Symposium：B → C · 2 篇" in lines
+
+
+def test_b407_saved_selection_works_without_opening_toc_panel(tmp_path):
+    from test_b121_toc_settings import _args_of
+    page, issue, _ = _build_page(tmp_path, settings={
+        "bookSymposiumArticles": ["Yanjun_Li"]})
+    del page._toc_panel  # 等价于尚未打开目录步骤；引擎仍会校验报告成员。
+    assert ASM.toc_column_gate(page) == (False, "")
+    call = ASM.build_step_call(page, "toc")
+    args = _args_of(call)
+    data, error = TS.read(args[args.index("--settings") + 1])
+    assert not error and data["bookSymposiumArticles"] == ["Yanjun_Li"]
+
+
+def _edit_b407_toc(panel, change):
+    if change == "symposium":
+        panel._on_symposium_select("Yanjun_Li", "第 2 篇")
+    elif change == "clear_symposium":
+        panel._on_symposium_select("", "无书评专栏")
+    elif change == "kind":
+        panel._on_kind_select("专辑", "专辑")
+    elif change == "article":
+        panel._toggle_article("Yanjun_Li", True)
+    elif change == "clear_articles":
+        panel._clear_articles()
+    elif change == "all_articles":
+        panel._select_all_articles()
+    elif change == "single_page":
+        panel._on_single_page_toc_change(SimpleNamespace(control=SimpleNamespace(value=False)))
+    else:
+        panel._set_value(change, "修改后的栏目值")
+
+
+@pytest.mark.parametrize("code", [0, 1])
+@pytest.mark.parametrize("change", ["symposium", "clear_symposium", "kind", "article",
+                                   "clear_articles", "all_articles", "single_page",
+                                   "columnName", "columnNameEN", "columnHost"])
+def test_b407_edit_downgrades_both_success_results_without_reading_json(
+        tmp_path, monkeypatch, code, change):
+    settings = dict(COLUMN, columnArticles=["Jingru_Kou"])
+    if change == "clear_symposium":
+        settings["bookSymposiumArticles"] = ["Yanjun_Li"]
+    page, issue, report = _build_page(tmp_path, settings=settings)
+    payload = _result_payload(issue)
+    _write_result(report, payload)
+    page.on_step_finished("toc", code)
+    panel = ASM.toc_panel(page)
+    assert any("本次生成完成" in text for text in _panel_texts(page))
+    reads = []
+    monkeypatch.setattr(TOC, "read_result", lambda report: reads.append(report) or {})
+    before = (issue / TS.FILE_NAME).read_bytes()
+    _edit_b407_toc(panel, change)
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert not any("本次生成完成" in text for text in texts)
+        assert any("上次生成结果" in text for text in texts)
+        assert any("设置已更改" in text and "重新生成" in text for text in texts)
+    assert page._toc_payload == payload
+    assert "打开 PDF" in _button_labels(page._toc_box)
+    assert not reads
+    assert (issue / TS.FILE_NAME).read_bytes() == before
+
+    # 后续逐字键入不重复渲染结果，更不重读 JSON；普通刷新也不能恢复「本次」。
+    feedback = panel.feedback.content
+    box_result = page._toc_box.controls[0]
+    panel._set_value("columnName", "继续键入")
+    panel._set_value("columnName", "继续键入中")
+    assert panel.feedback.content is feedback
+    assert page._toc_box.controls[0] is box_result
+    assert not reads
+    monkeypatch.undo()
+    page._sync_toc_payload()
+    assert not page._toc_payload_this_run
+    assert any("设置已更改" in text for text in _panel_texts(page))
+    page.on_step_finished("toc", 0)
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert any("本次生成完成" in text for text in texts)
+        assert not any("设置已更改" in text for text in texts)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("has_payload", [False, True])
+def test_b407_edit_preserves_failure_or_cancel_with_and_without_old_result(
+        tmp_path, monkeypatch, cancelled, has_payload):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    if has_payload:
+        _write_result(report, _result_payload(issue))
+        page.on_step_finished("toc", 0)
+    if cancelled:
+        page.on_step_cancelled("toc")
+    else:
+        page.on_step_finished("toc", 2)
+    state = (page._toc_run_failed, page._toc_run_cancelled, page._toc_run_code)
+    reads = []
+    monkeypatch.setattr(TOC, "read_result", lambda report: reads.append(report) or {})
+    panel = ASM.toc_panel(page)
+    panel._on_symposium_select("Yanjun_Li", "第 2 篇")
+    panel._set_value("columnHost", "新主持人")
+    assert (page._toc_run_failed, page._toc_run_cancelled, page._toc_run_code) == state
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert any(("本次已停止" if cancelled else "本次生成未成功") in text for text in texts)
+        assert not any("本次生成完成" in text or "设置已更改" in text for text in texts)
+    assert "打开 PDF" not in _button_labels(page._toc_box)
+    assert not reads
+
+
+def test_b407_unchanged_settings_notification_keeps_current_success(tmp_path):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    _write_result(report, _result_payload(issue))
+    page.on_step_finished("toc", 0)
+    panel = ASM.toc_panel(page)
+    panel._notify_page()
+    panel._set_value("columnName", COLUMN["columnName"])
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert any("本次生成完成" in text for text in texts)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_b407_result_summary_lists_reviews_independently(tmp_path, enabled):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    payload = _result_payload(issue)
+    payload["column"] = {"enabled": enabled, "title": "合成栏目"}
+    payload["bookSymposiumArticles"] = ["B", "C"]
+    _write_result(report, payload)
+    page.on_step_finished("toc", 0)
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert "书评专栏 / Book Symposium：B → C · 2 篇" in texts
+    assert ("栏目：合成栏目" if enabled else "栏目：无") in page._toc_summary_lines(payload)
+
+
+def _b407_begin_toc(page, *, lazy=False, call=None):
+    """保留装配层两种构建顺序，使用真实 App.begin_run 的同步页面通知。"""
+    if not lazy and call is None:
+        call = ASM.build_step_call(page, "toc")
+    page._status["toc"] = ASM.StepStatus("running")
+    page._refresh_steps()
+    page.on_step_started("toc")
+    if call is None:
+        call = ASM.build_step_call(page, "toc")
+    page.app.status_bar = SimpleNamespace(set_status=lambda value: None)
+    page.app.pages = {"issue": page}
+    assert M.App.begin_run(page.app, call)
+    return call
+
+
+def _b407_finish_toc(page, code=0, *, cancelled=False):
+    page.app.running = False
+    state = "cancelled" if cancelled else "done" if code == 0 else "warn" if code == 1 else "error"
+    page._status["toc"] = ASM.StepStatus(state)
+    page._refresh_steps()
+    if cancelled:
+        page.on_step_cancelled("toc")
+    else:
+        page.on_step_finished("toc", code)
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("code", [0, 1])
+@pytest.mark.parametrize("change", ["symposium", "single_page"])
+def test_b407_running_edit_keeps_submitted_snapshot_through_save_and_redraw(
+        tmp_path, monkeypatch, lazy, save, code, change):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    panel = ASM.toc_panel(page)
+    # 懒构建时启动钩子早于保存；预构建时保存早于启动钩子，两者均须认真实提交值。
+    panel._set_value("columnName", "启动前草稿")
+    call = _b407_begin_toc(page, lazy=lazy)
+    original = panel._snapshot()
+    assert page._toc_run_settings == original
+    assert page._toc_run_settings is not panel._saved_snapshot
+    before = (issue / TS.FILE_NAME).read_bytes()
+
+    captures = []
+    read_submitted = TOC.submitted_settings
+    monkeypatch.setattr(TOC, "submitted_settings",
+                        lambda value: captures.append(value) or read_submitted(value))
+    _edit_b407_toc(panel, change)
+    if save:
+        panel._save_settings()
+        assert panel._saved_snapshot != original
+    else:
+        assert (issue / TS.FILE_NAME).read_bytes() == before
+    page._refresh_steps()
+    page.refresh_running()
+    page.refresh_running()
+    assert not captures, "同一调用的重绘不得重读设置或重取运行快照"
+    assert page._toc_run_call is call
+    assert page._toc_run_settings == original
+    _write_result(report, _result_payload(issue, in_toc=2))
+    _b407_finish_toc(page, code)
+    assert page._toc_run_settings == original
+    assert not page._toc_payload_this_run
+    assert page._toc_settings_changed
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert not any("本次生成完成" in text for text in texts)
+        assert any("上次生成结果" in text and "重新生成" in text for text in texts)
+
+    # 当前草稿作为新一轮真实参数提交；上一轮失效标志不能污染正常连续重试。
+    _b407_begin_toc(page, lazy=lazy)
+    assert len(captures) == 1
+    assert page._toc_run_settings == panel._snapshot()
+    _write_result(report, _result_payload(issue))
+    _b407_finish_toc(page, code)
+    assert page._toc_payload_this_run and not page._toc_settings_changed
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert any("本次生成完成" in text for text in texts)
+        assert not any("设置已更改" in text for text in texts)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("has_payload", [False, True])
+def test_b407_running_edit_and_save_do_not_hide_failed_or_cancelled_run(
+        tmp_path, cancelled, has_payload):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    panel = ASM.toc_panel(page)
+    if has_payload:
+        _write_result(report, _result_payload(issue))
+    _b407_begin_toc(page)
+    original = panel._snapshot()
+    _edit_b407_toc(panel, "single_page")
+    panel._save_settings()
+    _b407_finish_toc(page, 2, cancelled=cancelled)
+    page._sync_toc_payload()
+    assert page._toc_run_settings == original
+    assert not page._toc_payload_this_run and not page._toc_settings_changed
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert any(("本次已停止" if cancelled else "本次生成未成功") in text for text in texts)
+        assert not any("本次生成完成" in text or "设置已更改" in text for text in texts)
+    assert "打开 PDF" not in _button_labels(page._toc_box)
+
+    _b407_begin_toc(page, lazy=True)
+    assert page._toc_run_settings == panel._snapshot()
+    _write_result(report, _result_payload(issue))
+    _b407_finish_toc(page)
+    assert page._toc_payload_this_run
+    assert not page._toc_run_failed and not page._toc_run_cancelled
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_b407_saving_unchanged_settings_during_run_keeps_current_success(tmp_path, code):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    panel = ASM.toc_panel(page)
+    _b407_begin_toc(page)
+    original = panel._snapshot()
+    panel._save_settings()
+    page._refresh_steps()
+    _write_result(report, _result_payload(issue))
+    _b407_finish_toc(page, code)
+    assert page._toc_run_settings == original
+    assert page._toc_payload_this_run and not page._toc_settings_changed
+    for texts in (_texts(page._toc_box), _panel_texts(page)):
+        assert any("本次生成完成" in text for text in texts)
+
+
+def test_b407_start_snapshot_uses_actual_call_settings_not_visible_draft(tmp_path):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    panel = ASM.toc_panel(page)
+    settings_path = issue / "提交设置.json"
+    _write_settings(settings_path, **dict(COLUMN, singlePageToc=False,
+                                         bookSymposiumArticles=["Yanjun_Li"]))
+    submitted, error = TS.read(str(settings_path))
+    assert not error and submitted != panel._snapshot()
+    call = EB.toc_call(report=str(report), settings=str(settings_path))
+    _b407_begin_toc(page, call=call)
+    assert page._toc_run_settings == submitted
+    panel._save_settings()
+    _write_result(report, _result_payload(issue))
+    _b407_finish_toc(page)
+    assert page._toc_run_settings == submitted
+    assert not page._toc_payload_this_run and page._toc_settings_changed
+
+
+def test_b407_begin_without_panel_uses_call_defaults_and_retry_replaces_snapshot(tmp_path):
+    page, issue, report = _build_page(tmp_path, settings=COLUMN)
+    del page._toc_panel
+    call = EB.toc_call(report=str(report))
+    _b407_begin_toc(page, call=call)
+    assert page._toc_run_settings == TS.defaults()
+    _write_result(report, _result_payload(issue))
+    _b407_finish_toc(page)
+    assert page._toc_payload_this_run
+    # 同一个 EngineCall 实例也可以再次启动；每次启动都重新固定实际提交值。
+    settings_path = issue / "重试设置.json"
+    _write_settings(settings_path, **dict(COLUMN, singlePageToc=False))
+    call.argv.extend(["--settings", str(settings_path)])
+    _b407_begin_toc(page, call=call)
+    assert page._toc_run_settings == TS.read(str(settings_path))[0]

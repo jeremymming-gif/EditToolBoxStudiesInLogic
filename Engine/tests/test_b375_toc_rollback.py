@@ -13,11 +13,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ENGINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ENGINE))
@@ -281,6 +283,216 @@ def case_cli_readonly_000(root: Path) -> None:
         os.chmod(toc_dir, 0o755)
 
 
+def case_manual_layout(root: Path) -> None:
+    root, target = make_issue(root)
+    sources = {key: str(root / ".toolbox-tmp" / f"{stem}_20260101_000000.tex")
+               for key, stem in _td.TEX_STEMS}
+    one = r"\begin{tabularx}{\textwidth}{X} text \end{tabularx}"
+    (target / "Chinese Content.tex").write_text(one, encoding="utf-8")
+    en = target / "contents.tex"
+    for index, value in enumerate((r"\begin{document}\cnheading{A}\end{document}",
+                                   one + "\n" + one, one + r"\begin{tabularx}")):
+        en.write_text(value, encoding="utf-8")
+        before = snapshot(target)
+        result = _td.deliver(str(root), do_compile=False, sources=sources)
+        check(f"手排 {index}：不覆盖任一语言", "保留原件" in result.error
+              and snapshot(target) == before and not result.placed and not backup_leaks(root))
+    en.write_text("% " + one + "\n" + one, encoding="utf-8")
+    before = snapshot(target)
+    partial = _td.deliver(str(root), do_compile=False, sources={"zh": sources["zh"]})
+    check("缺本轮英文时不捡旧件", bool(partial.error) and snapshot(target) == before)
+    for key, stem in _td.TEX_STEMS:
+        (root / ".toolbox-tmp" / f"{stem}_later.tex").write_text("STALE", encoding="utf-8")
+    # Use actual generated rows for the successful comment/source-selection case.
+    # A one-cell arbitrary row is precisely what the overwrite guard must reject.
+    pair = generated_pair(root)
+    for key, stem in _td.TEX_STEMS:
+        (target / f"{stem}.tex").write_text("% " + one + "\n" + pair[key], encoding="utf-8")
+    result = _td.deliver(str(root), do_compile=False, sources=sources)
+    check("注释表不干扰；交付本轮产物而非最新时间戳", not result.error and
+          all(Path(result.placed[k]).read_bytes() == Path(src).read_bytes() for k, src in sources.items()))
+
+
+def generated_pair(root: Path, *, kind: str = "", book: bool = False,
+                   single_page: bool = True, host: str = "甲乙") -> dict[str, str]:
+    """Real generator output from a synthetic report, with no inherited template lookup."""
+    from slcn import toc, toctemplate
+
+    root.mkdir(parents=True, exist_ok=True)
+    report = root / "信息检查2030_01_01_00_00_00.txt"
+    blocks = []
+    for folder, zh, en, page in (("Alpha", "合成题名甲", "Synthetic Title Alpha", 1),
+                                 ("Beta", "合成题名乙", "Synthetic Title Beta", 11)):
+        blocks.append(f"{folder}\n卷号：19 期号：2 年份：2030\n"
+                      f"起始页码：{page} 终止页码：{page + 9} 页数：10\n"
+                      f"中文标题: {zh}\n英文标题: {en}\n"
+                      "第一作者中文: 甲乙\n第一作者英文: Synthetic Author\n")
+    report.write_text("".join(blocks), encoding="utf-8")
+    settings = toc.TocSettings(columnKind=kind, columnName="合成栏目",
+                               columnNameEN="Synthetic Area", columnHost=host,
+                               columnArticles=["Alpha"], singlePageToc=single_page,
+                               bookSymposiumArticles=["Beta"] if book else [])
+    result = {}
+    for key, stem in _td.TEX_STEMS:
+        choice = toc.TemplateChoice(toctemplate.builtin(stem + ".tex"),
+                                    toc.TEMPLATE_BUILTIN, "synthetic")
+        path = toc.generate_tex(str(report), "ch" if key == "zh" else "en", settings,
+                                stamp="guard", template=choice, issue_dir=str(root))
+        assert path is not None
+        result[key] = Path(path).read_text(encoding="utf-8")
+    return result
+
+
+def case_generated_overwrite_guard(root: Path) -> None:
+    root, target = make_issue(root)
+    sources = {key: str(root / ".toolbox-tmp" / f"{stem}_20260101_000000.tex")
+               for key, stem in _td.TEX_STEMS}
+    for double in (False, True):
+        pair = generated_pair(root, book=double, single_page=not double)
+        for key, stem in _td.TEX_STEMS:
+            text = pair[key]
+            ends = [m.start() for m in re.finditer(r"\\end\{tabularx\}", text)]
+            mutations = [(f"table-{i}", text[:at] + "UNKNOWN MANUAL ROW\\\\\n" + text[at:])
+                         for i, at in enumerate(ends)]
+            mutations += [
+                ("trailing", text.replace(r"\end{document}", "UNKNOWN TRAILER\n" + r"\end{document}")),
+                ("unknown-heading", text.replace(r"\end{tabularx}",
+                    r"\multicolumn{2}{c}{UNKNOWN MANUAL SECTION}\\" + "\n" + r"\end{tabularx}", 1)),
+                ("extra-cell", text.replace("& 11", "& 7 & 11")),
+                ("unknown-command", text.replace("Synthetic Title", r"\unknown{X}Synthetic Title")
+                 if key == "en" else text.replace("合成题名", r"\unknown{X}合成题名")),
+            ]
+            if double:
+                mutations.append(("boundary", text.replace(r"\par\noindent", "UNKNOWN BOUNDARY")))
+            for label, bad in mutations:
+                assert bad != text
+                for compiled in (False, True):
+                    for other, other_stem in _td.TEX_STEMS:
+                        (target / f"{other_stem}.tex").write_text(pair[other], encoding="utf-8")
+                    (target / f"{stem}.tex").write_text(bad, encoding="utf-8")
+                    before = snapshot(target)
+                    with patch.object(_td, "_backup_toc_dir") as backup, \
+                            patch.object(_td, "place_tex") as place, \
+                            patch.object(_td, "check_windows_fonts") as fonts, \
+                            patch.object(_td, "compile_pdfs") as compile_pair:
+                        result = _td.deliver(str(root), do_compile=compiled, sources=sources)
+                        check(f"保护 {double}/{key}/{label}/{compiled}：双语及旧产物 SHA 不变",
+                              "保留原件" in result.error and snapshot(target) == before
+                              and not result.placed and not result.compiled and not backup_leaks(root),
+                              result.error)
+                        check(f"保护 {double}/{key}/{label}/{compiled}：备份/落位/字体/编译前拒绝",
+                              not any(mock.called for mock in (backup, place, fonts, compile_pair)))
+            # Exercise the actual CLI for both modes, not only deliver().
+            for flag in ("--place", "--compile"):
+                for other, other_stem in _td.TEX_STEMS:
+                    (target / f"{other_stem}.tex").write_text(pair[other], encoding="utf-8")
+                (target / f"{stem}.tex").write_text(mutations[0][1], encoding="utf-8")
+                result_json = root / "guard-result.json"
+                result_json.write_text('{"old": true}\n', encoding="utf-8")
+                before, old_json = snapshot(target), result_json.read_bytes()
+                proc = subprocess.run([PY, str(ENGINE / "toc.py"), "--report",
+                    str(root / "信息检查2030_01_01_00_00_00.txt"), flag,
+                    "--result-json", str(result_json)], capture_output=True, text=True, cwd=ENGINE)
+                check(f"CLI {double}/{key}/{flag}：rc2、原件及结果 JSON 不变",
+                      proc.returncode == 2 and "保留原件" in proc.stderr
+                      and snapshot(target) == before and result_json.read_bytes() == old_json
+                      and not backup_leaks(root), proc.stderr[-250:])
+
+
+def case_generated_normal_replacement(root: Path) -> None:
+    root, target = make_issue(root)
+    for kind in ("", "专栏", "专辑"):
+        for book in (False, True):
+            for single_page in (False, True):
+                pair = generated_pair(root, kind=kind, book=book, single_page=single_page)
+                sources = {}
+                for key, stem in _td.TEX_STEMS:
+                    # Old titles, authors and order are allowed to differ from this report.
+                    old = pair[key].replace("合成题名甲", "旧题名乙").replace(
+                        "合成题名乙", "旧题名甲").replace("Synthetic Title Alpha", "Old Title Beta").replace(
+                        "Synthetic Title Beta", "Old Title Alpha").replace("Synthetic Author", "Old Author")
+                    old = "% \\begin{tabularx} ignored\n" + old
+                    (target / f"{stem}.tex").write_bytes(b"\xef\xbb\xbf" + old.replace("\n", "\r\n").encode())
+                    path = root / ".toolbox-tmp" / f"{stem}_current.tex"
+                    path.write_text(pair[key], encoding="utf-8")
+                    sources[key] = str(path)
+                    check(f"正常旧目录 {kind}/{book}/{single_page}/{key}：结构允许替换",
+                          not _td.overwrite_risk(old))
+                for compiled in (False, True):
+                    with patch.object(_td, "check_windows_fonts", return_value=(True, "")):
+                        result = _td.deliver(str(root), do_compile=compiled,
+                                             sources=sources, compile_func=compile_ok)
+                    check(f"正常交付 {kind}/{book}/{single_page}/{compiled}：新稿序可覆盖旧题名",
+                          not result.error and result.compiled == compiled
+                          and all((target / f"{stem}.tex").read_bytes() == Path(sources[key]).read_bytes()
+                                  for key, stem in _td.TEX_STEMS) and not backup_leaks(root), result.error)
+
+
+def case_builtin_empty_template(root: Path) -> None:
+    from slcn import content_templates as templates, toctemplate
+
+    root, target = make_issue(root)
+    pair = generated_pair(root)
+    sources = {}
+    empty = {}
+    for key, stem in _td.TEX_STEMS:
+        head = templates.chContentHead if key == "zh" else templates.enContentHead
+        tail = templates.chContentEnd if key == "zh" else templates.enContentEnd
+        empty[key] = head + "\n\n%中间主体\n\n" + tail.lstrip("\n")
+        source = root / ".toolbox-tmp" / f"{stem}_current.tex"
+        source.write_text(pair[key], encoding="utf-8")
+        sources[key] = str(source)
+    for variant in ("original", "bom-crlf", "no-marker"):
+        for compiled in (False, True):
+            for key, stem in _td.TEX_STEMS:
+                text = empty[key]
+                if variant == "bom-crlf":
+                    text = "\ufeff" + ("% synthetic comment\n" + text).replace("\n", "\r\n")
+                elif variant == "no-marker":
+                    text = text.replace("%中间主体", "")
+                (target / f"{stem}.tex").write_text(text, encoding="utf-8", newline="")
+                check(f"内置空骨架 {variant}/{key}：完整识别", not _td.overwrite_risk(text))
+            with patch.object(_td, "check_windows_fonts", return_value=(True, "")):
+                result = _td.deliver(str(root), do_compile=compiled,
+                                     sources=sources, compile_func=compile_ok)
+            check(f"内置空骨架 {variant}/{compiled}：交付成功且不残留备份",
+                  not result.error and result.compiled == compiled and not backup_leaks(root)
+                  and all((target / f"{stem}.tex").read_bytes() == Path(sources[key]).read_bytes()
+                          for key, stem in _td.TEX_STEMS), result.error)
+    for key, stem in _td.TEX_STEMS:
+        raw = empty[key]
+        parts = toctemplate.builtin(stem + ".tex")
+        mutations = [
+            raw.replace("%中间主体", "%中间主体\nUNKNOWN MANUAL ROW\\\\"),
+            raw.replace("%中间主体", "UNKNOWN BEFORE MARKER\\\\\n%中间主体"),
+            raw.replace(r"\end{document}", "UNKNOWN TRAILER\n" + r"\end{document}"),
+            raw.replace("XXX", "Unknown Manual Section"),
+            parts.head + "\n%中间主体\n" + parts.tail,
+            parts.head + "\n%中间主体\n\\vdistance\n" + parts.tail,
+            "\\begin{tabularx}{\\textwidth}{Xr}\n%中间主体\n\\end{tabularx}\n",
+            "\\documentclass{article}\n\\begin{document}\n"
+            "\\begin{tabularx}{\\textwidth}{Xr}\n%中间主体\n"
+            "\\end{tabularx}\n\\end{document}\n",
+            raw + "\n" + raw,
+        ]
+        for index, bad in enumerate(mutations):
+            assert bad != raw
+            for compiled in (False, True):
+                for other, other_stem in _td.TEX_STEMS:
+                    (target / f"{other_stem}.tex").write_text(empty[other], encoding="utf-8")
+                (target / f"{stem}.tex").write_text(bad, encoding="utf-8")
+                before = snapshot(target)
+                with patch.object(_td, "_backup_toc_dir") as backup, \
+                        patch.object(_td, "place_tex") as place, \
+                        patch.object(_td, "check_windows_fonts") as fonts:
+                    result = _td.deliver(str(root), do_compile=compiled, sources=sources)
+                check(f"假空模板 {key}/{index}/{compiled}：不豁免未知行或手排框",
+                      bool(_td.overwrite_risk(bad)) and "保留原件" in result.error
+                      and snapshot(target) == before and not result.placed
+                      and not any(mock.called for mock in (backup, place, fonts))
+                      and not backup_leaks(root), result.error)
+
+
 def main() -> int:
     print("B-375 失败回滚：--place 失败时 000 不得留下混合半成品")
     root = Path(tempfile.mkdtemp(prefix="slcn_b375_rollback_"))
@@ -300,6 +512,10 @@ def main() -> int:
         finally:
             _td.check_windows_fonts = original_font_check
         case_cli_readonly_000(root / "e")
+        case_manual_layout(root / "manual")
+        case_generated_overwrite_guard(root / "guard")
+        case_generated_normal_replacement(root / "normal")
+        case_builtin_empty_template(root / "empty")
     finally:
         force_rmtree(root)
     print("\n" + "=" * 64)

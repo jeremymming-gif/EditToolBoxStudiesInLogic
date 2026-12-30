@@ -20,6 +20,9 @@ r"""B-189：参考文献 DOI/网址渲染规范（2026-10-22 用户拍板）。
   ④ 两通道产物接线：`build_latex` 产物 bib 清洗、`build_docx` 产物 bib 清洗；
   ⑤ 模板兜底编译夹具（有 xelatex+biber 才跑，CI 上自动 SKIP）：正式条目无
      doi.org/正式网址、SEP/在线/misc 网址仍在；现行模板页码范围保留 biblatex 默认连线。
+  ⑥ SLEN 页码前固定英文逗号和空格；中文、英文、双语单条目 mix、两键中英混引、
+     多键、脚注、无页码；直接中文与 mix 用 \parencite
+     实编译检查，内置与官网下载模板逐字节同步（无 TeX 时仍校验同步）。
 
 用法：
     cd Engine && PYTHONPATH="$PWD/vendor" python3 tests/test_bib_url_render.py
@@ -333,6 +336,7 @@ def _compile_fixture(sty_name: str, tag: str) -> None:
         with open(log_path, "wb") as log:
             result = subprocess.run(args, cwd=d, env=env, stdout=log,
                                     stderr=subprocess.STDOUT, timeout=180)
+            log.write(f"\nEXIT={result.returncode}\n".encode())
         detail = f"rc={result.returncode} cwd={d} argv={args!r} log={log_path}"
         print(f"COMMAND {detail}")
         if result.returncode:
@@ -382,6 +386,113 @@ def _compile_fixture(sty_name: str, tag: str) -> None:
 _compile_fixture("SLCN-MIX.sty", "mix")
 _compile_fixture("SLEN.sty", "en")
 _compile_fixture("SLCN-MIX4.sty", "mix4")
+
+
+# ⑥ B-407：SLEN 引用页码前分隔符与条目语言无关；不改变文末中文著录。
+_slen_paths = [os.path.join(_REPO, "编辑笔记", "模板文件", "SLEN.sty"),
+               os.path.join(_REPO, "docs", "public", "templates", "SLEN.sty")]
+with open(_slen_paths[0], "rb") as fh:
+    _slen_bytes = fh.read()
+with open(_slen_paths[1], "rb") as fh:
+    check("⑥ SLEN 内置与官网下载模板逐字节同步", fh.read() == _slen_bytes)
+check("⑥ SLEN 页码前固定英文逗号和空格",
+      _slen_bytes.count(br"\renewcommand{\postnotedelim}{\addcomma\space}") == 1)
+
+
+def _compile_postnote_fixture(sty_src: str, tag: str) -> None:
+    if not (_XELATEX and _BIBER and PdfReader):
+        skip(f"⑥ SLEN 引用实编译（{tag}）", "xelatex/biber/pypdf 不可用（CI 预期）")
+        return
+    d = os.path.join(TMP, "tex_postnote_" + tag)
+    os.makedirs(d, exist_ok=True)
+    shutil.copy2(sty_src, os.path.join(d, "SLEN.sty"))
+    # cn/zh 两种中文标志都覆盖；所有书目与正文均为合成材料。
+    with open(os.path.join(d, "refs.bib"), "w", encoding="utf-8") as fh:
+        for key, author, title, lang in (
+                ("Cn", "{{合成甲}}", "合成中文条目", "cn"),
+                ("Zh", "{{合成乙}}", "合成中文标志", "zh"),
+                ("En", "Example, Alice", "Synthetic English Entry", ""),
+                ("EnTwo", "Sample, Bob", "Another Synthetic Entry", "")):
+            fh.write(fields_to_bib("article", key,
+                                  [("author", author), ("title", title),
+                                   ("journal", "Synthetic Journal"), ("year", "2024"),
+                                   ("volume", "2"), ("number", "1"),
+                                   ("pages", "1--10"), ("userf", lang)]))
+        # B-405 mix：同一条目的 author/title 都双语，完全不写 userf；
+        # 与下方 TWOKEY（En,Cn 两个不同条目）是不同的覆盖。
+        mix_author = "Li 李合成, H."
+        mix_title = "Synthetic Bilingual Entry 合成双语条目"
+        mix_bib = fields_to_bib("article", "Mix",
+                                [("author", mix_author), ("title", mix_title),
+                                 ("journal", "Synthetic Journal"), ("year", "2024"),
+                                 ("volume", "2"), ("number", "1"), ("pages", "1--10")])
+        mix_entries, _ = bibparse.parse_entries(mix_bib)
+        check(f"⑥ SLEN（{tag}）：mix 是单条双语作者/题名且无 userf",
+              len(mix_entries) == 1 and mix_entries[0].key == "Mix"
+              and bibnorm.is_mix_entry(mix_author, mix_title)
+              and "userf" not in mix_bib)
+        fh.write(mix_bib)
+    # 只为新增的合成引用夹具选 TeX 自带字体；不改 ⑤ 原夹具的字体选择。
+    tex = (r"\PassOptionsToPackage{fontset=fandol}{ctex}" "\n"
+           r"\documentclass{article}" "\n"
+           r"\usepackage{SLEN}" "\n"
+           r"\addbibresource{refs.bib}" "\n"
+           r"\begin{document}\pagestyle{empty}" "\n"
+           r"\noindent 中文正文，标点保留。\par" "\n"
+           r"\noindent CN: \parencite[23]{Cn}\par" "\n"
+           r"\noindent ZH: \parencite[24]{Zh}\par" "\n"
+           r"\noindent EN: \cite[25]{En}\par" "\n"
+           r"\noindent MIX: \parencite[31]{Mix}\par" "\n"
+           r"\noindent TWOKEY: \cite[26]{En,Cn}\par" "\n"
+           r"\noindent MULTI: \cite[27]{En,EnTwo}\par" "\n"
+           r"\noindent NOPAGE: \cite{Cn}; \cite{En}; \parencite{Mix}\par" "\n"
+           r"\noindent FOOT\footnote{FN-CN: \cite[28]{Cn}; "
+           r"FN-EN: \cite[29]{En}; FN-TWOKEY: \cite[30]{En,Cn}; "
+           r"FN-MIX: \parencite[32]{Mix}.}\par" "\n"
+           r"\clearpage\printbibliography" "\n"
+           r"\end{document}" "\n")
+    with open(os.path.join(d, "fixture.tex"), "w", encoding="utf-8") as fh:
+        fh.write(tex)
+    env = dict(os.environ, TEXINPUTS=d + os.pathsep, BIBINPUTS=d + os.pathsep)
+    latex = [_XELATEX, "-interaction=nonstopmode", "-halt-on-error", "fixture.tex"]
+    for step, args in (("xelatex-first", latex), ("biber", [_BIBER, "fixture"]),
+                       ("xelatex-2", latex), ("xelatex-3", latex)):
+        log_path = os.path.join(d, step + ".log.txt")
+        with open(log_path, "wb") as log:
+            result = subprocess.run(args, cwd=d, env=env, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=180)
+            log.write(f"\nEXIT={result.returncode}\n".encode())
+        if result.returncode:
+            check(f"⑥ SLEN（{tag}）：{step} 成功", False, log_path)
+            return
+    pdf = os.path.join(d, "fixture.pdf")
+    pages = PdfReader(pdf).pages
+    text = "\n".join(p.extract_text() or "" for p in pages)
+    with open(os.path.join(d, "fixture.txt"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print(f"PDF {pdf}")
+    # 保留空白才能发现漏掉 \space；单独否定中文逗号，避免空白归一掩盖回归。
+    for label, page in (("CN", 23), ("ZH", 24), ("EN", 25), ("MIX", 31),
+                        ("TWOKEY", 26), ("MULTI", 27), ("FN-CN", 28),
+                        ("FN-EN", 29), ("FN-TWOKEY", 30), ("FN-MIX", 32)):
+        # 首条脚注前可能直接连着提取出的脚注编号。
+        match = re.search(rf"(?<![A-Za-z-]){label}:\s*(\[[^\]]+\])", text)
+        citation = match.group(1) if match else ""
+        extra_keys = 1 if label in {"TWOKEY", "MULTI", "FN-TWOKEY"} else 0
+        check(f"⑥ SLEN（{tag}）{label}：{extra_keys + 1} 键，页码前英文逗号加空格",
+              bool(re.fullmatch(rf"\[\d+(?:,\s+\d+){{{extra_keys}}},\s+p\.\s*{page}\]",
+                                citation)),
+              repr(citation))
+    check(f"⑥ SLEN（{tag}）：无页码不产生多余逗号",
+          bool(re.search(r"NOPAGE:\s*\[\d+\];\s*\[\d+\];\s*\[\d+\]", text)),
+          repr(text[:400]))
+    check(f"⑥ SLEN（{tag}）：正文脚注与文献表各一页", len(pages) == 2)
+    # Fandol 的 CID 字体在部分 pypdf 版本中中文提取有误；正文与文末中文标点
+    # 用合成 PDF 图像对照验收，不能把有损提取结果当作实际字形。
+
+
+for _slen_path, _slen_tag in zip(_slen_paths, ("bundled", "website")):
+    _compile_postnote_fixture(_slen_path, _slen_tag)
 
 print()
 print("=" * 78)

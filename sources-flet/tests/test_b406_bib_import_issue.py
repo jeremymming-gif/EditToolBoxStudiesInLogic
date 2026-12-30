@@ -281,9 +281,7 @@ def test_issue_real_bridge_previews_then_writes_or_refuses_changed_source(tmp_pa
     monkeypatch.setenv("P2_ENGINE_PYTHON", sys.executable)
     monkeypatch.delenv("P2_ENGINE_EXE", raising=False)
     monkeypatch.delenv("SLCN_ENGINE_EXE", raising=False)
-    manuscripts = tmp_path / "manuscripts"
-    manuscripts.mkdir()
-    monkeypatch.setenv("SLCN_MANUSCRIPTS", str(manuscripts))
+    monkeypatch.setenv("SLCN_MANUSCRIPTS", "/tmp/slcn-b407/empty")
     notes = tmp_path / "notes"
     notes.mkdir()
     settings = tmp_path / "settings.json"
@@ -344,3 +342,135 @@ def test_issue_real_bridge_previews_then_writes_or_refuses_changed_source(tmp_pa
         asyncio.run(view._write())
         assert len(commits) == 1
         assert Path(host.stats_data["db"]).read_text(encoding="utf-8") == text
+
+
+def classified_preview():
+    payload = issue_preview()
+    issue = payload["result"]["issues"][0]
+    issue["files"][0]["selection"]["reason_code"] = "ok"
+    issue["files"][1]["selection"]["reason_code"] = "missing_keys"
+    issue["skipped"] = [
+        {"slug": "03 None", "reason_code": "no_citations", "reason": "任意文案 A"},
+        {"slug": "04 Resource", "reason_code": "missing_resource", "reason": "任意文案 B"},
+        {"slug": "05 Dynamic", "reason_code": "unresolved", "reason": "缺键、缺Bib、未检出"},
+    ]
+    return payload
+
+
+def test_b407_manuscript_classes_are_exclusive_and_keep_entry_counts(tmp_path):
+    _host, view = issue_view(tmp_path)
+    view.payload = classified_preview()
+    before = view._counts()
+    groups = view._directory_groups(view.payload)
+    assert {code: len(rows) for code, rows in groups.items()} == {
+        "ok": 1, "no_citations": 1, "missing_resource": 1, "missing_keys": 1, "unresolved": 1}
+    view.scan_open = True
+    labels = _labels(view._payload_block(narrow=True))
+    assert any("按稿分类：已纳入 1 篇 · 未检出引用 1 篇 · 缺资源 1 篇 · 缺键 1 篇 · 无法确认 1 篇"
+               in label for label in labels)
+    for code, rows in groups.items():
+        assert f"{BI._ISSUE_CLASSES[code]}：{rows[0]}" in labels
+    assert view._counts() == before
+    assert any("UnusedA" in label for label in labels)
+    assert any("MissingDependency" in label for label in labels)
+
+
+@pytest.mark.parametrize("surface", ["preview", "confirm"])
+def test_b407_partial_warning_on_preview_and_confirmation(tmp_path, surface):
+    _host, view = issue_view(tmp_path)
+    view.payload = classified_preview()
+    labels = _labels(view._payload_block(narrow=True) if surface == "preview" else view._confirm_layer())
+    assert any("仅纳入 1/5 篇。请核对跳过的稿件。" in label for label in labels)
+    assert any("按稿分类" in label for label in labels)
+    if surface == "confirm":
+        assert any("新增 1 条 · 更新 0 条 · 冲突 0 条" in label for label in labels)
+
+
+def test_b407_repeated_bibs_and_skipped_rows_count_manuscript_once(tmp_path):
+    from copy import deepcopy
+    _host, view = issue_view(tmp_path)
+    payload = classified_preview()
+    issue = payload["result"]["issues"][0]
+    issue["files"] += deepcopy(issue["files"])
+    issue["skipped"] += deepcopy(issue["skipped"])
+    groups = view._directory_groups(payload)
+    assert sum(map(len, groups.values())) == 5
+    assert all(len(rows) == 1 for rows in groups.values())
+    other = deepcopy(issue)
+    other["issue"] = "另一合成期"
+    payload["result"]["issues"].append(other)
+    assert all(len(rows) == 2 for rows in view._directory_groups(payload).values())
+
+
+@pytest.mark.parametrize("code", list(BI._ISSUE_CLASSES))
+def test_b407_reason_code_alone_classifies_files_or_skipped_rows(tmp_path, code):
+    _host, view = issue_view(tmp_path)
+    for source in ("files", "skipped"):
+        detail = {"reason_code": code, "reason": "已纳入、未检出引用、缺资源、缺键、无法确认",
+                  "status": "unresolved", "missing_keys": ["NotProof"], "selected": 0}
+        row = {"slug": "Synthetic", "selection": detail} if source == "files" else dict(detail, slug="Synthetic")
+        payload = {"result": {"issues": [{"issue": "Synthetic issue", source: [row]}]}}
+        groups = view._directory_groups(payload)
+        # 即便分类码为 ok，矛盾的缺键或跳过证据也不能算作成功。
+        expected = "unresolved" if code == "ok" else code
+        assert len(groups[expected]) == 1 and sum(map(len, groups.values())) == 1
+
+
+def test_b407_legacy_and_unknown_codes_do_not_guess_from_reason_or_missing_keys(tmp_path):
+    _host, view = issue_view(tmp_path)
+    payload = issue_preview()
+    groups = view._directory_groups(payload)
+    assert len(groups["ok"]) == 1 and len(groups["unresolved"]) == 2
+    assert not groups["missing_keys"] and not groups["missing_resource"]
+    issue = payload["result"]["issues"][0]
+    issue["files"][0]["selection"]["reason_code"] = "future_code"
+    issue["skipped"][0]["reason"] = "未检出引用；终稿声明的 Bib 不存在；缺键"
+    groups = view._directory_groups(payload)
+    assert len(groups["unresolved"]) == 3 and not groups["ok"]
+
+
+def test_b407_legacy_empty_resource_does_not_override_used_resource(tmp_path):
+    from copy import deepcopy
+    _host, view = issue_view(tmp_path)
+    payload = issue_preview()
+    issue = payload["result"]["issues"][0]
+    row = deepcopy(issue["files"][0])
+    row["file"] = "unused.bib"
+    row["selection"].update(selected=0, uncited=2)
+    issue["files"].append(row)
+    assert len(view._directory_groups(payload)["ok"]) == 1
+    issue["files"] = [row]
+    issue["skipped"] = []
+    assert len(view._directory_groups(payload)["unresolved"]) == 1
+
+
+@pytest.mark.parametrize("code", ["missing_resource", "missing_keys", "unresolved"])
+def test_b407_failure_evidence_prevents_claiming_whole_manuscript_included(tmp_path, code):
+    _host, view = issue_view(tmp_path)
+    payload = classified_preview()
+    issue = payload["result"]["issues"][0]
+    issue["files"] = issue["files"][:1]
+    issue["skipped"] = [{"slug": "01 Synthetic", "reason_code": code}]
+    groups = view._directory_groups(payload)
+    assert not groups["ok"] and len(groups[code]) == 1
+
+
+@pytest.mark.parametrize("kind", ["all", "none", "empty"])
+def test_b407_coverage_warning_matches_actual_manuscript_coverage(tmp_path, kind):
+    _host, view = issue_view(tmp_path)
+    payload = classified_preview()
+    issue = payload["result"]["issues"][0]
+    if kind == "all":
+        issue["files"] = issue["files"][:1]
+        issue["skipped"] = []
+    elif kind == "none":
+        issue["files"] = []
+    else:
+        payload = {}
+    lines = view._directory_coverage(payload)
+    if kind == "all":
+        assert len(lines) == 1 and "已纳入 1 篇" in lines[0]
+    elif kind == "none":
+        assert "没有可纳入的稿件" in lines[-1] and "仅纳入" not in lines[-1]
+    else:
+        assert "未找到稿件，请检查期目录" in lines[-1]

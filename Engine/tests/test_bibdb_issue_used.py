@@ -2,7 +2,7 @@
 r"""整期终稿入藏 CLI 黑盒回归；全部材料、设置、库和网络均隔离。
 
 直接运行：python3 tests/test_bibdb_issue_used.py
-不导入引擎实现；公开模板仅用来生成合成稿，不编译、不调用 AI。
+计划契约另用隔离子进程读取；公开模板仅用来生成合成稿，不编译、不调用 AI。
 """
 from __future__ import annotations
 
@@ -166,6 +166,35 @@ class IssueUsedTests(unittest.TestCase):
         self.assertIs(payload.get("used_only"), True)
         self.assertFalse(payload.get("written"))
         return payload
+
+    def plans(self):
+        """包括无已读 Bib 的占位 job，不依赖入库器是否展示该行。"""
+        script = r'''
+import json, sys
+from slcn.bibdb_used import scan_issue_used, plan_manuscript
+jobs = [job for source in scan_issue_used(sys.argv[1]).files for job in plan_manuscript(source)]
+print(json.dumps([dict(selection=job['selection'], keep=sorted(job['keep']),
+                       text=job['text'], selected_text=job['selected_text']) for job in jobs]))
+'''
+        result = subprocess.run([sys.executable, "-s", "-c", script, str(self.issue)],
+                                cwd=self.root, env=self.env, text=True, encoding="utf-8",
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("TEST_FORBIDDEN_READ:", result.stderr)
+        self.assertNotIn("Error in sitecustomize", result.stderr)
+        return json.loads(result.stdout)
+
+    def assert_reason(self, code, missing=()):
+        plans = self.plans()
+        self.assertTrue(plans)
+        for job in plans:
+            self.assertEqual(job["selection"]["reason_code"], code)
+            self.assertEqual(job["selection"]["missing_keys"], sorted(missing))
+            if code != "ok":
+                self.assertEqual(job["selection"]["status"], "unresolved")
+                self.assertEqual(job["keep"], [])
+                self.assertEqual(job["text"], "")
+                self.assertEqual(job["selected_text"], "")
 
     def selections(self, payload):
         return [row["selection"] for issue in payload["result"]["issues"]
@@ -366,6 +395,142 @@ finally:
         preview = self.preview()
         self.assertEqual(self.selected(preview), {"Used"})
         self.assertEqual(self.write_and_keys(preview)[1], {"Used"})
+
+    def test_book_review_signature_flushright_and_letter_are_formatting(self):
+        for template in ("CN_template.tex", "EN_template.tex"):
+            with self.subTest(template=template):
+                body = (r"\cite{Used}"
+                        r"\ifthenelse{\equal{\myarticletype}{original}}{}{"
+                        r"\vspace*{4ex}\begin{flushright}\noindent\myfirstauthor\\"
+                        r"\myfirstaffiliation\\\myfirstemail\end{flushright}}")
+                _folder, tex, _bib = self.paper(body=body, template=template)
+                source = tex.read_text(encoding="utf-8").replace(
+                    r"\begin{document}",
+                    r"\renewcommand{\myfirstauthor}{Synthetic\textsuperscript{\Letter}}"
+                    r"\renewcommand{\myfirstaffiliation}{Synthetic Institute}"
+                    r"\renewcommand{\myarticletype}{bookreview}\begin{document}")
+                tex.write_text(source, encoding="utf-8")
+                self.assert_reason("ok")
+                preview = self.preview()
+                self.assertEqual(self.selected(preview), {"Used"})
+                self.assertEqual(self.write_and_keys(preview)[1], {"Used"})
+
+    def test_table_name_and_static_math_macros_preserve_selection(self):
+        _folder, tex, _bib = self.paper(body=(
+            r"\TableName $\Naturals\subseteq\Universe,\Half,\Boxed{x}$\cite{Used}"))
+        source = tex.read_text(encoding="utf-8").replace(r"\begin{document}", (
+            r"\renewcommand{\tablename}{表}\renewcommand{\tablename}{Table}"
+            r"\newcommand{\TableName}{\tablename}"
+            r"\newcommand{\Naturals}{\mathbb{N}}"
+            r"\newcommand{\Universe}{\mathcal{U}_{\alpha}}"
+            r"\newcommand{\Half}{\frac{1}{2}}"
+            r"\newcommand{\Boxed}[1]{\mathbf{#1}}\begin{document}"))
+        tex.write_text(source, encoding="utf-8")
+        self.assert_reason("ok")
+        self.assertEqual(self.write_and_keys(self.preview())[1], {"Used"})
+
+    def test_full_public_templates_with_synthetic_citations(self):
+        for template in ("CN_template.tex", "EN_template.tex"):
+            with self.subTest(template=template):
+                _folder, tex, _bib = self.paper()
+                source = (TEMPLATES / template).read_text(encoding="utf-8")
+                source = source.replace(r"\parencite{testcn}", r"\parencite{Used}")
+                source = source.replace(r"\parencite{test}", r"\parencite{Used}")
+                source = source.replace(r"\parencite{Le08}", r"\parencite{Used}")
+                source = source.replace(r"\end{document}", r"\cite{Used}\end{document}")
+                tex.write_text(source, encoding="utf-8")
+                self.assert_reason("ok")
+                self.assertEqual(self.write_and_keys(self.preview())[1], {"Used"})
+
+    def test_formatting_extensions_do_not_allow_hidden_citations_or_dynamic_effects(self):
+        cases = (
+            r"\ifthenelse{\equal{a}{b}}{}{\begin{flushright}\cite{Unused}\end{flushright}}",
+            r"\ifthenelse{\equal{a}{b}}{}{\begin{flushright}\input{hidden}\end{flushright}}",
+            r"\ifthenelse{\equal{a}{b}}{}{\begin{flushright}\addbibresource{other.bib}\end{flushright}}",
+            r"\ifthenelse{\equal{a}{b}}{}{\begin{refsection}Text\end{refsection}}",
+            r"\ifthenelse{\equal{a}{b}}{}{\begin{flushright}Text}",
+            r"\ifthenelse{\equal{a}{b}}{}{\end{flushright}Text\begin{flushright}}",
+            r"\renewcommand{\flushright}{\unknown}\ifthenelse{\equal{a}{b}}{}{\begin{flushright}Text\end{flushright}}",
+            r"\ifthenelse{\equal{a}{b}}{}{\begin{flushright}\unknown\end{flushright}}",
+            r"\newcommand{\drop}[1]{}\newcommand{\alias}{\drop}\ifthenelse{\equal{a}{b}}{}{\begin{flushright}\alias{\cite{Unused}}\end{flushright}}",
+            r"\ifthenelse{\equal{a}{b}}{}{\begin{flushright}\vspace{\unknown}\end{flushright}}",
+            r"\newcommand{\mathalias}{\mathbb}\mathalias{\cite{Unused}}",
+            r"\newcommand{\mathalias}{\frac{1}}\mathalias{\cite{Unused}}",
+            r"\newcommand{\mathalias}{\mathbb{\unknown}}\mathalias{\cite{Unused}}",
+            r"\newcommand{\authorfield}{\Letter\unknown}\authorfield{\cite{Unused}}",
+            r"\newcommand{\mathalias}{\mathbb{N}}{\renewcommand{\mathalias}{\unknown}}\mathalias",
+            r"\newcommand{\mathalias}{\mathbb{N}}\mathalias\mysterycite{Unused}",
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                self.paper(body=body + r"\cite{Used}")
+                self.assert_reason("unresolved")
+                self.assert_atomic_unresolved(self.preview())
+
+    def test_local_table_label_and_empty_manuscript_receipts(self):
+        self.paper(body=r"{\renewcommand{\tablename}{Table}}\cite{Used}")
+        self.assertEqual(self.selected(self.preview()), {"Used"})
+        self.paper(body=r"\renewcommand{\tablename}{\cite{Unused}}\cite{Used}")
+        self.assert_reason("unresolved")
+        _folder, tex, bib = self.paper(body="No citations.")
+        bib.unlink()
+        tex.write_text(r"\begin{document}None.\end{document}", encoding="utf-8")
+        self.assertEqual(self.preview()["result"]["issues"][0]["skipped"][0]["reason_code"],
+                         "no_citations")
+        tex.write_text(r"\begin{document}\cite{Missing}\end{document}", encoding="utf-8")
+        self.assertEqual(self.preview()["result"]["issues"][0]["skipped"][0]["reason_code"],
+                         "missing_resource")
+
+    def test_reason_codes_no_citations_and_ok(self):
+        self.paper(body="Synthetic text without citations.")
+        self.assert_reason("no_citations")
+        self.paper()
+        self.assert_reason("ok")
+
+    def test_reason_code_missing_resource_is_not_missing_keys(self):
+        _folder, tex, bib = self.paper()
+        bib.unlink()
+        self.assert_reason("missing_resource")
+        # 声明了键也没有资格在未读取资源时宣称缺键。
+        self.assertEqual(self.plans()[0]["selection"]["cited_keys"], ["Used"])
+        tex.write_text(tex.read_text(encoding="utf-8").replace(
+            r"\addbibresource{reference.bib}", ""), encoding="utf-8")
+        self.assert_reason("missing_resource")
+
+    def test_reason_code_missing_keys_requires_complete_resources(self):
+        self.paper(body=r"\cite{Missing}")
+        self.assert_reason("missing_keys", ["Missing"])
+        self.paper(refs=entry("Used", ", crossref={MissingParent}") + entry("Unused"))
+        self.assert_reason("missing_keys", ["MissingParent"])
+
+    def test_reason_code_broken_bib_cannot_confirm_absent_key(self):
+        for raw in ("@book{Missing, title={unclosed\n",
+                    entry("Used") + "@book{Missing, title={unclosed\n"):
+            with self.subTest(raw=raw):
+                self.paper(body=r"\cite{Missing}", refs=raw)
+                self.assert_reason("unresolved")
+
+    def test_reason_code_dynamic_or_unknown_inputs_remain_unresolved(self):
+        for body in (r"\input{\dynamic}\cite{Missing}",
+                     r"\ifthenelse{\equal{a}{b}}{\cite{Missing}}{\cite{Used}}",
+                     r"\unknowncite{Missing}\cite{Used}",
+                     r"\cite{\DynamicKey}"):
+            with self.subTest(body=body):
+                self.paper(body=body)
+                self.assert_reason("unresolved")
+
+    def test_reason_code_second_resource_failure_does_not_confirm_missing_keys(self):
+        folder, _tex, _bib = self.paper(body=r"\cite{Used,Second}",
+                                      resources=("reference.bib", "second.bib"))
+        self.assert_reason("missing_resource")
+        (folder / "second.bib").write_bytes(b"\xff")
+        self.assert_reason("unresolved")
+        (folder / "second.bib").write_text("@book{Second, title={unclosed", encoding="utf-8")
+        self.assert_reason("unresolved")
+        (folder / "second.bib").write_text(entry("Other"), encoding="utf-8")
+        self.assert_reason("missing_keys", ["Second"])
+        (folder / "second.bib").write_text(entry("Second"), encoding="utf-8")
+        self.assert_reason("ok")
 
     def test_citation_footcite_and_multicite_exclude_unused(self):
         self.paper(body=r"\cite{A}\footcite[12]{B}\parencites[see][2]{C}[4]{D}",

@@ -285,6 +285,9 @@ def _toc_effective_payload(self) -> dict:
         self._toc_run_code = None
         self._toc_run_report = ""
         self._toc_payload_this_run = False
+        self._toc_run_settings = None
+        self._toc_run_call = None
+        self._toc_settings_changed = False
         return {}
     return payload
 
@@ -335,6 +338,10 @@ def _toc_summary_lines(self, payload: dict) -> list[str]:
         ("已编译 / 已写入" if payload.get("compiled")
          else "仅 tex · 未写入、未编译；合并需要 000 目录 PDF"),
     ]
+    # 书评专栏独立于原有栏目；即使「栏目：无」也明确列出书评范围与数量。
+    from ui import toc as TOC
+    lines[3:3] = [line for line in TOC.result_lines(payload)
+                  if line.startswith("书评专栏 / Book Symposium：")]
     return lines
 
 
@@ -355,7 +362,10 @@ def _toc_result(self) -> ft.Control:
     if not failed and not cancelled:
         # Lead round2 C1：只有本会话内、当前报告、rc 0/1 真跑完的那次才叫「本次」；
         # 重启/初次加载/换报告后读到的本期最近结果只能标「上次」（产物/按钮保留）。
-        if bool(getattr(self, "_toc_payload_this_run", False)):
+        if bool(getattr(self, "_toc_settings_changed", False)):
+            head.append(C.notice_bar("上次生成结果：设置已更改，当前设置尚需重新生成目录。",
+                                     t, "warn"))
+        elif bool(getattr(self, "_toc_payload_this_run", False)):
             head.append(C.notice_bar("本次生成完成。", t, "success"))
         else:
             head.append(C.text(

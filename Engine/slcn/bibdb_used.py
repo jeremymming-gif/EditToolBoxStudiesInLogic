@@ -53,6 +53,10 @@ _MONTHS = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
 _MAX_BYTES = 32 * 1024 * 1024
 
 
+class _MissingResource(ValueError):
+    """可静态定位但缺失的 Bib，与动态/越界/无法读取的来源区分。"""
+
+
 def _ignored(name: str) -> bool:
     return name.lower() in _IGNORED or name.startswith(".")
 
@@ -251,7 +255,8 @@ def _local_file(root: Path, name: str, suffix: str) -> Path:
         try:
             info = current.lstat()
         except FileNotFoundError as exc:
-            raise ValueError(f"找不到终稿引用的文件：{relative}") from exc
+            error_type = _MissingResource if suffix == ".bib" else ValueError
+            raise error_type(f"找不到终稿引用的文件：{relative}") from exc
         mode = info.st_mode
         if _is_link(info):
             raise ValueError("依赖路径含符号链接，未读取目标")
@@ -431,11 +436,23 @@ _VALUE_COMMANDS = {
     "large", "Large", "LARGE", "huge", "Huge", "bf", "it", "rm", "sf", "tt",
     "bfseries", "mdseries", "itshape", "upshape", "slshape", "scshape",
     "rmfamily", "sffamily", "ttfamily", "kaishu", "songti", "heiti", "fangsong",
-    "TeX", "LaTeX", "ldots", "dots", "quad", "qquad", "par", "newline",
+    "TeX", "LaTeX", "ldots", "dots", "quad", "qquad", "par", "newline", "noindent",
+    "Letter", "infty", "emptyset", "varnothing", "forall", "exists", "neg",
+    "land", "lor", "wedge", "vee", "to", "rightarrow", "leftarrow",
+    "leftrightarrow", "Rightarrow", "Leftarrow", "Leftrightarrow",
+    "in", "notin", "subset", "subseteq", "supset", "supseteq", "cup", "cap",
+    "times", "cdot", "leq", "geq", "neq", "equiv", "models", "vdash",
+    "alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta",
+    "theta", "vartheta", "iota", "kappa", "lambda", "mu", "nu", "xi",
+    "pi", "varpi", "rho", "varrho", "sigma", "varsigma", "tau", "upsilon",
+    "phi", "varphi", "chi", "psi", "omega", "Gamma", "Delta", "Theta",
+    "Lambda", "Xi", "Pi", "Sigma", "Upsilon", "Phi", "Psi", "Omega",
 }
 _VALUE_WRAPPERS = {
     "textbf", "textit", "textrm", "textsf", "texttt", "textsc", "textnormal",
     "textup", "textsl", "emph", "mbox", "ensuremath", "textsuperscript", "textsubscript",
+    "mathbb", "mathcal", "mathfrak", "mathrm", "mathsf", "mathbf", "mathit",
+    "operatorname", "overline", "underline", "hat", "bar", "vec", "tilde",
 }
 
 
@@ -462,6 +479,23 @@ def _replacement_effect(text: str, macros: dict, seen: tuple[str, ...] = ()) -> 
                 return True
             if _replacement_effect(value, macros, seen):
                 return True
+        elif name in {"frac", "binom"}:
+            try:
+                for _ in range(2):
+                    value, pos = _group(text, pos)
+                    if _replacement_effect(value, macros, seen):
+                        return True
+            except ValueError:
+                return True
+        elif name in {"vspace", "hspace"}:
+            if pos < len(text) and text[pos] == "*":
+                pos += 1
+            try:
+                value, pos = _group(text, pos)
+            except ValueError:
+                return True
+            if not re.fullmatch(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|ex|em|cm|mm|in)\s*", value):
+                return True
         elif name not in _VALUE_COMMANDS and name not in {
                 "\\", "%", "#", "_", "{", "}", "&", "$", " ", ",", ";", "!", ":"}:
             return True
@@ -475,6 +509,28 @@ def _macro_effect(text: str, macros: dict) -> bool:
             macros[match.group(1)]["count"] or
             _replacement_effect(macros[match.group(1)]["body"], macros, (match.group(1),)))
         for match in _COMMAND.finditer(text))
+
+
+def _branch_effect(text: str, macros: dict) -> bool:
+    """仅豁免配平的标准 flushright；其他环境、环境别名及重定义仍拒绝。"""
+    result, pos, depth, has_environment = [], 0, 0, False
+    for match in _COMMAND.finditer(text):
+        if match.start() < pos or match.group(1) not in {"begin", "end"}:
+            continue
+        result.append(text[pos:match.start()])
+        has_environment = True
+        env, pos = _group(text, match.end())
+        if env != "flushright" or env in macros or "end" + env in macros:
+            return True
+        depth += 1 if match.group(1) == "begin" else -1
+        if depth < 0:
+            return True
+        result.append(" ")
+    result.append(text[pos:])
+    stripped = "".join(result)
+    # 新放行的环境分支必须完整通过值证明，未知命令不借环境豁免混入。
+    return bool(depth) or (_replacement_effect(stripped, macros) if has_environment
+                           else _macro_effect(stripped, macros))
 
 
 def _discarded_args(name: str, macros: dict) -> int:
@@ -587,6 +643,13 @@ def _read_tex(path: Path, root: Path, seen: tuple[Path, ...] = (),
         if name in _DEFINITIONS:
             # 不模拟分组作用域和包提供的既有定义。只接受导言区常量的简单重填，
             # 例如本刊模板中的修订日期、作者及书目宏。
+            # 正文中仅放行局部纯文字表名；不登记为全局别名，也不覆盖已有自定义宏。
+            if name == "renewcommand" and state["begun"] and "tablename" not in state["macros"]:
+                label = re.match(r"\s*\{\s*\\tablename\s*\}\s*\{[A-Za-z\u4e00-\u9fff ]+\}", text[end:])
+                if label:
+                    pos = end + label.end()
+                    result.append(" ")
+                    continue
             if name == "providecommand" or (name == "renewcommand" and state["begun"]):
                 raise ValueError("终稿含条件定义或正文局部重定义，无法确认引用范围")
             pos = _definition(text, end, state["argument_macros"], state["macros"])
@@ -633,7 +696,7 @@ def _read_tex(path: Path, root: Path, seen: tuple[Path, ...] = (),
             for _ in range(3):
                 value, pos = _group(text, pos)
                 values.append(value)
-            if any(_macro_effect(value, state["macros"]) for value in values):
+            if any(_branch_effect(value, state["macros"]) for value in values):
                 raise ValueError("条件分支影响引用、资源或加载，无法可靠判断")
             # 普通日期、作者/摘要显示条件不影响采用集合，无需执行或猜测分支。
             result.append(" ")
@@ -808,6 +871,7 @@ def plan_manuscript(bib_file) -> list[dict]:
     for _ in relative.parts:
         root = root.parent
     tex, keys, nocite_all, error, jobs = "", set(), False, "", []
+    reason_code, missing = "unresolved", set()
     try:
         root = _root_path(root)
         expected = Path(bib_file.issue) / bib_file.slug
@@ -825,15 +889,19 @@ def plan_manuscript(bib_file) -> list[dict]:
         tex = candidates[0]
         text = _read_tex(_local_file(root, tex, ".tex"), root)
         refs = _bib_refs(text)
-        if not refs:
-            raise ValueError("终稿未明确声明 Bib 资源")
-        resource_paths = list(dict.fromkeys(_local_file(root, ref, ".bib") for ref in refs))
         keys, nocite_all = _citation_keys(text)
         if not keys and not nocite_all:
+            reason_code = "no_citations"
             raise ValueError("未确认引用键；纯文本脚注/编号不能按 Bib 顺序推断")
+        if not refs:
+            raise _MissingResource("终稿未明确声明 Bib 资源")
+        resource_paths = list(dict.fromkeys(_local_file(root, ref, ".bib") for ref in refs))
         problems, table, owner = [], {}, {}
         for path in resource_paths:
-            raw = _read_bytes(path, root).decode("utf-8-sig")
+            try:
+                raw = _read_bytes(path, root).decode("utf-8-sig")
+            except FileNotFoundError as exc:
+                raise _MissingResource("找不到终稿声明的 Bib 资源") from exc
             if "\ufffd" in raw:
                 raise ValueError("Bib 含替换字符，文献信息可能损坏")
             entries, findings = bibparse.parse_entries(raw)
@@ -843,7 +911,11 @@ def plan_manuscript(bib_file) -> list[dict]:
                 if entry.key in table:
                     problems.append(f"资源内或跨资源重复键：{entry.key}")
                 table[entry.key], owner[entry.key] = entry, path
-        missing = keys - table.keys()
+        # 只有全部声明资源已读完且完整解析，才有资格确证缺键。
+        # 损坏块、重复键或不支持的 Bib 语义下，未读到不等于不存在。
+        resources_complete = not problems
+        if resources_complete:
+            missing = keys - table.keys()
         if missing:
             problems.append("终稿引用键在 Bib 中缺失：" + "、".join(sorted(missing)))
         for key, entry in table.items():
@@ -851,12 +923,19 @@ def plan_manuscript(bib_file) -> list[dict]:
                 problems.append(f"条目 {key} 含跨资源依赖；当前不安全合并此类稿件")
         direct = set(table) if nocite_all else keys
         keep, dependency_problems = closure(direct, table)
+        if resources_complete:
+            missing.update(keep - table.keys())
         problems.extend(dependency_problems)
         if any(not table[key].fields for key in keep if key in table):
             problems.append("采用条目或依赖条目缺少字段")
         if problems:
+            if missing:
+                reason_code = "missing_keys"
             raise ValueError("；".join(dict.fromkeys(problems)))
+        reason_code = "ok"
     except (OSError, UnicodeError, ValueError) as exc:
+        if isinstance(exc, _MissingResource):
+            reason_code = "missing_resource"
         error, keep, direct = str(exc), set(), set()
     if not jobs:
         error = error or "没有可确认的 Bib 来源，未纳入入藏"
@@ -880,8 +959,9 @@ def plan_manuscript(bib_file) -> list[dict]:
             job["text"] = ""
         job["selection"] = {
             "status": "unresolved" if error else "ok", "reason": error, "tex": tex,
+            "reason_code": reason_code,
             "nocite_all": nocite_all, "cited_keys": sorted(keys),
-            "missing_keys": sorted(keys - {entry.key for item in jobs for entry in item["entries"]}),
+            "missing_keys": sorted(missing),
             "unresolved_keys": {key: error for key in sorted(keys)} if error else {},
             "entries": rows, "selected": len(local_keep),
             "direct_selected": sum(row["role"] == "citation" and row["status"] == "used" for row in rows),

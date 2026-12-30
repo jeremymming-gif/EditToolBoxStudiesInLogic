@@ -109,7 +109,7 @@ def _check_issue_dependencies(store, jobs, *, verified: bool, force: bool) -> No
                 job["selected_text"] = ""
                 job["keep"] = set()
                 selection = job["selection"]
-                selection.update(status="unresolved", reason=reason, selected=0,
+                selection.update(status="unresolved", reason_code="unresolved", reason=reason, selected=0,
                                  direct_selected=0, dependency_keys=[], uncited=0,
                                  unresolved=len(selection["entries"]),
                                  unresolved_keys={k: reason for k in selection["cited_keys"]})
@@ -140,6 +140,9 @@ def _import_one_issue(store, issue_path: str, *, force: bool,
     warnings: list[str] = []
     file_rows: list[dict] = []
     change_rows: list[dict] = []
+    if used_only:
+        for skipped in scan.skipped:
+            skipped.setdefault("reason_code", "unresolved")
     for bib_file in scan.files:
         if used_only:
             jobs = plan_manuscript(bib_file)
@@ -147,8 +150,10 @@ def _import_one_issue(store, issue_path: str, *, force: bool,
                 filename = (paths.rel(job["path"], os.path.join(issue, bib_file.slug))
                             if job.get("path") else "")
                 if not job.get("path"):
-                    reason = (job.get("selection") or {}).get("reason") or "无法确认终稿 Bib 或引用范围"
-                    scan.skipped.append({"slug": bib_file.slug, "reason": reason})
+                    selection = job["selection"]
+                    reason = selection["reason"] or "无法确认终稿 Bib 或引用范围"
+                    scan.skipped.append({"slug": bib_file.slug, "reason": reason,
+                                         "reason_code": selection["reason_code"]})
                     warnings.append(f"{scan.issue}/{bib_file.slug}：{reason}")
                     continue
                 job["source"] = {

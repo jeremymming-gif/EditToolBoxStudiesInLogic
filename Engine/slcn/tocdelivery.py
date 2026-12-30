@@ -661,9 +661,98 @@ def _discard_backup(info: _TocDirBackup) -> None:
 
 # ── 交付编排（toc.py --compile 是唯一入口，deliver() 是唯一实现）──────────
 
+def _known_empty_template(text: str, stem: str) -> bool:
+    """Recognize complete journal skeletons, never a marker or an empty frame alone."""
+    from .latex import strip_comments
+
+    def normalized(value: str) -> str:
+        return " ".join(strip_comments(value).lstrip("\ufeff").split())
+
+    parts = _tt.builtin(stem + ".tex")
+    skeleton = "\n".join((parts.head, *parts.columnBlock, parts.tail))
+    if normalized(text) == normalized(skeleton):
+        return True
+    if stem != "contents":
+        return False
+    # The old English issue template has canonical two-column geometry but no
+    # placeholder column heading. Only its date/issue and numeric gap may vary;
+    # compare the entire document so unknown rows/commands cannot disappear.
+    empty = _tt.canonicalize_head(parts.head, "contents.tex") + "\n" + parts.tail
+
+    def english_empty(value: str) -> str:
+        value = strip_comments(value)
+        value = _tt.patch_header(value, volume="0", issue="0", year="2000",
+                                 total_issue="0", publish_month="1", is_chinese=False)
+        match = _VDISTANCE_RE.search(value)
+        if match is None or length_to_pt(match[2]) is None:
+            return ""
+        return normalized(value[:match.start(2)] + "4mm" + value[match.end(2):])
+
+    candidate = english_empty(text)
+    return bool(candidate) and candidate == english_empty(empty)
+
+
+def overwrite_risk(text: str) -> str:
+    """重生成只覆盖可识别的目录结构；未知栏目行不能随候选一起丢失。"""
+    from .issuepaging_toc import IssueTocError, _body_edits
+    from .latex import strip_comments
+
+    live = strip_comments(text)
+    tables = list(re.finditer(r"\\(begin|end)\s*\{tabularx\}", live))
+    sequence = [token[1] for token in tables]
+    for language, stem in TEX_STEMS:
+        if sequence == ["begin", "end"]:
+            # 本刊内置空骨架含旧式栏目占位行，还没有篇目可供逐条校验。
+            # 必须完整匹配内置的表头、列定义、占位块及文档尾；仅有
+            # 「%中间主体」注释或空 tabularx 不能证明是可覆盖的模板。
+            if _known_empty_template(text, stem):
+                return ""
+        if sequence == ["begin", "end", "begin", "end"]:
+            # 保留双表生成标记判据，同时逐条检查两表及边界，不能只信前缀。
+            gap = live[tables[1].end():tables[2].start()].strip()
+            second = live[tables[2].end():tables[3].start()].lstrip()
+            zh = language == "zh"
+            heading = strip_comments(_tt.book_symposium_heading(zh)).strip()
+            prefixes = [r"{\textwidth}" + _tt.canonical_column_spec(
+                stem + ".tex", is_column=column) for column in (True, False)]
+            if gap != r"\par\noindent" or not any(
+                    second.startswith(prefix)
+                    and second[len(prefix):].lstrip().startswith(heading) for prefix in prefixes):
+                continue
+        elif sequence != ["begin", "end"]:
+            continue
+        try:
+            _body_edits(text, stem + ".tex", language)
+        except (IssueTocError, ValueError, IndexError):
+            continue
+        return ""
+    return "无法按原版式重建目录，已保留原件。请另存手排目录后再生成，或只更新页码。"
+
+def _check_existing_toc(folder: str) -> None:
+    """在复制任何一份文件前核对双语成品，避免先覆盖一侧再发现另一侧不可重建。"""
+    if not folder:
+        return
+    if os.path.islink(folder):
+        raise DeliveryError("目录文件夹是符号链接，未覆盖成品")
+    for _, stem in TEX_STEMS:
+        path = os.path.join(folder, stem + ".tex")
+        try:
+            if os.path.islink(path) or (os.path.exists(path) and not os.path.isfile(path)):
+                raise DeliveryError(f"{stem}.tex 不是普通文件，未覆盖成品")
+            with open(path, encoding="utf-8-sig") as source:
+                risk = overwrite_risk(source.read())
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError) as exc:
+            raise DeliveryError(f"无法读取 {stem}.tex，未覆盖成品：{exc}") from exc
+        if risk:
+            raise DeliveryError(f"{stem}.tex：{risk}")
+
+
 def deliver(root: str, *, do_compile: bool = True,
-            compile_func=None, log=lambda _s: None) -> DeliveryResult:
-    """从「期目录根下最新的时间戳目录 tex」一路交付到 000*/ 里的成品 tex+pdf。
+            compile_func=None, log=lambda _s: None,
+            sources: Mapping[str, str] | None = None) -> DeliveryResult:
+    """交付本轮明确生成的两份 TeX；未传 sources 的旧调用仍用时间戳查找。
 
     缺 000* 会自动创建；do_compile=False 时只落位不编译。
     任何一步失败都把可操作原因放进 DeliveryResult.error（不抛异常），并且把 000
@@ -684,6 +773,8 @@ def deliver(root: str, *, do_compile: bool = True,
     res.compression_skipped = max_pages >= 2
     try:
         toc_dir = find_toc_dir(root)
+        if sources is not None:
+            _check_existing_toc(toc_dir)
         backup = _backup_toc_dir(root, toc_dir)
     except DeliveryError as e:
         res.error = str(e)
@@ -694,7 +785,7 @@ def deliver(root: str, *, do_compile: bool = True,
             toc_dir = ensure_toc_dir(root)
             log(f"没有 000 开头的目录，已自动创建：{_tt.TOC_DIR}")
         res.toc_dir = toc_dir
-        res.placed = place_tex(root, toc_dir)
+        res.placed = place_tex(root, toc_dir, sources=sources)
         for key, stem in TEX_STEMS:
             log(f"   {os.path.basename(res.placed[key])} → "
                 f"{_paths.rel(res.placed[key], root)}")

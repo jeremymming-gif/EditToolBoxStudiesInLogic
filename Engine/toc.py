@@ -107,6 +107,9 @@ def _result_json(report: str, report_dir: str, settings: "_toc.TocSettings",
         "manualEdits": _toc.manual_edits(report, settings),
         "warnings": list(extra_warnings),
     }
+    # 无书评分区时沿用旧版结果结构，避免破坏严格校验字段集合的调用方。
+    if settings.bookSymposiumArticles:
+        payload["bookSymposiumArticles"] = settings.bookSymposiumArticles
     # B-375 round2：单页适配明细只在真的编译过（--compile/交付链）时 additive 返回；
     # --place/--preview 不编译，不出现该字段（旧 schema 不变）。
     if delivery is not None and delivery.compiled:
@@ -235,7 +238,7 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
     # B-375：栏目设置不完整（选了专栏/专辑但四项没填全）时，所有生成入口都必须
     # 明确报错并拒绝生成；preview 也把错误带给外壳，让主按钮/重新生成/仅TeX
     # 共用同一套判据（engine 是唯一判据来源，外壳不自己拼）。
-    settings_error = settings.column_validation_error()
+    settings_error = settings.section_validation_error([name for name, _title in articles])
 
     if args.preview:
         # 给界面用的预览：篇目清单 + 模板来源 + 生效的设置。
@@ -248,6 +251,7 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
             "columnArticles": settings.columnArticles,
             "columnEnabled": settings.is_column_enabled,
             "columnValidationError": settings_error,
+            "bookSymposiumArticles": settings.bookSymposiumArticles,
         }
         if kind_note:
             payload["columnKindNote"] = kind_note
@@ -280,6 +284,17 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
         print(f"\n❌ 目录生成失败：{exc}\n", file=sys.stderr)
         return 2
 
+    sources = {}
+    for path in outputs:
+        name = os.path.basename(path)
+        if name.startswith("Chinese Content_"):
+            sources["zh"] = path
+        elif name.startswith("contents_"):
+            sources["en"] = path
+    if set(sources) != {"zh", "en"} or any(not os.path.isfile(p) for p in sources.values()):
+        print("❌ 本轮中英文目录生成不齐，未交付任何目录。", file=sys.stderr)
+        return 2
+
     print()
     for p in outputs:
         print(f"  {os.path.basename(p)}")
@@ -301,7 +316,8 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
     if args.place or args.compile:
         print()
         print("开始落位到 000 目录" + ("并编译目录 PDF" if args.compile else "") + "……")
-        delivery = _td.deliver(report_dir, do_compile=args.compile, log=lambda s: print(s))
+        delivery = _td.deliver(report_dir, do_compile=args.compile,
+                               sources=sources, log=lambda s: print(s))
         if delivery.error:
             print(f"\n❌ 目录交付失败：{delivery.error}\n", file=sys.stderr)
             return 2

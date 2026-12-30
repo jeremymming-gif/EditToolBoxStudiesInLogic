@@ -2439,6 +2439,9 @@ class IssuePage(BasePage):
         # _toc_run_report == 当前报告且 rc 0/1 真跑完时才能说「本次」。
         self._toc_run_report = ""
         self._toc_payload_this_run = False
+        self._toc_run_settings = None
+        self._toc_run_call = None
+        self._toc_settings_changed = False
         self._toc_box = None
         self._ct_preview: dict = {}
         # T3：清理页单一入口（扫描→清理→结果/撤销/明细）；旧 _ct_preview 仅兼容。
@@ -3050,13 +3053,23 @@ class IssuePage(BasePage):
 
     # ── P04 R04/R05：合并运行归属与结果卡刷新 ──────────────────────────
     def on_step_started(self, key: str) -> None:
-        """P04 R05-1：合并一开始就清掉上一轮结果缓存。
+        """步骤启动：固定目录设置快照，清理合并的上一轮结果缓存。
 
         装配层（assembly._run_sequence / pages._run_calls）在每步启动时调用。
-        只对合并生效；清空后结果卡显示「本次合并正在运行…」，避免上一轮成功卡
-        （旧路径 + 旧「打开文件」按钮）冒充本轮。
+        合并清空后显示「本次合并正在运行…」，避免旧产物冒充本轮。
         """
         self._active_step = key
+        if key == "toc":
+            from services import toc_settings as TS
+            panel = getattr(self, "_toc_panel", None)
+            # 兼容只通知步骤启动的宿主：采用已经提交保存的值，而非未保存的控件值。
+            # 正式宿主 begin_run 随后用真实 EngineCall 参数在 refresh_running 固定快照；
+            # 也覆盖装配层先通知启动、再懒构建调用的顺序。
+            self._toc_run_settings = TS.normalize(panel._saved_snapshot) if panel else None
+            self._toc_run_call = None
+            self._toc_state_report = self._toc_report_path()
+            self._toc_payload_this_run = False
+            self._toc_settings_changed = False
         if key != "merge":
             return
         self._merge_info = {}
@@ -3614,6 +3627,9 @@ class IssuePage(BasePage):
         self._toc_run_code = None
         self._toc_run_report = ""
         self._toc_payload_this_run = False
+        self._toc_run_settings = None
+        self._toc_run_call = None
+        self._toc_settings_changed = False
         self._toc_box = None
         self._ct_preview = {}
         panel = getattr(self, "_cleanup", None)
@@ -4215,6 +4231,10 @@ class IssuePage(BasePage):
                 # Lead round2 C1：换报告/新一轮运行后连「本轮属于谁」也清掉——
                 # A→B→A 时 A 的旧运行不能重新冒充「本次」。
                 self._toc_run_report = ""
+                if stale_state and not running:
+                    self._toc_run_settings = None
+                    self._toc_run_call = None
+                self._toc_settings_changed = False
         if cancelled:
             self._toc_run_cancelled = True
             self._toc_run_failed = False
@@ -4227,6 +4247,12 @@ class IssuePage(BasePage):
             # 结束态归属到当前报告。调用方（on_step_finished/on_step_cancelled）
             # 已先记一次；这里兜底直接 _sync_toc_payload(code=…) 的调用路径。
             self._toc_state_report = report
+            self._toc_settings_changed = False
+            panel = getattr(self, "_toc_panel", None)
+            if (not cancelled and not failed and code in (0, 1)
+                    and panel is not None and self._toc_run_settings is not None):
+                # 完成只比较启动快照；运行中保存会更新 _saved_snapshot，不能拿它顶替。
+                self._toc_settings_changed = panel._snapshot() != self._toc_run_settings
         # Lead round2 C1（结果归属）：磁盘结果 JSON 无报告身份、生成是本期级的，
         # 「本次」必须同时满足：本会话内为当前报告真跑过、rc 0/1、非失败/取消。
         # 重启（_toc_run_report 为空）/初次加载/换报告后读到本期最近结果都只算上次。
@@ -4235,7 +4261,8 @@ class IssuePage(BasePage):
             and str(getattr(self, "_toc_run_report", "") or "") == str(report or "")
             and self._toc_run_code in (0, 1)
             and not self._toc_run_failed
-            and not self._toc_run_cancelled)
+            and not self._toc_run_cancelled
+            and not self._toc_settings_changed)
         box = getattr(self, "_toc_box", None)
         if box is not None:
             box.controls = [self._toc_result()]
@@ -4255,7 +4282,9 @@ class IssuePage(BasePage):
                     getattr(self, "_toc_run_code", None),
                     bool(getattr(self, "_toc_run_failed", False)),
                     bool(getattr(self, "_toc_run_cancelled", False)),
-                    this_run=bool(getattr(self, "_toc_payload_this_run", False)))
+                    this_run=bool(getattr(self, "_toc_payload_this_run", False)),
+                    payload=self._toc_payload,
+                    settings_changed=bool(getattr(self, "_toc_settings_changed", False)))
         except Exception:  # noqa: BLE001 - 页面桩/未挂载
             pass
 
@@ -4264,6 +4293,26 @@ class IssuePage(BasePage):
 
         面板每次改值都会回调（TocPanel._notify_page）；未构建/未挂载时静默跳过。
         """
+        panel = getattr(self, "_toc_panel", None)
+        baseline = self._toc_run_settings
+        if baseline is None and panel is not None:
+            # 兼容旧宿主仅发送完成通知的路径；不在完成时从控件补造运行快照。
+            baseline = panel._saved_snapshot
+        if (getattr(self, "_toc_payload_this_run", False)
+                and not getattr(self, "_toc_run_failed", False)
+                and not getattr(self, "_toc_run_cancelled", False)
+                and panel is not None
+                and panel._snapshot() != baseline):
+            # 只撤销成功结果的「本次」身份；后续键入不再重建结果或读取 JSON。
+            # 即使改回原值也须重新生成，普通刷新不能恢复这次已失效的身份。
+            self._toc_payload_this_run = False
+            self._toc_run_report = ""
+            self._toc_settings_changed = True
+            box = getattr(self, "_toc_box", None)
+            if box is not None:
+                box.controls = [self._toc_result()]
+                self._safe_update(box)
+            self._sync_toc_panel_result()
         try:
             self._sync_detail_status()
         except Exception:  # noqa: BLE001 - 页面构建期
@@ -4286,6 +4335,9 @@ class IssuePage(BasePage):
         self._toc_run_failed = False
         self._toc_run_cancelled = False
         self._toc_payload_this_run = False
+        self._toc_run_settings = None
+        self._toc_run_call = None
+        self._toc_settings_changed = False
         self._sync_toc_payload()
         try:
             self.refresh_running()
@@ -4322,6 +4374,14 @@ class IssuePage(BasePage):
             refresh()
 
     def refresh_running(self) -> None:
+        call = getattr(self.app, "current_call", None)
+        if (self.app.running and self._active_step == "toc" and call is not None
+                and os.path.basename(call.entry) == "toc.py"
+                and call is not self._toc_run_call):
+            from ui import toc as TOC
+            # App.begin_run 已设置 current_call，并同步通知页面；此时子进程尚未启动。
+            self._toc_run_settings = TOC.submitted_settings(call)
+            self._toc_run_call = call
         self._sync_issue_lock()
         self._sync_stop_action()
         order_panel = getattr(self, "_issue_order_panel", None)
