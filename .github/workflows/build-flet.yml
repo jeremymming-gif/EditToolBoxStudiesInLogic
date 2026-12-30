@@ -74,7 +74,7 @@ jobs:
           python -m pip install --disable-pip-version-check --upgrade pip
           # flet 1.0.5 自带的 `flet` 命令即含 pack 子命令；装了之后必须存在（首个 CI 曾
           # 在此后 step 才炸，保留显式检查方便以后定位）。
-          python -m pip install --disable-pip-version-check lxml pypdf pypinyin pyinstaller flet pystray Pillow
+          python -m pip install --disable-pip-version-check lxml pypdf pypinyin pyinstaller flet==1.0.5 pystray Pillow
           command -v flet || { echo "flet CLI 缺失"; exit 1; }
           python -m pip show flet pyinstaller | sed -n '1,12p'
 

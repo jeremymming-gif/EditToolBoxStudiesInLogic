@@ -48,7 +48,7 @@ jobs:
           python-version: "3.14"
 
       - name: 装依赖（vendor 的等价物 + Flet 壳测试依赖）
-        run: python -m pip install --disable-pip-version-check lxml pypdf pypinyin pytest flet Pillow
+        run: python -m pip install --disable-pip-version-check lxml pypdf pypinyin pytest flet==1.0.5 Pillow
 
       # ⚠️ Windows 干净 runner 上 quick 档仍有环境假设红（缺 TeX/LibreOffice 的 Windows-only 断言，
       #    B-246c P6 遗留）：引擎套件在 macOS 跑 quick，Windows 侧以 flet pytest + bridge 覆盖，full 由 ubuntu CI 覆盖。
@@ -91,7 +91,7 @@ jobs:
       - name: 装依赖
         run: |
           python -m pip install --disable-pip-version-check --upgrade pip
-          python -m pip install --disable-pip-version-check lxml pypdf pypinyin pyinstaller flet pystray Pillow
+          python -m pip install --disable-pip-version-check lxml pypdf pypinyin pyinstaller flet==1.0.5 pystray Pillow
 
       - name: 引擎 sidecar（PyInstaller --onedir，等价 Tk 版入口表）
         run: |
@@ -332,7 +332,7 @@ jobs:
       - name: 装依赖
         run: |
           python -m pip install --disable-pip-version-check --upgrade pip
-          python -m pip install --disable-pip-version-check lxml pypdf pypinyin pyinstaller flet pystray Pillow
+          python -m pip install --disable-pip-version-check lxml pypdf pypinyin pyinstaller flet==1.0.5 pystray Pillow
 
       - name: 引擎 sidecar（PyInstaller --onedir，入口表与 engine_main.py 一致）
         shell: pwsh
