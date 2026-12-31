@@ -380,8 +380,11 @@ def check_spec(rep: Report, entries: list[Entry]) -> None:
         elif not expect and got:
             detail = f"纯英文条目按规范不填 userf（现状 userf = {{{got}}}）"
             if bibnorm.is_mix_entry(au, ti):
-                detail = (f"双语对照（mix）条目按英文体例不填 userf（现状 userf = {{{got}}}），"
-                          "请人工核对")
+                detail = (f"历史双语对照（mix）条目（现状 userf = {{{got}}}），"
+                          "请人工核对所引版本及标记；保留显式字段，不自动拆改或迁移")
+            elif bibnorm.title_has_latin_and_cjk(ti):
+                detail = (f"题名同时含拉丁字母和汉字，语种待核（现状 userf = {{{got}}}），"
+                          "请人工核对所引版本及标记；保留显式字段，不自动拆改或迁移")
             rep.add(
                 e.key,
                 "spec",

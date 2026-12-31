@@ -18,6 +18,7 @@ from ui import assembly as ASM
 from ui import checks as CK
 from ui import components as C
 from ui import dirpush as DIRPUSH
+from ui import issue_fields as IF
 from ui import task_feedback as TF
 
 
@@ -54,9 +55,12 @@ def _section_body_controls(self, key: str) -> list:
         C.section_label("参数", t,
                         note=(None if key == "infocheck" else "改动即时保存")),
     ]
+    if key in ('infocheck', 'toc') and isinstance(self._info_payload, dict) and self._info_payload.get('sourceFields'):
+        body = []  # 结果与操作本身已标注；栏目表也并非每次键入都保存。
     if key == "toc" and not self._toc_report_ready():
         body.append(self._toc_report_cta())
-    body.append(self._build_params(key))
+    if not (key == 'infocheck' and isinstance(self._info_payload, dict) and self._info_payload.get('sourceFields')):
+        body.append(self._build_params(key))
     if key == "dirpush":
         reason = DIRPUSH.validation_error(self)
         if reason and reason != "先选择期目录":
@@ -248,23 +252,23 @@ def _info_result(self) -> ft.Control:
             ft.Row(spacing=t.sp("1"), controls=actions) if actions else ft.Container(),
         ])
     verdict = CK.info_summary(payload, articles=articles, notes=self._info_notes)
-    tone = "warn" if self._info_notes else "info"
-    head = ft.Row(spacing=t.sp("1"), vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                  controls=[
-        C.text(verdict, t, "small", t.palette.warn if self._info_notes else t.palette.text,
-               max_lines=2, expand=True),
+    warn = CK.info_level(payload, articles, self._info_notes) == "warn"
+    head = ft.Column(spacing=t.sp("1"), controls=[
+        C.text(verdict, t, "small", t.palette.warn if warn else t.palette.text),
         CK.build_info_filter_chips(t, self._info_filter, self._set_info_filter),
     ])
     return ft.Column(spacing=t.sp("1"), controls=[
-        C.section_label("检查结果", t, trailing=C.badge("只读", t, "success")),
+        C.section_label("检查结果", t),
         C.hairline(t),
         head,
-        C.text(CK.info_counts(articles, self._info_notes), t, "caption",
-               t.palette.text_muted),
+        *([] if CK.info_toc_counts(articles) else [
+            C.text(CK.info_counts(articles, self._info_notes), t, "caption", t.palette.text_muted)]),
         CK.build_info_table5(t, articles, active_filter=self._info_filter,
                              expanded=self._info_expanded,
                              on_toggle=self._toggle_info_row,
-                             on_copy=self._copy_info_row),
+                             on_copy=self._copy_info_row,
+                             on_edit=lambda article: IF.edit(self, article),
+                             on_open_tex=lambda article: IF.open_tex(self, article)),
         C.text(f"报告：{self._info_report or '—'}", t, "caption",
                t.palette.text_faint, max_lines=2),
     ])

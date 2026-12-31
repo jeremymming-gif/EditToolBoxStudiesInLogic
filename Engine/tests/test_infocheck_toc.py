@@ -147,6 +147,32 @@ check("(a) json 里**空字段省略**（不写 null）——与 Swift 的 encod
 check("(a) json 可被正常解析且字段齐全",
       json.loads(raw_json)["articles"][0]["folder"] == "01 Ning_Wang")
 
+with tempfile.TemporaryDirectory() as trial:
+    issue_path = pathlib.Path(trial)
+    for i, (title, author) in enumerate([('标题', '甲'), ('空', '乙'), ('研究', '第一作者'),
+                                        ('标题中的空位', '丙')], 1):
+        folder = issue_path / f'0{i} Article{i}'
+        folder.mkdir()
+        (folder / f'Article{i}.tex').write_text(
+            r'\newcommand{\mytitleCN} % Insert Chinese title' + f'\n{{{title}}}\n'
+            r'\newcommand{\mytitle} % Insert the title of your paper.' + f'\n{{Example {i}}}\n'
+            r'\newcommand{\myfirstauthorCN} % 请输入第一作者姓名' + f'\n{{{author}}}\n'
+            r'\newcommand{\myfirstauthor} % Insert the first author name.' + '\n{A. Example}\n',
+            encoding='utf-8')
+    cmd = [sys.executable, str(ENGINE / 'infocheck.py'), '--folder', trial]
+    info = json.loads(subprocess.check_output(cmd + ['--preview'], encoding='utf-8'))
+    rows = info['articles']
+    check('源稿占位：独立于页数检查，预览不写文件', not info['inconsistencies']
+          and not list(issue_path.glob('信息检查*'))
+          and [r['tocMissing'] for r in rows] == [['zhTitle'], ['zhTitle'], ['zhAuthors'], []])
+    check('英文仅用于辨认，保留原字段，不误伤含占位词的正常题名',
+          [r['displayTitle'] for r in rows] == ['Example 1', 'Example 2', '研究', '标题中的空位']
+          and rows[0]['chineseTitle'] == '标题' and rows[2]['displayAuthor'] == 'A. Example')
+    log = subprocess.check_output(cmd, encoding='utf-8')
+    summary = next(issue_path.glob('*_摘要.md')).read_text(encoding='utf-8')
+    check('日志和人读摘要标出缺项，不改末行契约', '3 篇、3 项' in log and '第 3 篇：中文署名' in summary
+          and '全部一致' not in summary and log.strip().splitlines()[-1].startswith('完成。检查 4 篇'))
+
 print("\n── (a2) 空期（0 篇）：摘要中性，旧契约（txt/退出码/最后一行/JSON 结构）不动 ──")
 # 2026-11-15 空报告修复 A2：0 篇不是「全部一致」——没有可比对的篇目。
 _empty_issue = tempfile.mkdtemp(prefix="slcn_ic_empty_")
@@ -1273,6 +1299,366 @@ _n2_detail = (f"rc={_r_gen.returncode} stdout={(_r_gen.stdout or '').strip()[:80
                  " stderr=" + " / ".join((_r_gen.stderr or "").strip().splitlines()[:3])))
 check("(n2) 子进程 CLI：tools/gen_content_templates.py --check rc=0 且 stdout 含 PASS",
       _n2_ok, _n2_detail)
+
+print("\n── (b409) 宏角色、五作者同序配对、次要提醒与源快照 ──")
+from slcn import tocmetadata as TM
+import hashlib
+
+
+def _b409_scan(text, *, write=False):
+    """仅合成夹具；返回报告和实际读取的原始字节。"""
+    with tempfile.TemporaryDirectory(prefix='slcn_b409_metadata_') as trial:
+        folder = pathlib.Path(trial) / '01 Synthetic'
+        folder.mkdir()
+        raw = b'\xef\xbb\xbf' + text.replace('\n', '\r\n').encode('utf-8')
+        source = folder / 'Synthetic.tex'
+        source.write_bytes(raw)
+        report = IC.process_folders(trial, stamp='B409', write=write)
+        check('B409 合成源字节保持原样', source.read_bytes() == raw)
+        if write:
+            payload = json.loads((pathlib.Path(trial) / '信息检查B409.json').read_text(encoding='utf-8'))
+            check('B409 快照和指纹不进入历史 JSON', set(payload) == {
+                'generatedAt', 'issueFolder', 'articles', 'summary'})
+            check('B409 snapshot 与 CRLF 报告同内容',
+                  (pathlib.Path(trial) / '信息检查B409.txt').read_bytes()
+                  == report.snapshot.replace('\n', '\r\n').encode('utf-8'))
+        else:
+            check('B409 预览只读', sorted(p.name for p in pathlib.Path(trial).iterdir()) == ['01 Synthetic'])
+        return report, raw
+
+
+def _b409_macro(name, value):
+    return '\\newcommand{\\' + name + '}{' + value + '}\n'
+
+
+_b409_base = (_b409_macro('mytitle', 'Synthetic study')
+              + _b409_macro('mytitleCN', '合成研究')
+              + _b409_macro('myarticletype', 'original'))
+_b409_names = ''.join(
+    _b409_macro('my' + role + 'author', f'A. Example {i}')
+    + _b409_macro('my' + role + 'authorCN', name)
+    for i, (role, name) in enumerate(zip(TM.ROLES, ('甲', '乙', '丙', '丁', '戊')), 1))
+_b409_rep, _b409_raw = _b409_scan(_b409_base + _b409_names, write=True)
+_b409_entry = TOC.parse_entry('Synthetic', _b409_rep.snapshot.splitlines())
+check('B409 无注释双语宏：五位作者顺序与第四/第五 JSON 字段',
+      _b409_entry.chineseAuthors == ['甲', '乙', '丙', '丁', '戊']
+      and _b409_entry.englishAuthors == [f'A. Example {i}' for i in range(1, 6)]
+      and _b409_rep.articles[0].fourthAuthorChinese == '丁'
+      and _b409_rep.articles[0].fifthAuthorEnglish == 'A. Example 5'
+      and not _b409_rep.directory[0]['tocMissing'])
+check('B409 同次读取原始 BOM/CRLF 字节的 sha256',
+      _b409_rep.directory[0]['sourceSha256'] == hashlib.sha256(_b409_raw).hexdigest())
+check('B409 snapshot 可供检查和目录共用 row 判据',
+      TM.row(_b409_entry)['missing'] == _b409_rep.directory[0]['tocMissing'])
+
+_b409_good = (_b409_base + _b409_macro('myfirstauthor', 'A. Example')
+              + _b409_macro('myfirstauthorCN', '甲'))
+_b409_nulls = ''.join(_b409_macro('my' + r + 'author' + s, 'null')
+                     for r in TM.ROLES[1:] for s in ('', 'CN'))
+_b409_rep, _ = _b409_scan(_b409_good + _b409_nulls)
+check('B409 未使用的第二至第五 null 不算作者缺项', not _b409_rep.directory[0]['tocMissing'])
+for _b409_role in TM.ROLES[1:]:
+    _b409_text = _b409_good + _b409_nulls + _b409_macro('my' + _b409_role + 'author', 'B. Example')
+    _b409_rep, _ = _b409_scan(_b409_text)
+    _b409_expected = ['zhAuthors'] if _b409_role == 'second' else ['enAuthors', 'zhAuthors']
+    check('B409 第' + _b409_role + '位单侧缺项或前序空洞',
+          _b409_rep.directory[0]['tocMissing'] == _b409_expected)
+
+_b409_crossed = (_b409_good + _b409_macro('mysecondauthor', 'B. Example')
+                 + _b409_macro('mythirdauthorCN', '丙'))
+_b409_rep, _ = _b409_scan(_b409_crossed)
+check('B409 双语人数相同但角色错位仍检出两侧缺项',
+      _b409_rep.directory[0]['tocMissing'] == ['enAuthors', 'zhAuthors'])
+_b409_legacy = TOC.parse_entry('Legacy', ['中文标题: 研究', '英文标题: Study',
+    '第一作者中文: 甲', '第一作者英文: A. Example', '第二作者中文: 乙',
+    '第二作者英文: B. Example', '第二作者英文: '])
+check('B409 历史报告末次空值覆盖且保留角色槽',
+      TM.row(_b409_legacy)['missing'] == ['enAuthors'])
+_b409_marker = TOC.parse_entry('Legacy marker', ['中文标题: 研究', '英文标题: Study',
+    '第一作者中文: 甲', '第一作者英文: A. Example', r'第二作者英文: \Letter}$'])
+check('B409 历史孤立通讯标记不虚构另一侧作者', TM.row(_b409_marker)['missing'] == ['enAuthors'])
+TM.apply(_b409_marker, {'Legacy marker': {'enAuthors': 'A. Example, B. Example'}})
+check('B409 历史显式修正仍优先',
+      not TM.row(_b409_marker, edits={'enAuthors': 'A. Example, B. Example'})['missing'])
+
+_b409_cn = (_b409_macro('mytitle', '合成研究') + _b409_macro('mytitleEN', 'Synthetic study')
+            + _b409_macro('myfirstauthorEN', 'First Author')
+            + _b409_macro('myfirstauthor', 'A. Example'))
+_b409_rep, _ = _b409_scan(_b409_cn)
+check('B409 拉丁姓名不跨语种；EN 占位留在正确语种',
+      _b409_rep.articles[0].firstAuthorChinese == 'A. Example'
+      and _b409_rep.articles[0].firstAuthorEnglish == 'First Author'
+      and _b409_rep.directory[0]['tocMissing'] == ['enAuthors'])
+for _b409_placeholder in ('First Author', 'Second Author', 'Third Author', 'Fourth Author', 'Fifth Author'):
+    check('B409 英文序数作者占位 ' + _b409_placeholder,
+          TM._missing('enAuthors', _b409_placeholder))
+check('B409 正常文本含占位词不误报',
+      not TM._missing('enTitle', 'The First Author Problem')
+      and not TM._missing('enAuthors', 'A. Author'))
+
+_b409_filled = (_b409_good + _b409_macro('myabstract', 'We study synthetic structures.')
+                + _b409_macro('myabstractCN', '讨论合成结构。')
+                + _b409_macro('myfirstaffiliation', 'Synthetic University')
+                + _b409_macro('myfirstaffiliationCN', '合成大学')
+                + _b409_macro('myfirstemail', 'synthetic@example.org') + _b409_nulls)
+_b409_rep, _ = _b409_scan(_b409_filled)
+check('B409 完整英文模板不虚构关键词或可选作者提醒',
+      _b409_rep.directory[0]['metadataWarnings'] == [])
+_b409_rep, _ = _b409_scan(_b409_cn + _b409_macro('myabstract', '本文讨论了一个非常重要的问题')
+                         + _b409_macro('myabstractEN', 'Abstract')
+                         + _b409_macro('mykeywords', '关键；很关键；非常关键；关键得不得了')
+                         + _b409_macro('myfirstaffiliation', '单位一')
+                         + _b409_macro('myfirstaffiliationEN', '{Affiliation 1}'))
+check('B409 常规稿模板占位摘要/关键词/已用机构/邮箱均提醒',
+      set(_b409_rep.directory[0]['metadataWarnings']) == {
+          label + '缺失或仍为占位' for label in
+          ('中文摘要', '英文摘要', '中文关键词', '第一作者中文机构', '第一作者英文机构', '第一作者邮箱')})
+_b409_review = (_b409_filled + '\\renewcommand{\\myarticletype}{bookreview}\n'
+                 + _b409_macro('reviewbooktitle', 'The information of the book reviewed by the author'))
+_b409_rep, _ = _b409_scan(_b409_review)
+check('B409 书评仅提醒所评书信息，不要求摘要/关键词、不形成硬缺项',
+      _b409_rep.directory[0]['metadataWarnings'] == ['所评书出版信息缺失或仍为占位']
+      and not _b409_rep.directory[0]['tocMissing'])
+check('B409 保持 check_fields 接口且不混入次要提醒',
+      set(TM.check_fields(_b409_rep.articles[0], _b409_rep.snapshot.splitlines()))
+      == {'tocMissing', 'displayTitle', 'displayAuthor', 'tocTitleZh', 'tocTitleEn'})
+for _b409_template, _b409_warning_count in (('CN_template.tex', 6), ('EN_template.tex', 5)):
+    _b409_text = (ENGINE.parent / '编辑笔记' / '模板文件' / _b409_template).read_text(encoding='utf-8')
+    _b409_rep, _ = _b409_scan(_b409_text)
+    check('B409 实际公开模板占位题名/署名不放行 ' + _b409_template,
+          _b409_rep.directory[0]['tocMissing'] == ['enAuthors', 'enTitle', 'zhAuthors', 'zhTitle'])
+    check('B409 实际公开模板仅已用作者和适用字段提醒 ' + _b409_template,
+          len(_b409_rep.directory[0]['metadataWarnings']) == _b409_warning_count
+          and all('第二' not in w and '第三' not in w and '第四' not in w and '第五' not in w
+                  for w in _b409_rep.directory[0]['metadataWarnings']))
+_b409_rep, _ = _b409_scan(_b409_filled.replace('Synthetic study', 'Synthetic\nstudy'))
+check('B409 原始 CRLF 多行英文题名不粘词，报告须重检',
+      _b409_rep.articles[0].englishTitle == 'Synthetic study' and '\r' not in _b409_rep.snapshot)
+with tempfile.TemporaryDirectory(prefix='slcn_b409_missing_') as _b409_missing:
+    (pathlib.Path(_b409_missing) / '01 Missing').mkdir()
+    _b409_rep = IC.process_folders(_b409_missing, write=False)
+    check('B409 缺 TeX 指纹为空，仍提供报告快照',
+          _b409_rep.directory[0]['sourceSha256'] == ''
+          and _b409_rep.directory[0]['metadataWarnings'] == []
+          and _b409_rep.snapshot == 'Missing\n\n')
+
+print('\n── (b409c) 检查详情与独立候选题名共用规则 ──')
+from slcn import tocflow as TF
+import importlib.util
+from unittest import mock
+
+_b409_spec = importlib.util.spec_from_file_location('b409_toc_cli', ENGINE / 'toc.py')
+_b409_cli = importlib.util.module_from_spec(_b409_spec)
+_b409_spec.loader.exec_module(_b409_cli)
+_b409_titles = [
+    (r'On\\the \emph{Synthetic Book}', 'On the Synthetic Book'),
+    (r'On\newline the \textit{Synthetic Book}', 'On the Synthetic Book'),
+    (r'\Large\zihao{4}On \textbf{the \emph{Synthetic Book}}', 'On the Synthetic Book'),
+    (r'\fontsize{12pt}{14pt}\selectfont On \textit{Synthetic Book}', 'On Synthetic Book'),
+    (r'\small On\\[2mm]the \hbox{Synthetic Book}', 'On the Synthetic Book'),
+    (r'On $\alpha \to \beta$ and $x_1^2$', 'On α → β and x_1^2'),
+    (r'On $\frac{a}{b}$ and $\sqrt{x}$', 'On (a)/(b) and √(x)'),
+    (r'On \textbf{A \emph{Book}} and 50\% \& A\_B', 'On A Book and 50% & A_B'),
+    (r'\Large 中文\\题名\newline与\textit{合成书}', '中文题名与合成书'),
+    (r'On \textit{G\"{o}del}', 'On Gödel'),
+    (r'On \{groups\} and \$5', 'On {groups} and $5'),
+]
+for _b409_title, _b409_plain in _b409_titles:
+    _b409_block = ['中文标题: 合成研究', '英文标题: ' + _b409_title,
+                   '第一作者中文: 甲', '第一作者英文: A. Example', '起始页码：1']
+    _b409_art = IC.ArticleInfo(folder='01 Synthetic', folderName='Synthetic',
+                              chineseTitle='合成研究', englishTitle=_b409_title)
+    _b409_fields = TM.check_fields(_b409_art, _b409_block)
+    _b409_entry = TOC.parse_entry('Synthetic', _b409_block)
+    TM.prepare_titles(_b409_entry, _b409_block)
+    _b409_safe = TF._required(_b409_entry.englishTitle, '英文题名')
+    check('B409C 详情为目录可读文字 ' + _b409_title,
+          _b409_fields['tocTitleEn'] == _b409_plain
+          and TM.title_text(_b409_entry.englishTitle) == _b409_plain
+          and not _b409_fields['tocMissing'], repr(_b409_fields))
+    check('B409C 原字段保留且旧解析不变 ' + _b409_title,
+          _b409_art.englishTitle == _b409_title
+          and TOC.parse_entry('Synthetic', _b409_block).englishTitle
+          == TOC._tex_escape_literals(TOC.clean_title(_b409_title, keep_braces=True)))
+    if r'\emph{' in _b409_title or r'\textit{' in _b409_title:
+        check('B409C 目录保留书名斜体 ' + _b409_title,
+              r'\emph{' in _b409_safe or r'\textit{' in _b409_safe)
+
+for _b409_title in ('', 'None', r'\Large\emph{}', r'\textbf{待补}'):
+    _b409_block = ['中文标题: ' + _b409_title, '英文标题: Study']
+    _b409_fields = TM.check_fields(IC.ArticleInfo(folder='01 Synthetic', folderName='Synthetic'), _b409_block)
+    _b409_entry = TOC.parse_entry('Synthetic', _b409_block)
+    TM.prepare_titles(_b409_entry, _b409_block)
+    check('B409C 缺项输出空字符串且候选同判 ' + repr(_b409_title),
+          _b409_fields['tocTitleZh'] == '' and 'zhTitle' in _b409_fields['tocMissing']
+          and 'zhTitle' in TM.row(_b409_entry)['missing'])
+
+for _b409_bad in (r'\input{secret}', r'\emph{Book}\write18{bad}',
+                  r'\largeX{Keep this}', r'\zihao{\input{secret}}',
+                  r'\fontsize{12}{\input{secret}}', r'\emph{unbalanced',
+                  r'\csname input\endcsname{secret}', r'^^5cinput{secret}', '$$x$$'):
+    _b409_normal = TM.title_tex(_b409_bad)
+    try:
+        TF._required(_b409_normal, '题名')
+    except ValueError:
+        check('B409C 不受控或损坏 TeX 拒绝 ' + _b409_bad, True)
+    else:
+        check('B409C 不受控或损坏 TeX 拒绝 ' + _b409_bad, False, _b409_normal)
+check('B409C 未知命令的文字不被静默删除',
+      TM.title_tex(r'\largeX{Keep this}') == r'\largeX{Keep this}'
+      and 'Keep this' in TM.title_text(r'\largeX{Keep this}'))
+check('B409C 不完整控制序列不使检查崩溃', TM.title_text('Book\\') == 'Book\\')
+_b409_entry = TOC.parse_entry('Synthetic', ['中文标题: 合成研究', r'英文标题: \emph{Old Book}'])
+TM.apply(_b409_entry, {'Synthetic': {'enTitle': 'Edited Book'}})
+TM.prepare_titles(_b409_entry, [r'英文标题: \emph{Old Book}'], {'enTitle': 'Edited Book'})
+check('B409C 显式修正保持优先', _b409_entry.englishTitle == 'Edited Book')
+
+for _b409_raw, _b409_want in [('Synthetic\nstudy', 'Synthetic study'),
+                             ('中文\n题名', '中文题名'),
+                             ('Synthetic \n study', 'Synthetic study'),
+                             ('合成\nStudy', '合成 Study')]:
+    _b409_rep, _ = _b409_scan(_b409_filled.replace('Synthetic study', _b409_raw))
+    check('B409C 物理跨行仅归一化报告且详情一致 ' + repr(_b409_raw),
+          _b409_rep.articles[0].englishTitle == _b409_want
+          and _b409_rep.directory[0]['tocTitleEn'] == _b409_want
+          and '英文标题: ' + _b409_want in _b409_rep.snapshot)
+
+for _b409_text in (_b409_filled, _b409_cn, _b409_review):
+    _b409_macros = TM.source_macros(_b409_text)
+    _b409_alerts = TM.metadata_alerts(_b409_macros)
+    check('B409C 宏名警告字典复用旧文字及顺序',
+          isinstance(_b409_alerts, dict)
+          and TM.metadata_warnings(_b409_macros) == list(_b409_alerts.values()))
+_b409_alerts = TM.metadata_alerts(TM.source_macros(_b409_cn))
+check('B409C 中文模板警告 key 为实际宏名，包括缺失宏', list(_b409_alerts) == [
+    'myabstract', 'myabstractEN', 'mykeywords', 'myfirstaffiliation',
+    'myfirstaffiliationEN', 'myfirstemail'])
+_b409_alerts = TM.metadata_alerts(TM.source_macros(_b409_review))
+check('B409C 书评提醒保持原契约且可定位宏',
+      _b409_alerts == {'reviewbooktitle': '所评书出版信息缺失或仍为占位'})
+
+# 直接走候选入口，拦截渲染与发布；只在合成空期下观察传给安全渲染器的条目。
+with tempfile.TemporaryDirectory(prefix='slcn_b409c_candidate_') as _b409_tmp:
+    _b409_root = pathlib.Path(_b409_tmp) / '2099年第1期(999)'
+    _b409_root.mkdir()
+    _b409_report = _b409_root / '信息检查.txt'
+    _b409_raw = r'\Large On\\the \emph{Synthetic Book} and $x_1$'
+    _b409_report.write_text('Synthetic\n卷号：19 期号：1 年份：2099\n起始页码：1\n'
+                           '中文标题: 合成研究\n英文标题: ' + _b409_raw
+                           + '\n第一作者中文: 甲\n第一作者英文: A. Example\n\n', encoding='utf-8')
+    _b409_seen = []
+
+    def _b409_render(folder, entries, settings, **kwargs):
+        _b409_seen.extend(entries)
+        TF._source(entries, settings, 'en', '19', '1', '2099', '999')
+        return {'zh': 1, 'en': 1}
+
+    def _b409_prepare(report, settings_path, build, **kwargs):
+        return dict(pages=build(_b409_root), candidateDir=str(_b409_root),
+                    tocDir=str(_b409_root), adopted=False)
+
+    with mock.patch('slcn.tocflow.render', side_effect=_b409_render), \
+            mock.patch('slcn.toccandidate.prepare', side_effect=_b409_prepare):
+        _b409_rc = _b409_cli._candidate(_b409_report, _b409_root / 'settings.json', TOC.TocSettings(),
+            _b409_cli.argparse.Namespace(result_json=None, source_fields=False, candidate=True), {'original': []})
+    _b409_block = _b409_cli._blocks(_b409_report)[0][1]
+    _b409_fields = TM.check_fields(IC.ArticleInfo(folder='01 Synthetic', folderName='Synthetic'), _b409_block)
+    check('B409C 候选入口实际与详情共用题名、保留斜体且无源写', _b409_rc == 0
+          and len(_b409_seen) == 1 and r'\emph{Synthetic Book}' in _b409_seen[0].englishTitle
+          and TM.title_text(_b409_seen[0].englishTitle) == _b409_fields['tocTitleEn']
+          and _b409_raw in _b409_report.read_text(encoding='utf-8')
+          and sorted(p.name for p in _b409_root.iterdir()) == ['信息检查.txt'])
+
+print('\n── (b409c-tex) 仅生成 TeX 同样保留可编辑题名内容 ──')
+_b409_tex_titles = _b409_titles + [
+    (r'On \textsf{Modal Logic}', 'On Modal Logic'),
+    (r'On \textrm{Modal Logic}', 'On Modal Logic'),
+    (r'On \textsc{Modal Logic}', 'On Modal Logic'),
+    (r'On \textnormal{Modal Logic}', 'On Modal Logic'),
+    (r'On \underline{Modal Logic}', 'On Modal Logic'),
+    (r'On \text{Modal Logic}', 'On Modal Logic'),
+    (r'On \textsf{Modal \textbf{Logic}}', 'On Modal Logic'),
+    (r'On\\Modal\newline Logic', 'On Modal Logic'),
+    (r'\zihao {-4}\fontsize {12}{14}\selectfont On \emph{Modal Logic}', 'On Modal Logic'),
+]
+# 本轮全部可编辑数学格式都走生成路径，不能丢变量或把下标当字面量转义。
+from slcn import issuetitle as _b409_title_codec
+for _b409_format in sorted(_b409_title_codec._MATH_FORMAT):
+    _b409_math_title = 'On $\\' + _b409_format + '{X_1}$'
+    _b409_tex_titles.append((_b409_math_title, TM.title_text(_b409_math_title)))
+
+with tempfile.TemporaryDirectory(prefix='slcn_b409c_tex_') as _b409_tmp:
+    _b409_root = pathlib.Path(_b409_tmp) / '2099年第1期(999)'
+    _b409_root.mkdir()
+    _b409_report = _b409_root / '信息检查.txt'
+    _b409_report_blocks = []
+    for _b409_index, (_b409_title, _b409_plain) in enumerate(_b409_tex_titles, 1):
+        _b409_name = f'Synthetic{_b409_index}'
+        _b409_block = ['卷号：19 期号：1 年份：2099', f'起始页码：{_b409_index}',
+                       '中文标题: ' + _b409_title, '英文标题: ' + _b409_title,
+                       '第一作者中文: 甲', '第一作者英文: A. Example']
+        _b409_report_blocks.append(_b409_name + '\n' + '\n'.join(_b409_block) + '\n\n')
+        _b409_entry = TOC.parse_entry(_b409_name, _b409_block, inline_titles=True)
+        _b409_fields = TM.check_fields(IC.ArticleInfo(folder='01 Synthetic', folderName=_b409_name), _b409_block)
+        check('B409C TeX 解析与详情文字相同 ' + _b409_title,
+              TM.title_text(_b409_entry.chineseTitle) == _b409_fields['tocTitleZh'] == _b409_plain
+              and TM.title_text(_b409_entry.englishTitle) == _b409_fields['tocTitleEn'] == _b409_plain,
+              repr((_b409_entry.chineseTitle, _b409_entry.englishTitle)))
+        check('B409C TeX 保留数学下标与格式 ' + _b409_title,
+              _b409_entry.englishTitle == TOC._tex_escape_literals(TM.title_tex(_b409_title), inline_math=True)
+              and ('X_1' not in _b409_title or 'X_1' in _b409_entry.englishTitle))
+    _b409_report.write_text(''.join(_b409_report_blocks), encoding='utf-8')
+    _b409_original = _b409_report.read_bytes()
+    _b409_captured = []
+    _b409_english_entry = TOC.english_entry
+    _b409_chinese_entry = TOC.chinese_entry
+
+    def _b409_capture(entry, column, limit, *, chinese=False):
+        _b409_captured.append((chinese, entry))
+        return (_b409_chinese_entry if chinese else _b409_english_entry)(entry, column, limit)
+
+    with mock.patch.object(TOC, 'english_entry', side_effect=_b409_capture), \
+            mock.patch.object(TOC, 'chinese_entry', side_effect=lambda *a: _b409_capture(*a, chinese=True)):
+        _b409_outputs = TOC.run(str(_b409_report), TOC.TocSettings(), stamp='B409C')
+    check('B409C _toc.run 双语生成实际覆盖全部格式且只读报告',
+          len(_b409_outputs) == 2 and len(_b409_captured) == len(_b409_tex_titles) * 2
+          and all(TM.title_text(e.chineseTitle if zh else e.englishTitle) == _b409_tex_titles[i % len(_b409_tex_titles)][1]
+                  for i, (zh, e) in enumerate(_b409_captured))
+          and _b409_report.read_bytes() == _b409_original)
+    for _b409_path in _b409_outputs:
+        _b409_body = pathlib.Path(_b409_path).read_text(encoding='utf-8')
+        check('B409C 实际 TeX 不丢字且保留书名斜体 ' + pathlib.Path(_b409_path).name,
+              r'\textsf{Modal Logic}' in _b409_body
+              and r'\textnormal{Modal Logic}' in _b409_body
+              and r'\emph{Synthetic Book}' in _b409_body and r'\textit{Synthetic Book}' in _b409_body
+              and r'$x_1^2$' in _b409_body
+              and r'On\\Modal' not in _b409_body and r'\zihao {-4}' not in _b409_body)
+        check('B409C 旧模板按保留格式补齐数学文本依赖 ' + pathlib.Path(_b409_path).name,
+              _b409_body.count(r'\usepackage{amsmath}') == 1
+              and _b409_body.index(r'\usepackage{amsmath}') < _b409_body.index(r'\begin{document}'))
+    _b409_settings = _b409_root / 'settings.json'
+    _b409_settings.write_text('{}', encoding='utf-8')
+    _b409_receipt = _b409_root / 'receipt.json'
+    _b409_proc = subprocess.run([sys.executable, str(ENGINE / 'toc.py'), '--report', str(_b409_report),
+        '--settings', str(_b409_settings), '--result-json', str(_b409_receipt)],
+        capture_output=True, text=True)
+    check('B409C 仅生成 TeX 真实 CLI 入口成功且报告不写',
+          _b409_proc.returncode == 0 and _b409_receipt.is_file()
+          and _b409_report.read_bytes() == _b409_original, _b409_proc.stderr)
+    if _b409_receipt.is_file():
+        _b409_payload = json.loads(_b409_receipt.read_text(encoding='utf-8'))
+        check('B409C CLI 实际产物保留 textsf 题名', all(
+            r'\textsf{Modal Logic}' in pathlib.Path(_b409_payload['outputs'][lang + 'Tex']).read_text(encoding='utf-8')
+            for lang in ('zh', 'en')))
+
+# 旧接口、旧报告专用声明与原有转义不受新格式入口影响。
+_b409_legacy_title = r'Intuitionistic Logic {\bf IEL} with Justification'
+check('B409C 旧声明兼容不改变', TOC._template_title(_b409_legacy_title, True)
+      == TOC._tex_escape_literals(TOC.clean_title(_b409_legacy_title, True)))
+check('B409C 普通文本特殊字符仍转义且不双转义',
+      TOC._template_title(r'On 50% & A_B and C\_D', True) == r'On 50\% \& A\_B and C\_D')
+check('B409C 未知命令不因新保留策略进入旧模板', r'\input' not in
+      TOC._template_title(r'On \input{untrusted}', True))
 
 print("\n" + "=" * 66)
 if fails:

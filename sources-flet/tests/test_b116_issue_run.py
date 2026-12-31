@@ -295,6 +295,19 @@ def test_run_sequence_rc1_warns_and_continues(tmp_path, engine, monkeypatch):
     assert page._result.level == "ok"  # 最后一步的结果条
 
 
+def test_infocheck_success_with_missing_toc_warns_without_changing_exit(tmp_path, engine, monkeypatch):
+    page = make_page(tmp_path)
+    install_run(monkeypatch, page, [0])
+
+    async def load_card(page, *args):
+        page._info = SimpleNamespace(articles=[{'toc_missing': ('zhTitle',)}])
+
+    monkeypatch.setattr(ASM.CK, 'after_issue_step', load_card)
+    run(page, ['infocheck'])
+    assert states(page) == ['warn'] and page._status['infocheck'].exit_code == 0
+    assert page._result.level == 'warn' and '中文题名' in page._result.text
+
+
 def test_log_is_never_cleared_and_gets_section_headers(tmp_path, engine, monkeypatch):
     page = make_page(tmp_path)
     page._log.add_line("旧日志", "info")

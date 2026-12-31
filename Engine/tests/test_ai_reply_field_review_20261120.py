@@ -501,7 +501,7 @@ class WorkflowFieldReview(IsolatedTest):
         self.assertTrue(actual.endswith(article("UNUSED", number="5")))
         self.assertEqual(hashlib.sha256(self.db_path.read_bytes()).hexdigest(), db_before)
 
-    def test_mix_requires_review_of_both_fields_and_userf_removal(self):
+    def test_unsolicited_bilingual_rewrite_requires_review_of_both_fields_and_userf_removal(self):
         old = article(author="林甲", title="论推理", userf="cn")
         reply = article(author="Lin 林甲, J.", title="On Inference 论推理")
         task = self.prepare(old)
@@ -515,6 +515,91 @@ class WorkflowFieldReview(IsolatedTest):
         self.assertEqual(fields(accepted.bib["text"]), fields(reply))
         self.assertNotIn("userf", fields(accepted.bib["text"]))
         self.assertEqual(self.bib.read_text(encoding="utf-8"), old)
+
+    def test_proposed_bilingual_correction_requires_editor_decisions(self):
+        old = article(author="Lin 林甲, J.", title="On Inference 论推理")
+        reply = article(author="林甲", title="论推理", userf="cn")
+        task = self.prepare(old)
+        self.import_reply(task, reply)
+        first = self.preview()
+        rows = first.state["conflicts"]
+        self.assertEqual({row["field"] for row in rows}, {"author", "title", "userf"})
+        self.assertEqual(fields(first.bib["text"]), fields(old))
+        for row in rows:
+            self.assertEqual(row["choices"], ["original", "reply"])
+            self.assertEqual(row["default"], "original")
+        accepted = self.preview(decisions={row["conflict_id"]: "reply" for row in rows})
+        self.assertEqual(fields(accepted.bib["text"]), fields(reply))
+        self.assertEqual(self.bib.read_text(encoding="utf-8"), old)
+
+    def test_original_foreign_words_and_explicit_flags_survive_unchanged_reply(self):
+        cases = (
+            ("关于 Modal Logic 与 AI 的合成研究", {"userf": "cn"}),
+            ("关于 Modal Logic 与 AI 的合成研究", {}),
+            ("A Synthetic Study of 推理 and AI", {}),
+            ("A Synthetic Study of 推理 and AI", {"userf": "jp"}),
+        )
+        for title, flags in cases:
+            with self.subTest(title=title, flags=flags):
+                old = article(title=title, **flags)
+                task = self.prepare(old)
+                self.import_reply(task, old)
+                preview = self.preview()
+                self.assertEqual(preview.state["conflicts"], [])
+                self.assertEqual(fields(preview.bib["text"]), fields(old))
+                self.assertEqual(self.bib.read_text(encoding="utf-8"), old)
+
+    def test_stripping_original_foreign_words_or_changing_flags_requires_review(self):
+        cases = (
+            ("关于 Modal Logic 与 AI 的合成研究", {"userf": "cn"},
+             "关于的合成研究", {}),
+            ("A Synthetic Study of 推理 and AI", {},
+             "A Synthetic Study and AI", {"userf": "cn"}),
+            ("A Synthetic Study of 推理 and AI", {"userf": "jp"},
+             "A Synthetic Study and AI", {"userf": "cn"}),
+        )
+        unused = article("UNUSED", title="Untouched 合成 AI", userf="jp")
+        for title, flags, changed_title, changed_flags in cases:
+            with self.subTest(title=title, flags=flags):
+                old = article(title=title, **flags)
+                reply = article(title=changed_title, **changed_flags)
+                task = self.prepare(old + unused)
+                self.import_reply(task, reply)
+                first = self.preview()
+                rows = first.state["conflicts"]
+                self.assertEqual(len(rows), 2)
+                self.assertEqual({row["field"] for row in rows}, {"title", "userf"})
+                for row in rows:
+                    self.assertEqual(row["default"], "original")
+                    self.assertEqual(row["choices"], ["original", "reply"])
+                self.assertEqual(fields(first.bib["text"]), fields(old))
+                rejected = self.preview(decisions={row["conflict_id"]: "original" for row in rows})
+                self.assertEqual(fields(rejected.bib["text"]), fields(old))
+                self.assertTrue(rejected.bib["text"].endswith(unused))
+                self.assertEqual(self.bib.read_text(encoding="utf-8"), old + unused)
+
+    def test_verified_added_parallel_title_can_be_accepted_only_by_editor(self):
+        # 合成出版信息已核实后加对照；本地流程只审阅差异，不自行判断译名。
+        old = article(title="Synthetic Original / 合成后加译名")
+        reply = article(title="Synthetic Original")
+        task = self.prepare(old, entry=workflow.ENTRY_BIB)
+        self.import_reply(task, reply)
+        first = self.preview()
+        rows = first.state["conflicts"]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["field"], row["original"], row["reply"]),
+                         ("title", "Synthetic Original / 合成后加译名", "Synthetic Original"))
+        self.assertEqual(row["default"], "original")
+        self.assertEqual(row["choices"], ["original", "reply"])
+        self.assertEqual(fields(first.bib["text"]), fields(old))
+        rejected = self.preview(decisions={row["conflict_id"]: "original"})
+        self.assertEqual(fields(rejected.bib["text"]), fields(old))
+        accepted = self.preview(decisions={row["conflict_id"]: "reply"})
+        self.assertEqual(fields(accepted.bib["text"]), fields(reply))
+        self.assertEqual(self.bib.read_text(encoding="utf-8"), old)
+        workflow.apply(work_dir=str(self.work), preview_id=accepted.preview_id)
+        self.assertEqual(fields(self.bib.read_text(encoding="utf-8")), fields(reply))
 
     def test_missing_library_keeps_reason_and_reviews_ai_fields(self):
         task = self.prepare()

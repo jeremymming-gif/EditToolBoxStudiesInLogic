@@ -21,8 +21,10 @@ r"""检查 tex 信息（对应 mac 版的「检查tex信息」，第 94 条搬�
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -44,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="报告写到这个目录（默认就是期目录本身，与 mac 版一致）")
     ap.add_argument("--preview", action="store_true",
                     help="只输出检查结果（JSON）到 stdout，不写任何文件（给界面用）")
+    ap.add_argument('--source-request', action='store_true', help='从标准输入接收单篇稿件的检查、比对或确认请求')
     args = ap.parse_args(argv)
 
     root = os.path.abspath(os.path.expanduser(args.folder))
@@ -55,18 +58,35 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n❌ 输出目录不存在：{out_dir}\n", file=sys.stderr)
         return 2
 
+    if args.source_request:
+        from slcn import issuefields, issuewrite
+        if args.preview or args.out_dir:
+            ap.error('单篇请求不能与报告参数混用。')
+        try:
+            request = json.loads(sys.stdin.read())
+            if not isinstance(request, dict):
+                raise ValueError('请求格式错误。')
+            result = issuefields.handle(Path(root), request)
+        except (ValueError, OSError, issuewrite.IssueBusyError, issuewrite.IssuePendingError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+
     if args.preview:
         # 给界面用：与真正跑一遍**同一套解析**，但不落文件。
         # 界面的表格必须来自这里，不能自己再解析一遍 tex —— 否则表格与报告会对不上。
-        import json as _json
+        from slcn import issuesource
         rep = _ic.process_folders(root, log=lambda _s: None, write=False)
         payload = {
+            'sourceFields': True,
             "generatedAt": rep.generatedAt,
             "issueFolder": rep.issueFolder,
-            "articles": [a.__dict__ for a in rep.articles],
+            "articles": [a.__dict__ | fields | {'sourceMissing': missing}
+                         for a, fields, missing in zip(rep.articles, rep.directory, issuesource.required(rep), strict=True)],
             "inconsistencies": rep.inconsistencies,
         }
-        print(_json.dumps(payload, ensure_ascii=False))
+        print(json.dumps(payload, ensure_ascii=False))
         return 0
 
     print("运行检查文件的函数\n")
@@ -78,6 +98,16 @@ def main(argv: list[str] | None = None) -> int:
     print("检查文件生成成功，请查看。\n")
     for note in report.inconsistencies:
         print(f"⚠️ {note}")
+    from slcn import issuesource
+    notes = report.directory_notes
+    if notes:
+        count = sum(len(row['tocMissing']) for row in report.directory)
+        print(f"源稿目录信息待补：{len(notes)} 篇、{count} 项。请在检查结果中补齐稿件信息。")
+        for note in notes:
+            print(f"  {note}")
+    for i, fields in enumerate(issuesource.required(report), 1):
+        if fields:
+            print(f"  第 {i} 篇待核对：{'、'.join(fields)}。请打开 TeX 核对。")
     if report.inconsistencies:
         print()
 

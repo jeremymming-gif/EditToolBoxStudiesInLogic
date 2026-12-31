@@ -23,8 +23,8 @@ from ui.toc_preview import (
     receipt_stamp, result_json_path, result_lines,
 )
 
-PREVIEW_HINT = ('默认用本期最新的信息检查报告，也可手动选择；报告是检查时的快照，稿件之后有改动请重新检查。栏目表改动会在预览或生成前自动保存。')
-TEXT_ONLY_HINT = ('只写 tex，不落位到 000、不编译；仍会写入 .toolbox-tmp 中间文件和结果 JSON，并先自动保存栏目表。取消勾选后按版式预检选择直接生成或候选。')
+PREVIEW_HINT = '预览或生成时自动保存栏目设置。题名和署名以稿件为准。'
+TEXT_ONLY_HINT = ('栏目表自动保存。TeX 和结果 JSON 写入 .toolbox-tmp，不编译、不落位到 000。')
 
 
 def report_issue_error(page, report: str, settings: str = "") -> str:
@@ -33,10 +33,17 @@ def report_issue_error(page, report: str, settings: str = "") -> str:
     return ""
 
 
+def source_mode(page) -> bool:
+    payload = getattr(page, '_info_payload', None)
+    return isinstance(payload, dict) and bool(payload.get('sourceFields'))
+
+
 def candidate_mode(page) -> bool:
     from ui import assembly as ASM
     if ASM._toc_text_only(page):
         return False
+    if source_mode(page):
+        return True  # 新检查流程：无论有没有旧目录，均先看样再采用。
     panel = getattr(page, "_toc_panel", None)
     report = page.field("toc_report") or latest_report(page.field("issue_dir"))
     if panel is not None:
@@ -111,7 +118,7 @@ def article_rows(payload: dict) -> list[dict]:
             continue
         name = str(raw.get("folderName") or raw.get("folder") or "").strip()
         folder = str(raw.get("folder") or name).strip()
-        title = str(raw.get("chineseTitle") or raw.get("englishTitle") or "").strip()
+        title = str(raw.get("displayTitle", raw.get("chineseTitle") or raw.get("englishTitle")) or "").strip()
         title = " ".join(title.split())
         if name:
             rows.append({"name": name, "folder": folder, "title": title})
@@ -325,21 +332,22 @@ class TocPanel(TocPreviewMixin):
         self._candidate_generation = 0
         self._candidate_status = "尚未生成候选。"
         self._candidate_requested = False
-        self.metadata_box = ft.Column(spacing=self.t.sp("1"))
 
     # ── 参数区 ─────────────────────────────────────────────────────────
     def params(self) -> list:
-        options = self.app.store.get("options", {}) or {}
         report = self._report()
         self._auto_load_settings(report)
         self._ensure_articles(report)
         self.editor_box.controls = self._editor_controls()
         hint = report_status(self.page.field("issue_dir"), report)
-        return [
-            C.notice_bar(PREVIEW_HINT, self.t, "info"),
+        notice = C.notice_bar(PREVIEW_HINT, self.t, "info")
+        reports = [
             self._report_picker_row(),
             C.text(hint, self.t, "caption", self.t.palette.text_muted),
-            self.page.add_picker("目录模板（可空）", "toc_template",
+        ]
+        main = [self.feedback, self.info, self.editor_box]
+        options = [
+            self.page.add_picker("目录模板（仅生成 tex 时使用）", "toc_template",
                                  '模板期目录；空 = 本期成品 → 上一期 → 内置',
                                  kind="dir", required=False),
             self.page.add_picker("目录设置 JSON（可空）", "toc_settings",
@@ -369,21 +377,19 @@ class TocPanel(TocPreviewMixin):
                        C.secondary_button("预览模板/篇目", lambda e: self._request_preview(),
                                           self.t, height=self.t.px(28)),
                    ]),
-            C.option_row("生成单页目录",
-                         '勾选=强制 1 页（默认）；不勾选=允许 1–2 页，超 2 页报错回滚',
-                         self.t, icon="CHECK_CIRCLE_OUTLINE",
-                         checked=bool(self.values.get("singlePageToc", True)),
-                         on_change=lambda e: self._on_single_page_toc_change(e)),
-            C.option_row("仅生成 tex（不写入、不编译）", TEXT_ONLY_HINT, self.t,
-                         icon="DESCRIPTION_OUTLINED",
-                         checked=self._text_only(),
-                         on_change=self._on_text_only_change),
-            C.secondary_button("生成候选目录并预览 PDF", lambda e: self._request_candidate(), self.t),
-            self.feedback,
-            self.info,
-            self._metadata_box(),
-            self.editor_box,
         ]
+        pages = C.option_row("生成单页目录", "取消勾选可排两页。", self.t,
+                             icon="CHECK_CIRCLE_OUTLINE",
+                             checked=bool(self.values.get("singlePageToc", True)),
+                             on_change=self._on_single_page_toc_change)
+        tex = C.option_row("仅生成 tex（不写入、不编译）", TEXT_ONLY_HINT, self.t,
+                           icon="DESCRIPTION_OUTLINED", checked=self._text_only(),
+                           on_change=self._on_text_only_change)
+        if source_mode(self.page):
+            advanced = ft.Column(controls=[*reports, *options, tex], spacing=self.t.sp('1'))
+            return [*main, pages, notice, C.CollapsibleSection(
+                self.t, title='高级选项', expanded=self._text_only(), content=advanced).root]
+        return [notice, *reports, *main, *options, pages, tex]
 
     def _on_single_page_toc_change(self, e) -> None:
         """B-395：勾选框只改设置值并标脏；页数判据在引擎，不在此复制排版逻辑。"""
@@ -486,11 +492,8 @@ class TocPanel(TocPreviewMixin):
         """报告字段变化（键入/粘贴/清空/浏览回填）：同步最近值并触发归属重算。"""
         current = value if value is not None else self.page.field("toc_report")
         current = str(current or "").strip()
-        self.payload = {}
+        self._clear_preview()
         self.invalidate_candidate()
-        self.info.content = None
-        self._metadata_box().controls = []
-        self._safe_update(self.info, self._metadata_box())
         store = getattr(getattr(self.page, "app", None), "store", None)
         set_recent = getattr(store, "set_recent", None)
         if callable(set_recent):
@@ -813,13 +816,18 @@ class TocPanel(TocPreviewMixin):
                 self._mark_dirty()
             return
         self._articles_for = report
-        self.payload = {}
-        self.info.content = None
+        self._clear_preview()
         if report and report == getattr(self, "_report_empty", ""):
             self.available = []
             return
         rows = articles_from_report(report)
         if rows:
+            # 同一次检查的预览带有引擎筛过占位的题名；旧报告不能串用。
+            card = getattr(self.page, '_info', None)
+            if report == getattr(card, 'report', None):
+                current = article_rows(card.payload)
+                if [r['name'] for r in current] == [r['name'] for r in rows]:
+                    rows = current
             self._report_empty = ""
             self.available = rows
             self._normalize_selected()

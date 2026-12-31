@@ -1,4 +1,4 @@
-"""生成目录面板的报告预览、题名署名编辑和候选审阅；排版与替换由引擎负责。"""
+"""生成目录面板的报告预览、目录审阅；排版与替换由引擎负责。"""
 from __future__ import annotations
 
 import asyncio
@@ -192,6 +192,8 @@ class TocPreviewMixin:
         self._candidate_status = "候选已失效或已保留，未采用；请重新生成候选。"
 
     async def _preview_task(self) -> None:
+        self._preview_serial = getattr(self, "_preview_serial", 0) + 1
+        serial = self._preview_serial
         report = self._report()
         snapshot = self._snapshot()
         if not report:
@@ -221,6 +223,8 @@ class TocPreviewMixin:
         if not settings:
             saved = TS.path_for(os.path.dirname(report))
             settings = existing_settings_path(saved)
+        binding = candidate_binding(self.page, report)
+        generation = getattr(self, "_candidate_generation", 0)
         self.info.content = C.StatusView(self.t).set("预览中…", "run").root
         call = EB.toc_call(report=report, template=self.page.field("toc_template"),
                            settings=settings, preview=True)
@@ -229,7 +233,11 @@ class TocPreviewMixin:
                                              notes=self.app.notes_repo)
         except Exception as exc:  # noqa: BLE001
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "json": {}}
-        if report != self._report() or snapshot != self._snapshot():
+        if (serial != self._preview_serial or report != self._report()
+                or snapshot != self._snapshot()
+                or generation != getattr(self, "_candidate_generation", 0)
+                or binding != candidate_binding(self.page, report)
+                or getattr(self.page, "_toc_panel", self) is not self):
             return  # 旧报告/旧草稿的异步预览不得覆盖当前状态。
         payload = result.get("json") or {}
         if not result.get("ok") or not payload:
@@ -241,148 +249,51 @@ class TocPreviewMixin:
             self._safe_update(self.info)
             self.page.mark("toc_preview", ok=False, error=str(result.get("error") or ""))
             return
+        self._show_preview(payload, report)
+
+    def _show_preview(self, payload: dict, report: str) -> None:
+        if report != self._report() or getattr(self.page, "_toc_panel", self) is not self:
+            return
+        self._preview_serial = getattr(self, "_preview_serial", 0) + 1
         self.payload = payload
         self._preview_report = report
         self._preview_binding = candidate_binding(self.page, report)
         self._preview_snapshot = self._snapshot()
         self._preview_template = self.page.field("toc_template")
-        self._metadata_saved_overrides = {name: dict(values) for name, values in
-                                          self.values.get("entryOverrides", {}).items()}
+        titles = {row["name"]: str(row.get("title") or "")
+                  for row in payload.get("articles", [])
+                  if isinstance(row, dict) and isinstance(row.get("name"), str)}
+        for article in self.available:
+            if article.get("name") in titles:
+                article["title"] = titles[article["name"]]
         if not self.available:
-            # Use the selected report's preview; a fresh infocheck would read different inputs.
             self.available = [{"name": row["name"], "folder": row["name"],
                                "title": str(row.get("title") or "")}
                               for row in payload.get("articles", [])
                               if isinstance(row, dict) and isinstance(row.get("name"), str)]
-            self._articles_for = report
-        # task-6(1)：专辑行显示「本期全部 N 篇自动收入」；N 优先用面板已载入的当前
-        # 报告篇目数，载入失败/为空时用引擎 preview 回传的 articles 数（只显示，不写回）。
-        card_lines = self._preview_card_lines(payload, report)
-        metadata = payload.get("metadataRows") or []
-        if isinstance(metadata, list):
-            self._metadata_box().controls = [C.CollapsibleSection(
-                self.t, title=f"题名与署名（{len(metadata)} 篇，可修改）",
-                content=ft.Column(controls=self._metadata_controls(metadata)),
-                expanded=False).root]
-            self._safe_update(self._metadata_box())
-        self.info.content = C.card(ft.Column(spacing=self.t.sp("half"), controls=card_lines),
-                                   self.t)
-        self._render_editor()
+        self._articles_for = report
+        self.info.content = C.card(ft.Column(spacing=self.t.sp("half"),
+            controls=self._preview_card_lines(payload, report)), self.t)
         self._safe_update(self.info)
+        self._render_editor()
         self._notify_page()
         self.page.mark("toc_preview", ok=True,
                        source=payload.get("templateSource"),
                        column=bool(payload.get("columnEnabled")),
                        articles=len(self.available))
 
-    def _suggestion_count(self, rows: list[dict]) -> int:
-        overrides = self.values.get("entryOverrides", {})
-        total = 0
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            current = overrides.get(row.get("name"), {}) if isinstance(overrides, dict) else {}
-            total += sum(1 for key, value in (row.get("suggestions") or {}).items()
-                         if isinstance(value, str) and not str(current.get(key) or "").strip())
-        return total
-
     def _preview_card_lines(self, payload: dict, report: str) -> list:
         lines = [C.text(line, self.t, "small") for line in preview_lines(
             payload, column_kind=str(self.values.get("columnKind") or ""),
             report_articles=len(self.available) or None)]
+        if payload.get('sourceFields') and not self._text_only():
+            lines.insert(0, C.text('自动排版使用内置模板。以下模板仅供单独生成 TeX。', self.t, 'small'))
         if payload.get("protectedToc") is True:
             lines.append(C.notice_bar("已有手排目录受保护，主按钮会先生成候选。", self.t, "warn"))
-        metadata = payload.get("metadataRows") or []
-        count = self._suggestion_count(metadata) if isinstance(metadata, list) else 0
-        if count:
-            lines.append(C.secondary_button(
-                f"沿用本期目录题名和署名（{count} 项）",
-                lambda e, rows=metadata, owner=report: self._apply_suggestions(rows, owner), self.t))
         warning = str(payload.get("columnValidationError") or "").strip()
         if warning:
             lines.append(C.notice_bar(f"引擎：{warning}", self.t, "warn"))
         return lines
-
-    def _metadata_box(self):
-        box = getattr(self, "metadata_box", None)
-        if box is None:
-            self.metadata_box = box = ft.Column(spacing=self.t.sp("1"))
-        return box
-
-    def _metadata_controls(self, rows: list[dict]) -> list:
-        """Preview-returned fields only; no metadata inference lives in the shell."""
-        fields = (("zhTitle", "中文题名"), ("enTitle", "英文题名"),
-                  ("zhAuthors", "中文署名"), ("enAuthors", "英文署名"))
-        controls = [C.text("目录著录预览（可直接修正；署名按一串显示文本填写）",
-                           self.t, "small", weight="semibold")]
-        overrides = self.values.get("entryOverrides", {})
-        for raw in rows:
-            if not isinstance(raw, dict) or not str(raw.get("name") or "").strip():
-                continue
-            name = str(raw["name"])
-            current = overrides.get(name, {}) if isinstance(overrides, dict) else {}
-            controls.append(C.text(name, self.t, "caption", self.t.palette.text_muted))
-            missing = raw.get("missing") if isinstance(raw.get("missing"), list) else []
-            missing = [key for key in missing
-                       if not str((current or {}).get(key) or "").strip()]
-            if missing:
-                controls.append(C.notice_bar("待补：" + "、".join(dict(fields).get(key, str(key)) for key in missing), self.t, "warn"))
-            for key, label in fields:
-                value = current.get(key, raw.get(key, "")) if isinstance(current, dict) else raw.get(key, "")
-                field = C.text_field(self.t, value=str(value or ""),
-                    on_change=lambda e, n=name, k=key, report=self._report():
-                        self._set_entry_override(n, k, e.control.value, report=report))
-                controls.append(C.form_field(self.t, label, field))
-        return controls
-
-    def _apply_suggestions(self, rows: list[dict], report: str) -> None:
-        if report != self._report() or rows is not self.payload.get("metadataRows"):
-            self._notice("建议来自旧预览，请点击「预览模板/篇目」刷新。", "warn")
-            return
-        count = 0
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            for key, value in (row.get("suggestions") or {}).items():
-                if key not in ("zhTitle", "enTitle", "zhAuthors", "enAuthors") or not isinstance(value, str):
-                    continue
-                name = row.get("name")
-                if not isinstance(name, str) or not name:
-                    continue
-                existing = self.values.get("entryOverrides", {}).get(name, {})
-                if key not in existing:
-                    self._set_entry_override(name, key, value, report=report)
-                    count += 1
-        self._metadata_box().controls = [C.CollapsibleSection(
-            self.t, title=f"题名与署名（{len(rows)} 篇，可修改）",
-            content=ft.Column(controls=self._metadata_controls(rows)), expanded=True).root]
-        self._safe_update(self._metadata_box())
-        self.info.content = C.card(ft.Column(spacing=self.t.sp("half"),
-                                             controls=self._preview_card_lines(self.payload, report)), self.t)
-        self._safe_update(self.info)
-        self._notice(f"已载入 {count} 项；保留手填，可继续修改。请预览复核。", "info")
-        self._notify_page()
-
-    def _set_entry_override(self, name: str, key: str, value: str, *, report: str | None = None) -> None:
-        if report is not None and report != self._report():
-            return
-        entries = self.values.setdefault("entryOverrides", {})
-        if not isinstance(entries, dict):
-            entries = self.values["entryOverrides"] = {}
-        value = str(value or "")
-        rows = self.payload.get("metadataRows") or []
-        baseline = next((row.get(key, "") for row in rows
-                         if isinstance(row, dict) and row.get("name") == name), None)
-        inherited = getattr(self, "_metadata_saved_overrides", {}).get(name, {})
-        if value == baseline and key not in inherited:
-            entries.get(name, {}).pop(key, None)
-            if not entries.get(name):
-                entries.pop(name, None)
-            if not entries:
-                self.values.pop("entryOverrides", None)
-        else:
-            entries.setdefault(name, {})[key] = value
-        self._mark_dirty()
 
     def remember_candidate_call(self, call: EB.EngineCall) -> None:
         report = call.argv[call.argv.index("--report") + 1]
@@ -425,11 +336,16 @@ class TocPreviewMixin:
             self.invalidate_candidate()
             return
         receipt = call.argv[call.argv.index("--result-json") + 1]
-        payload = EB.toc_result(receipt) if code == 0 and not cancelled else {}
+        payload = EB.toc_result(receipt) if code in (0, 1) and not cancelled else {}
+        if not isinstance(payload, dict):
+            payload = {}
+        stamp = receipt_stamp(receipt)
+        if code != 0:
+            payload = {}
         adopting = "--adopt-candidate" in call.argv
         expected_id = call.argv[call.argv.index("--adopt-candidate") + 1] if adopting else ""
         valid = (bool(payload.get("candidateId")) and payload.get("adopted") is adopting
-                 and receipt_stamp(receipt) != self._candidate_receipt_before)
+                 and stamp is not None and stamp != self._candidate_receipt_before)
         files = payload.get("placed" if adopting else "outputs") or {}
         valid = valid and all(os.path.isfile(str(files.get(k) or ""))
                               for k in ("zhTex", "enTex", "zhPdf", "enPdf"))
@@ -437,12 +353,21 @@ class TocPreviewMixin:
             valid = valid and payload.get("candidateId") == expected_id
         self._candidate = payload if valid and not adopting else {}
         self._candidate_adopted = payload if valid and adopting else {}
+        if valid and self.payload:
+            self._clear_preview()
         self._candidate_status = ("目录候选已采用并交付。" if valid and adopting else
+                                  "目录尚未采用，请先核对中英文 PDF。" if valid and payload.get('hasExistingToc') is False else
                                   "候选已生成，尚未采用；原目录成品未更换。" if valid else
                                   "本次已停止，未交付目录。" if cancelled else
-                                  "候选或采用未通过，未确认交付；请查看日志并点击「预览模板/篇目」核对。")
+                                  "目录未交付，请查看日志。稿件有改动时请重新检查。")
         self.feedback.content = self.candidate_view()
         self._safe_update(self.feedback)
+
+    def _clear_preview(self) -> None:
+        self._preview_serial = getattr(self, '_preview_serial', 0) + 1
+        self.payload = {}
+        self.info.content = None
+        self._safe_update(self.info)
 
     def candidate_view(self, *, actions: bool = True):
         if ((self._candidate and not self._candidate_current(self._candidate))
@@ -451,6 +376,8 @@ class TocPreviewMixin:
                     or self._candidate_binding != candidate_binding(
                         self.page, self._report(), self._candidate_settings))):
             self.invalidate_candidate()
+        if not actions and self.feedback.content is not None:
+            return ft.Container(visible=False)  # 反馈区已提供预览和采用，结果区不再重复一套。
         rows = [C.notice_bar(self._candidate_status, self.t, "info")]
         payload = self._candidate
         adopted = getattr(self, "_candidate_adopted", {})
@@ -465,8 +392,9 @@ class TocPreviewMixin:
                 path = str((payload.get("outputs") or {}).get(key) or "")
                 rows.append(C.text_button(label, self._candidate_open(path, payload), self.t))
             if actions:
-                rows.append(C.primary_button("采用此目录，替换正式目录…", lambda e, p=payload: self._confirm_adopt(p), self.t))
-                rows.append(C.secondary_button("保留原目录，不采用", lambda e: self._keep_original(), self.t))
+                new = payload.get('hasExistingToc') is False
+                rows.append(C.primary_button("采用此目录…" if new else "采用此目录，替换正式目录…", lambda e, p=payload: self._confirm_adopt(p), self.t))
+                rows.append(C.secondary_button("暂不采用" if new else "保留原目录，不采用", lambda e: self._keep_original(), self.t))
         return C.card(ft.Column(controls=rows, spacing=self.t.sp("1")), self.t)
 
     def _candidate_current(self, payload: dict) -> bool:
@@ -500,9 +428,12 @@ class TocPreviewMixin:
         if not self._candidate_current(payload):
             self._notice("候选已过期，请重新生成。", "warn")
             return
-        C.confirm(self._dialog_page(), self.t, title="二次确认采用目录候选",
-                  message="将再次核验报告、设置、原成品与双语候选，备份后替换正式目录。",
-                  confirm_label="确认采用并替换", on_confirm=lambda: self._start_adopt(payload))
+        new = payload.get('hasExistingToc') is False
+        C.confirm(self._dialog_page(), self.t, title="采用这份目录？" if new else "替换本期目录？",
+                  message=("将中英文 TeX 和 PDF 写入本期 000 目录。" if new else
+                           "先备份本期 000 目录中的同名文件，再替换中英文 TeX 和 PDF。"),
+                  confirm_label="确认采用" if new else "确认采用并替换",
+                  on_confirm=lambda: self._start_adopt(payload))
 
     def _start_adopt(self, payload: dict) -> None:
         if self.app.running or not self._candidate_current(payload):

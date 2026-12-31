@@ -118,8 +118,32 @@ def inputs(report: Path, settings_path: Path) -> dict:
 
 
 def _same(actual: dict, expected: dict | None) -> None:
-    if expected is not None and actual != expected:
-        raise ValueError("报告、设置或原有目录已变化；请重新生成候选")
+    if expected is None or actual == expected:
+        return
+    for key, label in (("report", "检查报告"), ("settings", "目录设置"), ("issue", "期目录")):
+        if actual.get(key) != expected.get(key):
+            raise ValueError(f"{label}已变化；请重新生成候选")
+    raise ValueError("原有目录已变化；请重新生成候选")
+
+
+def _same_manifest(actual: dict, expected: dict) -> None:
+    """Compare snapshots without rewriting the token-bound manifest.
+
+    Opening a candidate PDF on macOS can update last-used xattrs and ctime.
+    Ignore only that timestamp between snapshots of the two preview PDFs.
+    _read still requires a stable identity throughout every individual read.
+    """
+    _same(actual["inputs"], expected["inputs"])
+
+    def comparable(snapshot: dict) -> dict:
+        files = [dict(item) for item in snapshot["files"]]
+        for name, item in zip(_NAMES, files):
+            if name.endswith(".pdf") and item["state"] == "file":
+                item.pop("ctime", None)
+        return {**snapshot, "files": files}
+
+    if comparable(actual) != comparable(expected):
+        raise ValueError("候选目录或其中的 TeX、PDF 已变化；请重新生成候选")
 
 
 def _json(data: dict) -> bytes:
@@ -176,8 +200,9 @@ def _locked(issue: Path, *, create: bool):
         yield work
 
 
-def _manifest(report: Path, settings: Path, folder: Path, pages: dict) -> dict:
+def _manifest(report: Path, settings: Path, folder: Path, pages: dict, source_stamp: str = '') -> dict:
     return {"version": 1, "inputs": inputs(report, settings),
+            **({'sourceStamp': source_stamp} if source_stamp else {}),
             "folder": _directory(folder), "pages": pages,
             "files": [_file(folder / n) for n in _NAMES]}
 
@@ -197,7 +222,7 @@ def _result(token: str, folder: Path, pages: dict, *, backup: Path | None = None
 
 
 def prepare(report: Path, settings_path: Path, build: Callable[[Path], dict], *,
-            expected: dict | None = None) -> dict:
+            expected: dict | None = None, source_stamp: str = '') -> dict:
     """Build a private candidate; never create/overwrite the formal TOC directory."""
     report, settings_path = _path(report), _path(settings_path)
     before = inputs(report, settings_path)
@@ -216,19 +241,19 @@ def prepare(report: Path, settings_path: Path, build: Callable[[Path], dict], *,
             raise ValueError(f"候选生成失败：{exc}") from exc
         if _directory(folder) != identity:
             raise ValueError("生成期间候选目录被替换")
-        manifest = _manifest(report, settings_path, folder, pages)
+        manifest = _manifest(report, settings_path, folder, pages, source_stamp)
         _same(manifest["inputs"], before)
         if any(f["state"] != "file" or f["size"] == 0 for f in manifest["files"]):
             raise ValueError("候选缺少固定名双语 TeX/PDF 四件套或有空文件")
         token = nonce + "." + hashlib.sha256(_json(manifest)).hexdigest()
         _atomic(folder / ".candidate.json", _json(manifest))
-        _same(_manifest(report, settings_path, folder, pages), manifest)
+        _same_manifest(_manifest(report, settings_path, folder, pages, source_stamp), manifest)
         _atomic(work / _CURRENT, token.encode("ascii"))
         return _result(token, folder, pages)
 
 
 def adopt(report: Path, settings_path: Path, token: str, *, expected: dict | None = None,
-          on_commit: Callable[[dict], None] | None = None) -> dict:
+          on_commit: Callable[[dict], None] | None = None, source_stamp: str = '') -> dict:
     """Revalidate token and all inputs, back up fixed files, replace or roll back.
 
     Backups are kept on success and failure. A token is consumed before the first
@@ -251,7 +276,9 @@ def adopt(report: Path, settings_path: Path, token: str, *, expected: dict | Non
         if not isinstance(manifest, dict) or hashlib.sha256(_json(manifest)).hexdigest() != match[2]:
             raise ValueError("候选清单被篡改")
         pages = _pages(manifest.get("pages"))
-        _same(_manifest(report, settings_path, folder, pages), manifest)
+        if manifest.get('sourceStamp', '') != source_stamp:
+            raise ValueError('稿件或取值方式已变，请重新检查并生成目录。')
+        _same_manifest(_manifest(report, settings_path, folder, pages, source_stamp), manifest)
         _same(manifest["inputs"], before)
         return _adopt(report, settings_path, token, work, folder, pages, manifest,
                       on_commit=on_commit)
@@ -266,7 +293,8 @@ def _adopt(report: Path, settings: Path, token: str, work: Path, folder: Path,
     # Private bytes are captured before staging, and checked again before commit.
     new_bytes = {n: _read(folder / n)[0] for n in _NAMES}
     old_bytes = {n: _read(toc / n)[0] for n in _NAMES if old[str(toc / n)]["state"] == "file"}
-    _same(_manifest(report, settings, folder, pages), manifest)
+    stamp = manifest.get('sourceStamp', '')
+    _same_manifest(_manifest(report, settings, folder, pages, stamp), manifest)
     backup_root = report.parent / ".toolbox-backups"
     _mkdir(backup_root)
     backup = backup_root / ("toc-" + uuid.uuid4().hex)
@@ -283,10 +311,10 @@ def _adopt(report: Path, settings: Path, token: str, work: Path, folder: Path,
             created = True
         for n in _NAMES:
             staged.append((_stage(toc / n, new_bytes[n]), toc / n))
-        actual = _manifest(report, settings, folder, pages)
+        actual = _manifest(report, settings, folder, pages, stamp)
         if created:
             actual["inputs"]["toc"] = before["toc"]
-        _same(actual, manifest)
+        _same_manifest(actual, manifest)
         _atomic(work / _CURRENT, b"consumed")
         for temp, target in staged:
             os.replace(temp, target)

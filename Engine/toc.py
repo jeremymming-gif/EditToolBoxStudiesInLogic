@@ -29,7 +29,7 @@ r"""生成中英文目录（对应 mac 版的「生成目录」，第 94 条搬�
   · `--result-json`：给外壳读的结构化结果（schema 见 `docs/ENGINE_API.md` §五）；默认仍是只生成 tex。
 
 退出码：`0` 两份都生成（且已请求的落位/编译都成功）；
-`1` 两份已生成但**有需人工核对项**（只生成了一份 / 报告不在期目录里导致「总第 ? 期」无法确定）；
+`1` 交互候选待补（仅返回清单），或已生成但**有需人工核对项**（只生成了一份 / 报告不在期目录里导致「总第 ? 期」无法确定）；
 `2` 用法/文件错误，或落位/编译/单页适配失败（原因在 stderr）；栏目设置不完整（选了专栏/专辑但四项未填全）同样退出 2 且不生成任何文件。
 """
 
@@ -154,53 +154,32 @@ def _blocks(report: Path):
     return _toc.split_articles(_toc.python_readlines(report.read_text(encoding="utf-8-sig")))
 
 
-def _missing_authors(block, edits):
-    # 旧检查报告可能只保留通讯标记。不能把缺了一位作者的署名当成完整结果。
-    missing = set()
-    for line in block:
-        m = _toc._AUTHOR_LINE_RE.match(line.strip())
-        if m and r'\Letter' in m[3] and not _toc.clean_author_en(m[3]):
-            key = 'zhAuthors' if m[2] == '中文' else 'enAuthors'
-            if key not in edits:
-                missing.add(key)
-    return missing
-
-
-def _candidate_entry(name, block, overrides):
-    entry = _toc.parse_entry(name, block)
-    # 保留报告中的书名斜体，交给候选渲染器的行内命令白名单校验。
-    for line in block:
-        match = _toc._REPORT_TITLE_RE.match(line)
-        if match and '英文标题' in match[0]:
-            raw = line[match.end():].strip()
-            if re.search(r'\\(?:emph|textit)\{', raw):
-                entry.englishTitle = re.sub(r'\\(?:Large|large)\b', '', raw).strip()
-    _meta.apply(entry, overrides)
-    return entry
-
-
-def _preview_rows(report: Path, settings: _toc.TocSettings) -> list[dict]:
-    blocks = _blocks(report)
+def _preview_rows(report: Path, settings: _toc.TocSettings, blocks, *, source_only=False) -> list[dict]:
     entries = [_toc.parse_entry(n, b) for n, b in blocks]
+    if source_only:
+        return [_meta.display_row(entry, block) for entry, (_, block) in zip(entries, blocks)]
     proposals = _meta.suggestions(report.parent, entries)
     valid = not _meta.validate(settings.entryOverrides, [e.folderName for e in entries])
     rows = []
     for i, entry in enumerate(entries):
         if valid:
             _meta.apply(entry, settings.entryOverrides)
-        row = _meta.row(entry)
         edits = settings.entryOverrides.get(entry.folderName, {}) if valid else {}
-        row['missing'] = sorted(set(row['missing']) | _missing_authors(blocks[i][1], edits))
+        row = _meta.row(entry, blocks[i][1], edits)
         if proposals and valid:
             row["suggestions"] = {k: v for k, v in proposals[i].items() if k not in edits}
         rows.append(row)
     return rows
 
 
+def _display_articles(rows):
+    return [{'name': row['name'], 'title': _meta.display_title(row)} for row in rows]
+
+
 def _candidate(report: Path, settings_path: Path, settings: _toc.TocSettings,
                args: argparse.Namespace, expected: dict) -> int:
     """单独生成可审阅的 PDF，对已有目录的替换只能由显式采用触发。"""
-    from slcn import toccandidate, tocflow
+    from slcn import issuesource, toccandidate, tocflow
     from slcn.fsutil import atomic_write
 
     root = report.parent
@@ -212,20 +191,24 @@ def _candidate(report: Path, settings_path: Path, settings: _toc.TocSettings,
                 or (args.candidate and receipt.name == '目录结果.json')
                 or (receipt.exists() and not receipt.is_file())):
             raise ValueError('请将候选或采用回执写到本期 .toolbox-tmp 下的独立 JSON 文件。')
+    source_stamp = issuesource.verify(report) if args.source_fields else ''
     data = _blocks(report)
-    entries = [_candidate_entry(n, b, settings.entryOverrides) for n, b in data]
+    entries = [_toc.parse_entry(n, b) for n, b in data]
     pages = []
     problems = []
     for i, entry in enumerate(entries, 1):
         edits = settings.entryOverrides.get(entry.folderName, {})
-        missing = sorted(set(_meta.row(entry)['missing']) | _missing_authors(data[i-1][1], edits))
+        _meta.apply(entry, settings.entryOverrides)
+        block = data[i-1][1]
+        _meta.prepare_titles(entry, block, edits)
+        missing = _meta.row(entry, block, edits)['missing']
         if missing:
             problems.append(f"第 {i} 篇：" + '、'.join(_meta.LABELS[k] for k in missing))
         if not entry.page.isdecimal() or int(entry.page) <= 0:
             raise ValueError(f'第 {i} 篇起始页码无效，请重新检查。')
         pages.append(int(entry.page))
     if problems:
-        raise ValueError('请在「预览模板/篇目」中补齐目录信息：' + '；'.join(problems))
+        raise ValueError('请核对源稿并重新检查，目录信息待补：' + '；'.join(problems))
     names = [e.folderName for e in entries]
     if (not names or not all(names) or len(set(names)) != len(names)
             or pages != sorted(set(pages))):
@@ -246,6 +229,7 @@ def _candidate(report: Path, settings_path: Path, settings: _toc.TocSettings,
     paths = {lang + ext.title(): stem + '.' + ext for lang, stem in _td.TEX_STEMS
              for ext in ('tex', 'pdf')}
     payload = dict(articles={'total': len(names), 'inToc': len(names)},
+                   hasExistingToc=any(item['state'] == 'file' for item in expected['original']),
                    templateSource='内置模板', templateNote='双语自动排版，不继承旧模板',
                    compiled=True, column={'enabled': settings.is_column_enabled,
                    'title': settings.chinese_column_title if settings.is_column_enabled else ''},
@@ -254,6 +238,9 @@ def _candidate(report: Path, settings_path: Path, settings: _toc.TocSettings,
         payload['bookSymposiumArticles'] = settings.bookSymposiumArticles
 
     def publish(result: dict) -> None:
+        # 生成期间或正式替换过程中有外部修改，停止交付（采用回调内会回滚）。
+        if source_stamp and issuesource.verify(report) != source_stamp:
+            raise ValueError('生成期间稿件已变化，请重新检查。')
         payload.update(result)
         files = {k: str(Path(result['tocDir']) / v) for k, v in paths.items()}
         payload['outputs'] = files
@@ -266,11 +253,11 @@ def _candidate(report: Path, settings_path: Path, settings: _toc.TocSettings,
                               year=year, total=total, log=print)
 
     if args.candidate:
-        publish(toccandidate.prepare(report, settings_path, build, expected=expected))
+        publish(toccandidate.prepare(report, settings_path, build, expected=expected, source_stamp=source_stamp))
         print(f"候选目录：{payload['candidateDir']}（未采用，原件未更换）")
     else:
         toccandidate.adopt(report, settings_path, args.adopt_candidate,
-                           expected=expected, on_commit=publish)
+                           expected=expected, on_commit=publish, source_stamp=source_stamp)
         print(f"已采用：{payload['tocDir']}；原件备份：{payload['backupDir']}")
     print(f"中文 {payload['pages']['zh']} 页，英文 {payload['pages']['en']} 页；"
           f"共 {len(entries)} 篇，书评专栏 {len(settings.bookSymposiumArticles)} 篇。")
@@ -302,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--result-json", default="", metavar="结果.json",
                     help="把结构化结果写成 JSON（GUI 用；字段 schema 见 docs/ENGINE_API.md）")
     mode = ap.add_mutually_exclusive_group()
+    ap.add_argument('--source-fields', action='store_true', help='以本期稿件为准，忽略旧目录修正并在生成和采用时重新核对')
     mode.add_argument('--candidate', action='store_true', help='独立生成自动排版的双语 PDF，保留原件')
     mode.add_argument('--adopt-candidate', metavar='候选编号', help='复核并采用已预览的候选，先备份原件')
     args = ap.parse_args(argv)
@@ -378,6 +366,12 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
         except (OSError, ValueError, TypeError) as e:
             print(f"\n❌ 读不了设置文件：{e}\n", file=sys.stderr)
             return 2
+    if args.source_fields:
+        # 保留旧文件供 CLI 用户使用，但不能据此填补或覆盖本期稿件。
+        settings.entryOverrides = {}
+        if not args.preview and not args.review:
+            from slcn import issuesource
+            issuesource.verify(Path(report))
     if args.template:
         settings.templateFolder = args.template
 
@@ -407,10 +401,11 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
         # 给界面用的预览：篇目清单 + 模板来源 + 生效的设置。
         # 为什么由引擎出而不是界面自己解析报告：解析口径必须与真正生成时**完全一致**，
         # 否则会出现「清单里勾了 3 篇、生成时只认 2 篇」这种对不上的情况。
+        rows = _preview_rows(Path(report), settings, _blocks(Path(report)), source_only=args.source_fields)
         payload = {
-            "articles": [{"name": n, "title": ti} for n, ti in articles],
+            "articles": _display_articles(rows),
             "protectedToc": protected,
-            "metadataRows": _preview_rows(Path(report), settings),
+            **({'sourceFields': True} if args.source_fields else {'metadataRows': rows}),
             "hasExistingToc": any(f.is_file() for folder in Path(report_dir).glob('000*')
                                   for _, stem in _td.TEX_STEMS for f in
                                   (folder / (stem + '.tex'), folder / (stem + '.pdf'))),

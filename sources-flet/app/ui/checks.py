@@ -24,7 +24,7 @@ from ui import components as C
 # ── 检查 tex 信息：字段与文案 ────────────────────────────────────────────────
 INFO_COLUMNS = (
     "文件夹", "卷", "期", "年份", "起–止", "声明页数", "实际页数",
-    "字号/行距", "第一作者", "中文标题",
+    "字号/行距", "第一作者", "题名",
 )
 EMPTY_INFO = '（还没检查：选一期目录，点「运行」）'
 #: 已完成但报告解析出 0 篇：不能与「还没检查」同形，也不诱导重跑刚完成的检查。
@@ -34,6 +34,8 @@ UNREADABLE_INFO = '报告已生成，但表格数据读不回来；可直接打�
 FAIL_HINT = '请查看上方输出。常见原因是 TeX 工具链未装好或路径含特殊字符；可到「设置 → 环境检查」看修复建议。'
 INFO_DIR_HINT = "选整期根目录（内含 01 作者/ 等篇目），不要选 000 目录。"
 INFO_RUN_HINT = '运行后生成检查报告。'
+TOC_FIELDS = {"zhTitle": "中文题名", "enTitle": "英文题名",
+              "zhAuthors": "中文署名", "enAuthors": "英文署名"}
 
 
 def _clean(value) -> str:
@@ -61,9 +63,19 @@ def normalize_article(raw: dict | None) -> dict:
     end = _clean(raw.get("endPage"))
     declared = _int(pages)
     actual = _int(raw.get("actualPDFPages"))
-    title_zh = _clean(raw.get("chineseTitle"))
-    title_en = _clean(raw.get("englishTitle"))
-    author = _clean(raw.get("firstAuthorChinese")) or _clean(raw.get("firstAuthorEnglish"))
+    title_zh = _clean(raw["tocTitleZh"] if "tocTitleZh" in raw else raw.get("chineseTitle"))
+    title_en = _clean(raw["tocTitleEn"] if "tocTitleEn" in raw else raw.get("englishTitle"))
+    author_zh = _clean(raw.get("firstAuthorChinese"))
+    author_en = _clean(raw.get("firstAuthorEnglish"))
+    # 缺项与可显示值由引擎判定；空 display 字段也必须尊重，不回填原始占位宏。
+    missing = raw.get("tocMissing")
+    missing = tuple(k for k in TOC_FIELDS if k in missing) if isinstance(missing, list) else None
+    title = (_clean(raw["displayTitle"]) if "displayTitle" in raw else
+             (title_zh if "zhTitle" not in (missing or ()) else "") or
+             (title_en if "enTitle" not in (missing or ()) else ""))
+    author = (_clean(raw["displayAuthor"]) if "displayAuthor" in raw else
+              (author_zh if "zhAuthors" not in (missing or ()) else "") or
+              (author_en if "enAuthors" not in (missing or ()) else ""))
     font = " / ".join(part for part in (_clean(raw.get("fontSize")),
                                        _clean(raw.get("lineSpacing"))) if part)
     if start and end:
@@ -72,6 +84,13 @@ def normalize_article(raw: dict | None) -> dict:
         span = start or end or "—"
     return {
         "folder": _clean(raw.get("folder")) or _clean(raw.get("folderName")) or "—",
+        # 写回必须使用引擎原始子目录名，不能从显示名重建或丢掉编号。
+        "source_folder": str(raw.get("folder") or ""),
+        "source_sha256": str(raw.get("sourceSha256") or ""),
+        "source_missing": tuple(_clean(x) for x in raw["sourceMissing"] if _clean(x))
+        if isinstance(raw.get("sourceMissing"), list) else None,
+        "metadata_warnings": tuple(_clean(x) for x in raw.get("metadataWarnings", []) if _clean(x))
+        if isinstance(raw.get("metadataWarnings", []), list) else (),
         "folder_name": _clean(raw.get("folderName")),
         "volume": _clean(raw.get("volume")) or "—",
         "issue": _clean(raw.get("issue")) or "—",
@@ -85,7 +104,12 @@ def normalize_article(raw: dict | None) -> dict:
         "actual_text": str(actual) if actual is not None else "—",
         "font_line": font or "—",
         "author": author or "—",
-        "title": title_zh or title_en or "（无标题）",
+        "title": title or "（无标题）",
+        "title_zh": title_zh if "zhTitle" not in (missing or ()) else "",
+        "title_en": title_en if "enTitle" not in (missing or ()) else "",
+        "author_zh": author_zh if "zhAuthors" not in (missing or ()) else "",
+        "author_en": author_en if "enAuthors" not in (missing or ()) else "",
+        "toc_missing": missing,
         "has_pdf": bool(raw.get("hasPDF")) or actual is not None,
         "mismatch": page_mismatch(declared, actual),
     }
@@ -123,22 +147,56 @@ def _has_payload(payload) -> bool:
     return payload is not None and payload != {}
 
 
+def info_toc_missing(article: dict) -> str:
+    """仅翻译引擎给出的缺项字段名，不检查或猜测宏内容。"""
+    labels = list(article.get("source_missing") or ())
+    labels.extend(TOC_FIELDS[k] for k in article.get("toc_missing") or () if k in TOC_FIELDS)
+    return "、".join(dict.fromkeys(labels))
+
+
+def info_toc_counts(articles: list[dict]) -> str:
+    if any(a.get("source_missing") is not None for a in articles):
+        pending = [a for a in articles if info_toc_missing(a)]
+        if not pending:
+            return ""
+        labels = list(dict.fromkeys(label for a in pending
+                                   for label in info_toc_missing(a).split("、")))
+        count = sum(len(info_toc_missing(a).split("、")) for a in pending)
+        return f"源稿必填待补 {len(pending)} 篇 / {count} 项（{'、'.join(labels)}）"
+    pending = [a for a in articles if a.get("toc_missing")]
+    if not pending:
+        return ""
+    count = sum(len(a["toc_missing"]) for a in pending)
+    fields = "、".join(label for key, label in TOC_FIELDS.items()
+                      if any(key in a["toc_missing"] for a in pending))
+    return f"源稿目录待补 {len(pending)} 篇 / {count} 项（{fields}）"
+
+
 def info_summary(payload, *, articles: list[dict] | None = None,
                  notes: list[str] | None = None) -> str:
-    """检查结果摘要（PC-005/006/028/029），与 Tk 版三种句式一致。"""
+    """分别展示源稿目录缺项与卷期年、页数检查结论。"""
     arts = articles if articles is not None else normalize_articles(payload)
     if not arts:
         # payload 非空 = 本轮确实跑完且报告为 0 篇；与「从未运行」分开说。
         # 裸 list（旧外壳/旧引擎）同样是完成态：[] 不能按 falsy 当「没跑」。
         return EMPTY_DONE_INFO if _has_payload(payload) else EMPTY_INFO
     notes = notes if notes is not None else inconsistencies(payload, arts)
+    pending = info_toc_counts(arts)
+    hint = ('卷期年及页码请打开 TeX 核对。' if any(a.get('source_missing') for a in arts)
+            else '展开篇目，点「编辑稿件信息」补齐。')
+    prefix = f'{pending}。{hint}\n' if pending else ''
+    warning_count = sum(len(a.get("metadata_warnings") or ()) for a in arts)
+    if warning_count:
+        prefix += f"元数据提醒 {warning_count} 项（可展开核对，不阻止后续操作）。\n"
     if notes:
         head = f"共 {len(arts)} 篇；发现 {len(notes)} 处需要核对：" + "；".join(notes[:3])
-        return head + ("；…" if len(notes) > 3 else "")
+        return prefix + head + ("；…" if len(notes) > 3 else "")
+    if any(a.get('source_missing') for a in arts):
+        return prefix + f'共 {len(arts)} 篇，卷期年或页码待核对。'
     no_pdf = sum(1 for a in arts if a["actual"] is None)
     if no_pdf:
-        return (f"共 {len(arts)} 篇，卷号/期号/年份一致；但 {no_pdf} 篇缺 PDF 页数（缺失或打不开，见日志），页数未验证。")
-    return f"共 {len(arts)} 篇，卷号/期号/年份一致，页数与 PDF 相符。"
+        return prefix + (f"共 {len(arts)} 篇，卷号/期号/年份一致；但 {no_pdf} 篇缺 PDF 页数（缺失或打不开，见日志），页数未验证。")
+    return prefix + f"共 {len(arts)} 篇，卷号/期号/年份一致，页数与 PDF 相符。"
 
 
 def info_level(payload, articles: list[dict] | None = None,
@@ -147,7 +205,7 @@ def info_level(payload, articles: list[dict] | None = None,
     if not arts:
         return "empty" if _has_payload(payload) else "idle"
     notes = notes if notes is not None else inconsistencies(payload, arts)
-    return "warn" if notes else "done"
+    return "warn" if notes or info_filter(arts, "issues") else "done"
 
 
 # ── 一校核查：读报告摘要（不是 stdout 人类文案）──────────────────────────────
@@ -488,8 +546,8 @@ class InfoCheckCard:
         # 用规范化后的 self.payload 判定：裸 list `[]` 也是「跑完 0 篇」，
         # 不能因为原参数 falsy 就退回「还没检查」。
         self.summary.value = info_summary(self.payload, articles=self.articles, notes=self.notes)
-        self.summary.color = self.t.palette.text
         state = info_level(self.payload, self.articles, self.notes)
+        self.summary.color = self.t.palette.warn if state == "warn" else self.t.palette.text
         self.state = state
         self.code = 0
         self._set_chip({"done": "一致", "warn": "需要核对", "idle": "还没检查",
@@ -864,14 +922,14 @@ INFO5_WEIGHTS = (50, 20, 16, 16, 20)
 # Flet 1.0.5：Container/Row/Column 的 expand 只收 bool|int；上面是 5:2:1.6:1.6:2
 # 的整数化（批 124 修：曾用浮点 1.6，页面更新时 Flet 校验抛
 # ValueError: expand must be of type bool or int，导致整页 patch 失败、视图不刷新。）
-INFO_FILTERS = (("all", "全部"), ("issues", "需核对"), ("missing", "缺 PDF"))
+INFO_FILTERS = (("all", "全部"), ("required", "必填待补"), ("issues", "需核对"), ("missing", "缺 PDF"))
 
 
 def info_issue_year(article: dict) -> str:
     volume = str(article.get("volume") or "—")
     issue = str(article.get("issue") or "—")
     year = str(article.get("year") or "—")
-    return f"{volume} 期 · {year}" if volume != "—" else f"{issue} 期 · {year}"
+    return f"{volume} 卷 {issue} 期 · {year}"
 
 
 def info_pages_cell(article: dict) -> tuple[str, str]:
@@ -887,21 +945,35 @@ def info_pages_cell(article: dict) -> tuple[str, str]:
 
 def info_counts(articles: list[dict], notes: list[str] | None = None) -> str:
     arts = articles or []
-    issues = sum(1 for a in arts if a.get("mismatch") or str(a.get("volume")) == "—")
+    notes = notes if notes is not None else inconsistencies({}, arts)
     missing = sum(1 for a in arts if a.get("actual") is None)
     parts = [f"{len(arts)} 篇"]
+    review = len(info_filter(arts, "issues"))
+    if review:
+        parts.append(f"{review} 篇需核对")
     if notes:
-        parts.append(f"{len(notes)} 处需核对")
-    elif issues:
-        parts.append(f"{issues} 处需核对")
+        parts.append(f"卷期年/页数 {len(notes)} 处需核对")
     if missing:
         parts.append(f"{missing} 篇缺 PDF")
+    pending = info_toc_counts(arts)
+    if pending:
+        parts.append(pending)
+    warnings = sum(len(a.get("metadata_warnings") or ()) for a in arts)
+    if warnings:
+        parts.append(f"元数据提醒 {warnings} 项")
     return " · ".join(parts)
 
 
 def info_filter(articles: list[dict], key: str) -> list[dict]:
+    if key == 'required':
+        return [a for a in articles if info_toc_missing(a)]
     if key == "issues":
-        return [a for a in articles if a.get("mismatch") or str(a.get("volume")) == "—"]
+        differing = [key for key in ("volume", "issue", "year")
+                     if len({a.get(key) for a in articles if a.get(key) not in (None, "", "—")}) > 1]
+        return [a for a in articles if a.get("mismatch") or info_toc_missing(a)
+                or a.get("metadata_warnings")
+                or str(a.get("volume")) == "—"
+                or any(a.get(key) not in (None, "", "—") for key in differing)]
     if key == "missing":
         return [a for a in articles if a.get("actual") is None]
     return list(articles)
@@ -919,15 +991,16 @@ def _chip(label: str, active: bool, on_click, t) -> ft.Control:
 
 
 def build_info_filter_chips(t, active: str, on_select) -> ft.Control:
-    return ft.Row(spacing=t.sp("1"), controls=[
+    return ft.Row(spacing=t.sp("1"), wrap=True, controls=[
         _chip(label, active == key, (lambda e, k=key: on_select(k)), t)
         for key, label in INFO_FILTERS
     ])
 
 
 def build_info_table5(t, articles: list[dict], *, active_filter: str = "all",
-                      expanded: str = "", on_toggle=None, on_copy=None) -> ft.Control:
-    """5 列检查表（fixed header 26 / row 32 / 展开行 30）；不用 DataTable。
+                      expanded: str = "", on_toggle=None, on_copy=None,
+                      on_edit=None, on_open_tex=None) -> ft.Control:
+    """5 列检查表；缺项行及展开详情随内容增高，长题名保留 tooltip。
 
     Flet 1.0.5 的 DataRow 没有 on_click（tests/test_b113_border.py 已钉），
     所以行点击必须用自定义 Row + Container。
@@ -953,40 +1026,72 @@ def build_info_table5(t, articles: list[dict], *, active_filter: str = "all",
         pages_text, tone = info_pages_cell(article)
         color = {"error": t.palette.error, "warn": t.palette.warn,
                  "muted": t.palette.text_muted}[tone]
+        title = str(article.get("title") or article.get("folder_name") or key)
+        missing = info_toc_missing(article)
+        identity = [C.text(title, t, "small", max_lines=1,
+                           overflow=ft.TextOverflow.ELLIPSIS, tooltip=title)]
+        if missing:
+            identity.append(C.text(f"待补：{missing}", t, "caption", t.palette.warn,
+                                   max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
+                                   tooltip=f"源稿必填待补：{missing}；展开本行编辑稿件信息"))
+        warnings = article.get("metadata_warnings") or ()
+        if warnings:
+            identity.append(C.text(f"提醒 {len(warnings)} 项", t, "caption", t.palette.warn,
+                                   tooltip="；".join(warnings)))
         row = ft.Container(
-            height=t.px(32), padding=C._pad(t, 10, 0, 10, 0),
+            height=None if missing or warnings else t.px(32),
+            padding=C._pad(t, 10, 4 if missing or warnings else 0,
+                           10, 4 if missing or warnings else 0),
             bgcolor=t.palette.accent_soft if key == expanded else None,
             on_click=(lambda e, name=key: on_toggle(name)) if on_toggle else None,
             content=ft.Row(spacing=0, controls=[
-                ft.Container(expand=INFO5_WEIGHTS[0], content=C.text(
-                    str(article.get("title") or article.get("folder_name") or key), t,
-                    "small", max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)),
+                ft.Container(expand=INFO5_WEIGHTS[0], content=ft.Column(
+                    spacing=t.sp("half"), controls=identity)),
                 ft.Container(expand=INFO5_WEIGHTS[1], content=C.text(
                     info_issue_year(article), t, "small", t.palette.text_muted,
-                    max_lines=1)),
+                    max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                    tooltip=info_issue_year(article))),
                 ft.Container(expand=INFO5_WEIGHTS[2], content=C.text(
-                    str(article.get("span") or "—"), t, "small", t.palette.text_muted)),
+                    str(article.get("span") or "—"), t, "small", t.palette.text_muted,
+                    max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                    tooltip=str(article.get("span") or "—"))),
                 ft.Container(expand=INFO5_WEIGHTS[3], content=C.text(
-                    pages_text, t, "small", color)),
+                    pages_text, t, "small", color, max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS, tooltip=pages_text)),
                 ft.Container(expand=INFO5_WEIGHTS[4], content=C.text(
                     str(article.get("font_line") or "—"), t, "small",
-                    t.palette.text_muted)),
+                    t.palette.text_muted, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                    tooltip=str(article.get("font_line") or "—"))),
             ]),
         )
         rows.append(row)
         rows.append(C.hairline(t))
         if key == expanded:
-            detail = (f"第一作者 {article.get('author') or '—'} · "
-                      f"中文标题 {article.get('title') or '—'} · "
-                      f"文件夹 {article.get('folder_name') or key}")
-            copy_cb = (lambda e, a=article: on_copy(a)) if on_copy else None
+            details = []
+            if missing:
+                hint = ('卷期年或页码请打开 TeX 核对。' if article.get('source_missing') else '点「编辑稿件信息」补齐。')
+                details.append(C.text(f'必填待补：{missing}；{hint}',
+                                      t, "caption", t.palette.warn))
+            for warning in warnings:
+                details.append(C.text(f"提醒：{warning}", t, "caption", t.palette.warn,
+                                      selectable=True))
+            for field, label in (("title_zh", "中文标题"), ("title_en", "英文标题"),
+                                 ("author_zh", "中文第一作者"), ("author_en", "英文第一作者")):
+                details.append(C.text(f"{label} {article.get(field) or '—'}", t,
+                                      "caption", t.palette.text_muted, selectable=True))
+            # Row(wrap=True) 使用 Wrap，不能承载 expand 子控件。长路径单独折行。
+            details.append(C.text(f"文件夹 {article.get('folder_name') or key}", t,
+                                  "caption", t.palette.text_muted, selectable=True))
+            actions = [
+                C.text_button(label, lambda e, a=article, cb=callback: cb(a), t)
+                for label, callback in (("编辑稿件信息", on_edit), ("打开 TeX", on_open_tex),
+                                        ("复制该行", on_copy))
+                if callback is not None
+            ]
+            if actions:
+                details.append(ft.Row(spacing=t.sp("1"), wrap=True, controls=actions))
             rows.append(ft.Container(
-                height=t.px(30), bgcolor=t.palette.surface_2,
-                padding=C._pad(t, 10, 0, 10, 0),
-                content=ft.Row(spacing=t.sp("1"), controls=[
-                    C.text(detail, t, "caption", t.palette.text_muted, max_lines=1,
-                           overflow=ft.TextOverflow.ELLIPSIS, expand=True),
-                    C.text_button("复制该行", copy_cb, t) if copy_cb else ft.Container(),
-                ]),
+                bgcolor=t.palette.surface_2, padding=C._pad(t, 10, 6, 10, 6),
+                content=ft.Column(spacing=t.sp("half"), controls=details),
             ))
     return ft.Column(spacing=0, controls=rows)

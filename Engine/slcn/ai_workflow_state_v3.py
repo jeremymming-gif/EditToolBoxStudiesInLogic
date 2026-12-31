@@ -1135,7 +1135,16 @@ def preview(state, adopt, skip_items=(), decisions=None, requery=False):
     final_tex = text_info["text"]
     typeset_info = {"applied": [], "rejected": []}
     all_typeset = (active.get("typeset") or {}).get("items", [])
-    typeset_items = [item for item in all_typeset if item.get("item_id") not in excluded]
+    # 只读发现不参与编辑定位，否则「未登记」或「未采纳」会覆盖 AI 给编辑的核对理由。
+    reports, typeset_items = [], []
+    for item in all_typeset:
+        if item.get("item_id") in excluded:
+            continue
+        if item.get("action") == "report_only":
+            reports.append(item)
+            notes.append(f"初排检查 · 待核对：{item['reason']}")
+        else:
+            typeset_items.append(item)
     if typeset_items and adopt_typeset and state.get("conversion") and not blocked:
         from .ai_workflow_convert import preview_typeset
 
@@ -1146,6 +1155,8 @@ def preview(state, adopt, skip_items=(), decisions=None, requery=False):
     elif typeset_items:
         typeset_info["rejected"] = [{**item, "reason": "未采纳或未取得可应用的初排产物。"}
                                     for item in typeset_items]
+    # 复用已有待人工项通道，供统计与交付检查说明读取；不计作已采纳。
+    typeset_info["rejected"].extend(reports)
     cited, _, _ = bib.observed_cited(final_tex)
     have, _ = bib.entries_by_key(bib_info["text"])
     if cited - set(have):

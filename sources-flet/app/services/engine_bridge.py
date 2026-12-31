@@ -1347,12 +1347,29 @@ def infocheck_call(*, folder: str, preview: bool = False) -> EngineCall:
     return _call("infocheck.py", args, "检查 tex 信息")
 
 
+def issue_fields(folder: str, request: dict, *, notes: str = '') -> dict:
+    """本地单稿事务。作者信息和确认内容只走 stdin，不进命令行或运行日志。"""
+    call = _call('infocheck.py', ['--folder', folder, '--source-request'], '稿件信息')
+    try:
+        result = subprocess.run(call.argv, input=json.dumps(request, ensure_ascii=False),
+                                env=env_for_run(notes=notes), capture_output=True, text=True,
+                                encoding='utf-8', timeout=60, creationflags=CREATE_NO_WINDOW)
+        if result.returncode:
+            return {'ok': False, 'error': result.stderr.strip()[-500:] or '操作未完成。'}
+        data = json.loads(result.stdout)
+        if not isinstance(data, dict):
+            raise ValueError
+        return {'ok': True, 'json': data, 'error': ''}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {'ok': False, 'error': '未能确认操作结果，请重新检查稿件。'}
+
+
 def toc_call(*, report: str, template: str = "", text_only: bool = False,
              result_json: str = "", preview: bool = False, settings: str = "",
              candidate: bool = False, adopt_candidate: str = "") -> EngineCall:
     # B-117：调用方传什么值都按布尔语义走，避免字符串 "false" 被当成真值。
     text_only = bool(text_only)
-    args = ["--report", report]
+    args = ["--report", report, "--source-fields"]
     if not candidate and not adopt_candidate:
         _append_opt(args, "--template", template)
     _append_opt(args, "--settings", settings)

@@ -3,7 +3,7 @@
 
 不做端到端（那是 e2e 的事）：这里只钉**任务卡本体的契约**——
   · C1 卡在题名之后、`## 一` 之前；TASK-ID 纯函数、稳定、对 7 个输入全敏感；
-  · C2 B-405 精准更新 mix 规范；来源与委派约束不变；默认输出仍逐字节锁定；
+  · C2 B-410 精准更新所引版本语种规范；来源与委派约束不变；默认输出仍逐字节锁定；
   · C3 golden 逐字节 + pinned sha256；
   · C4 免报清单 29 条由 `proofcheck.RULES` 生成（条数/id 集合/标题/默认动作全同源）；
   · C6 卡 ≤60 行、正反例条数、全合成脱敏；
@@ -24,6 +24,7 @@ _ENGINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ENGINE))
 
 from slcn import coop, proofcheck as P, refmark as R, ruleset as RS, taskcard as T  # noqa: E402
+from slcn.mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE  # noqa: E402
 
 GOLDEN = _ENGINE / "tests" / "fixtures" / "golden_taskbook" / "taskbook_bibliography_v2.golden"
 
@@ -51,14 +52,14 @@ BIB_SHA = "cd2e180eaa8c1a2a10865ecfc97bc27adad393cd2b5ba7c2ab68e340dd89e56e"
 SCOPE = ["Doe1999", "Quine1970", "San_Zhang2020", "mode=all", "verify-max=200"]
 TID = "BIB-San_Zhang-19db7b80"
 
-#: C2 pinned sha256；B-405 仅更新 mix 规范及语种说明，来源与委派常量保持冻结。
-SHA_SPEC = "f11840ac4806309e381079f169fc75eaeaf0ecdfbf0966ea19410875f298c469"
+#: C2 pinned sha256；B-410 仅更新著录规范及语种说明，来源与委派常量保持冻结。
+SHA_SPEC = "5c7d10ab619689f2cdc9a3d6beb0af9dbb04c21b31bff86c55a8efb29fd59f71"
 SHA_SOURCES = "df25a7a11ebdd0c4159aa0086ac758e44c6c1b3de2c3909a96897f1c3c258366"
-SHA_FORMAT = "988dac83ec656d3e4ce81587cb58fef710afddad1d94f74747552370166c91af"
+SHA_FORMAT = "bbb0beefa0d341fe2d8daaf01600c2b627dc0cbf881493a979c4a400b8adbc3c"
 SHA_ITEM10_COOP = "349aee002114b1ef1785088878f1909f5e1d3bba0db1fac624e53e605d54f68a"
 SHA_ITEM10_PLAIN = "959ed2a49d8805113f00c2da9b3739298f5ac16030f63e6e188a1b90dd40e82c"
-SHA_V1 = "f70b8bab09efc04e7083ae7738d61b42c69090948e4301173a6af94a0dffaf43"
-SHA_GOLDEN = "846126c9a8a2190483c1842e8810e099ff088d1591a4a5355554e2e9c6013a88"
+SHA_V1 = "ff149fe58f814e7a8c593c6e4be11bab16fe9e78511525075a43b3fc1b0ee720"
+SHA_GOLDEN = "5d3b506ec49f1355cabd90b90a6f2a546fb5621c6cc3ab3dfea9567196d3cc0d"
 
 _ok = 0
 _bad: list[str] = []
@@ -136,15 +137,15 @@ def test_c1() -> None:
 
 def test_c2() -> None:
     for label, text, want in (
-        ("②-1 SPEC_MD 含 B-405 mix 规范，精准锁定", R.SPEC_MD, SHA_SPEC),
+        ("②-1 SPEC_MD 含 B-410 所引版本语种规范，精准锁定", R.SPEC_MD, SHA_SPEC),
         ("②-2 SOURCES_MD 一字节未改", R.SOURCES_MD, SHA_SOURCES),
-        ("②-3 FORMAT_MD 含 B-405 mix 例外，精准锁定", R.FORMAT_MD, SHA_FORMAT),
+        ("②-3 FORMAT_MD 含 B-410 原题与后加对照判据，精准锁定", R.FORMAT_MD, SHA_FORMAT),
         ("②-4 _ITEM10_COOP 一字节未改", R._ITEM10_COOP, SHA_ITEM10_COOP),
         ("②-5 _ITEM10_PLAIN 一字节未改", R._ITEM10_PLAIN, SHA_ITEM10_PLAIN),
     ):
         check(f"{label}（sha256）", sha(text) == want, sha(text))
     v1 = R.build(BIB, "San_Zhang", coop=True)
-    check("②-6 默认参数（无 task_id）任务书 == B-405 基准逐字节", sha(v1) == SHA_V1, sha(v1))
+    check("②-6 默认参数（无 task_id）任务书 == B-410 基准逐字节", sha(v1) == SHA_V1, sha(v1))
     check("②-7 默认参数下没有任务卡", "## 任务卡" not in v1)
     full = _build()
     i = full.find("\n\n## 任务卡")
@@ -227,12 +228,23 @@ def test_c7() -> None:
           == _build().split("## 四、逐条清单")[1])
 
 
-def test_mix_context() -> None:
-    check("⑨-1 通用 mix 规则与示例只来自共享模块", R.MIX_RULE in R.SPEC_MD)
-    check("⑨-2 所有 cn/中文姓名旧规则明确限定非 mix",
-          "**中文文献必须带" not in R.SPEC_MD
-          and "**中文、日文姓名不倒装**" not in R.SPEC_MD
-          and "4. **非 mix 中文条目" in R.FORMAT_MD)
+def test_language_context() -> None:
+    check("⑨-1 著录规则来自共享模块，独立 Bib 不引入正文规则",
+          R.BIB_LANGUAGE_RULE == BIB_LANGUAGE_RULE and BIB_LANGUAGE_RULE in R.SPEC_MD
+          and BODY_TITLE_RULE not in R.SPEC_MD + R.FORMAT_MD)
+    check("⑨-2 不再引导 mix、按汉字猜语种或无条件保留双语",
+          all(old not in R.SPEC_MD + R.FORMAT_MD for old in (
+              "非 mix", "含汉字 →", "双语对照混合参考文献", "mix 作者", "应去掉",
+              "已有双语条目保留原值", "混排条目保留原值，交编辑核对"))
+          and "按所引版本语种著录" in R.FORMAT_MD
+          and "有原始依据的混排条目不加 `cn`" in R.SPEC_MD)
+    check("⑨-2c 原题外语词照录，只有核实后加对照才建议修正，缺证待核",
+          all(marker in text for text in (R.SPEC_MD, R.FORMAT_MD) for marker in (
+              "原题中的外语词、字母和缩写照录", "后加", "修正", "交编辑审阅"))
+          and "不因中英文共存就拆删或改判语种" in R.SPEC_MD
+          and "仅核实为后加对照时才建议修正" in R.FORMAT_MD
+          and "缺证保留待核" in R.FORMAT_MD
+          and "版本或语种不明时保留已有信息并标待核" in R.SPEC_MD)
     body = "  author={Doe, J.}, title={Synthetic Title}\n"
     plain = R.entry_prompt("book", "Synthetic", body)
     check("⑨-2a 无上下文独立 Bib 的逐条请求保持旧形状",
@@ -243,7 +255,7 @@ def test_mix_context() -> None:
           "Original reference" in contextual and R.RAW_PROMPT_HEADER in contextual
           and R.SEARCH_PROMPT_LINE in contextual and R.EVIDENCE_PROMPT_HEADER in contextual
           and R.manuscript_context("en") in contextual)
-    with tempfile.TemporaryDirectory(prefix="b405-context-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="b410-context-") as tmp:
         source = Path(tmp) / "source.tex"
         source.write_text("Synthetic fixed source", encoding="utf-8")
         base = dict(source=str(source), lang="en", metadata=None,
@@ -256,7 +268,7 @@ def test_mix_context() -> None:
               R.verification_context(BIB.replace("A Book of Logic", "A Revised Book"), **base)[1] != tid)
         check("⑨-6 范围外 Bib 改变不扩张任务身份",
               R.verification_context(BIB.replace("Philosophy of Logic", "Another Title"), **base)[1] == tid)
-        with patch.object(R, "SPEC_MD", R.SPEC_MD + "\nChanged mix rule"):
+        with patch.object(R, "SPEC_MD", R.SPEC_MD + "\nChanged citation-language rule"):
             check("⑨-7 规则改变使旧任务身份失效", R.verification_context(BIB, **base)[1] != tid)
         check("⑨-8 稿件语种改变使旧任务身份失效",
               R.verification_context(BIB, **dict(base, lang="zh"))[1] != tid)
@@ -309,7 +321,7 @@ def main() -> int:
     test_c4()
     test_c6()
     test_c7()
-    test_mix_context()
+    test_language_context()
     test_state()
     print()
     print(f"断言通过 {_ok} 项，失败 {len(_bad)} 项")

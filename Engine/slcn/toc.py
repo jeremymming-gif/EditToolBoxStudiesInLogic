@@ -110,6 +110,8 @@ class TocEntry:
     chineseAuthors: list[str] = field(default_factory=list)
     englishAuthors: list[str] = field(default_factory=list)
     titleParseFailed: bool = False
+    # 内部同序角色槽，不能靠去空后的显示列表检查配对。
+    authorSlots: dict[str, list[str | None]] = field(default_factory=dict, repr=False)
 
 
 def clean_name(name: str) -> str:
@@ -337,23 +339,39 @@ def clean_author_en(raw: str | None) -> str:
 
 
 #: 报告里的作者角色行：`第一作者英文: …` / `第二作者中文: …`（全角冒号也兼容）
-_AUTHOR_LINE_RE = re.compile(r"(第[一二三])作者(英文|中文)\s*[:：]\s*(.*)")
-_AUTHOR_ROLE_INDEX = {"第一": 0, "第二": 1, "第三": 2}
+_AUTHOR_LINE_RE = re.compile(r"(第[一二三四五])作者(英文|中文)\s*[:：]\s*(.*)")
+_AUTHOR_ROLE_INDEX = {role: i for i, role in enumerate(tocmetadata.ORDINALS)}
 #: 源稿占位符（88 期末篇里真的写着「标题」「第一作者」）——只标注、不改行为
 _PLACEHOLDER_TITLES = {"标题", "题目", "无", "空", "None"}
-_PLACEHOLDER_AUTHOR_RE = re.compile(r"^第[一二三]作者$")
+_PLACEHOLDER_AUTHOR_RE = re.compile(r"^第[一二三四五]作者$")
 
 
-def parse_entry(folder_name: str, block: list[str]) -> TocEntry:
+def _template_title(raw: str, keep_braces: bool) -> str:
+    """旧模板生成复用共用题名规则，有限行内格式通过白名单后才保留。"""
+    from .tocflow import _safe
+
+    title = tocmetadata.title_tex(raw)
+    try:
+        _safe(title)
+    except ValueError:
+        # 历史报告仍可能含 {\bf IEL} 等旧声明；沿用既有兼容处理，
+        # 不能因本轮支持行内格式就将未知命令原样带入旧模板。
+        return _tex_escape_literals(clean_title(raw, keep_braces))
+    return _tex_escape_literals(title, inline_math=True)
+
+
+def parse_entry(folder_name: str, block: list[str], *, inline_titles: bool = False) -> TocEntry:
     r"""从一篇报告块里解析出目录条目。
 
-    作者按**角色**（第一/第二/第三）占位：同一角色出现两条时**后者优先**。
+    作者按**角色**（第一至第五）占位：同一角色出现两条时**后者优先**。
     报告里同一角色可能出现两行「第一作者中文」——先一行误填，后一行才对；
     后一条才是真名；从前两条都进列表，目录里就成了「甲，甲乙」（B-226 E9）。
+    生成入口设 inline_titles，题名复用检查/候选的正文排版清理与行内格式规则；
+    默认保留历史解析接口，供旧报告调用者继续使用。
     """
     entry = TocEntry(folderName=folder_name)
-    zh: list[str | None] = [None, None, None]
-    en: list[str | None] = [None, None, None]
+    zh: list[str | None] = [None] * 5
+    en: list[str | None] = [None] * 5
     for line in block:
         if "起始页码：" in line:
             first = (line.split() or [""])[0]
@@ -374,18 +392,24 @@ def parse_entry(folder_name: str, block: list[str]) -> TocEntry:
             if m:
                 slot = en if m.group(2) == "英文" else zh
                 raw_author = m.group(3).strip()
-                if raw_author:
-                    slot[_AUTHOR_ROLE_INDEX[m.group(1)]] = raw_author
+                slot[_AUTHOR_ROLE_INDEX[m.group(1)]] = raw_author
 
     # B-375R D-P13-01：题名进入目录链前先把会破坏 TeX 结构的字面量转义
     # （`%` 会把整行注释掉、`&` 会把目录行拆成两列、`#`/`_` 在正文里是非法字符）。
     # 控制序列（`\edash`、`\textit{…}`）原样保留。
-    entry.chineseTitle = _tex_escape_literals(
-        clean_title(entry.chineseTitle, keep_braces=False))
-    entry.englishTitle = _tex_escape_literals(
-        clean_title(entry.englishTitle, keep_braces=True))
-    entry.chineseAuthors = [a for a in (clean_name(x) for x in zh if x) if a]
-    entry.englishAuthors = [a for a in (clean_author_en(x) for x in en if x) if a]
+    if inline_titles:
+        entry.chineseTitle = _template_title(entry.chineseTitle, keep_braces=False)
+        entry.englishTitle = _template_title(entry.englishTitle, keep_braces=True)
+    else:
+        entry.chineseTitle = _tex_escape_literals(
+            clean_title(entry.chineseTitle, keep_braces=False))
+        entry.englishTitle = _tex_escape_literals(
+            clean_title(entry.englishTitle, keep_braces=True))
+    entry.authorSlots = {'zhAuthors': zh, 'enAuthors': en}
+    entry.chineseAuthors = [a for a in (clean_name(x) or clean_author_en(x) for x in zh if x)
+                           if a and a.lower() != 'null']
+    entry.englishAuthors = [a for a in (clean_author_en(x) for x in en if x)
+                           if a and a.lower() != 'null']
     return entry
 
 
@@ -417,15 +441,17 @@ def display_width(s: str) -> float:
 _TEX_LITERAL_ESCAPES = {"%": r"\%", "&": r"\&", "#": r"\#", "_": r"\_"}
 
 
-def _tex_escape_literals(text: str) -> str:
+def _tex_escape_literals(text: str, *, inline_math: bool = False) -> str:
     r"""把标题里未转义的 `% & # _` 转成 TeX 字面量（`\%` 等）。
 
     控制序列（`\edash`、`\textit` 等）原样保留：只转义普通文本位置的字符，
     避免整行被 `%` 注释掉、`&` 把目录行拆成两列。
+    inline_math 仅供已校验的题名，保留行内数学下标，默认转义行为不变。
     """
     out: list[str] = []
     i = 0
     n = len(text)
+    math = False
     while i < n:
         ch = text[i]
         if ch == "\\":
@@ -443,7 +469,9 @@ def _tex_escape_literals(text: str) -> str:
                 out.append(text[i])
                 i += 1
             continue
-        out.append(_TEX_LITERAL_ESCAPES.get(ch, ch))
+        if inline_math and ch == '$':
+            math = not math
+        out.append(ch if inline_math and math and ch == '_' else _TEX_LITERAL_ESCAPES.get(ch, ch))
         i += 1
     return "".join(out)
 
@@ -1272,7 +1300,7 @@ def generate_tex(report_path: str, flag: str, settings: TocSettings,
     # ---- 正文条目 ----
     parsed: list[tuple[str, TocEntry]] = []
     for folder_name, block in articles:
-        entry = parse_entry(folder_name, block)
+        entry = parse_entry(folder_name, block, inline_titles=True)
         tocmetadata.apply(entry, settings.entryOverrides, legacy=True)
         if entry.titleParseFailed:
             log(f"⚠️ {folder_name}：标题在检查报告里是「None」，"
@@ -1298,6 +1326,13 @@ def generate_tex(report_path: str, flag: str, settings: TocSettings,
     }
     if needed_macros:
         head = _tt.ensure_toc_macros(head, needed_macros)
+    # 旧模板通常只加载 amssymb；保留下来的 text/operatorname 等需要 amsmath。
+    # 仅按实际用到的题名补依赖，普通旧目录的模板与冻结快照保持不变。
+    if (any(re.search(r'\\(?:text|operatorname|implies)(?![A-Za-z])', title)
+            for _, entry in toc_entries for title in (entry.chineseTitle, entry.englishTitle))
+            and not re.search(r'\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\s*'
+                              r'\{[^}]*\bamsmath\b', head)):
+        head = head.replace(r'\begin{document}', '\\usepackage{amsmath}\n' + r'\begin{document}', 1)
     wrap_limit = _issue_layout(toc_entries, settings, is_chinese, column_layout, log=log)
     _log_layout_guard(head, toc_entries, settings, is_chinese, column_layout, wrap_limit,
                       log=log, all_report_articles=report_names)
@@ -1385,7 +1420,7 @@ def manual_edits(report_path: str, settings: "TocSettings") -> list[dict[str, st
     except OSError:
         return edits
     for folder_name, block in split_articles(lines):
-        e = parse_entry(folder_name, block)
+        e = parse_entry(folder_name, block, inline_titles=True)
         tocmetadata.apply(e, settings.entryOverrides, legacy=True)
         if not e.chineseTitle.strip():
             add("title", folder_name,

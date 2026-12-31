@@ -34,6 +34,7 @@ for _p in (_ENGINE, os.path.join(_ENGINE, "vendor")):
         sys.path.insert(0, _p)
 
 from slcn import refmark  # noqa: E402
+from slcn.mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE  # noqa: E402
 from slcn.docxsource import DocxDoc, parse_docx  # noqa: E402
 
 FAILS = []
@@ -120,12 +121,24 @@ check("(b) 说明了为什么（解析器要求 `作者. 年. 题名[M]. 出版�
       "作者. 年. 题名[M]. 出版信息" in md_b)
 check("(b) 指明按第一节规范结构化、守第三节要求",
       "第一节的 bib 规范" in md_b and "第三节的全部要求" in md_b)
-check("(b) 未解析兜底同样遵守 mix 例外，不一律补 cn",
-      "非 mix 中文条目带 `userf = {cn}`、mix 按英文体例且不填 `userf`" in md_b)
+check("(b) 未解析兜底按所引版本语种著录，区分原题与后加对照",
+      "按所引版本语种著录" in md_b.split(HEAD, 1)[1]
+      and all(marker in md_b.split(HEAD, 1)[1] for marker in (
+          "原题中的外语词、字母和缩写照录", "仅核实为后加对照时才建议修正",
+          "交编辑审阅", "缺证保留待核")))
 md_en_raw = refmark.build("", "Raw_Stem", lang="en", raw_ref_lines=RAW_LINES)
 check("(b) 英文稿未解析文献只提供共享规则与语种",
       "稿件语种：英文（en）" in md_en_raw
-      and refmark.MIX_RULE in md_en_raw)
+      and BIB_LANGUAGE_RULE in md_en_raw)
+check("(b) 未解析兜底不引导新增 mix，不要求修改正文",
+      all(old not in md_en_raw for old in ("非 mix", "mix 资格", "双语对照混合参考文献"))
+      and BODY_TITLE_RULE not in md_en_raw
+      and "已有双语条目保留原值" not in md_en_raw
+      and "混排条目保留原值" not in md_en_raw)
+check("(b) 缺证待核与原题用词照录同时适用于中文及英文兜底",
+      all(BIB_LANGUAGE_RULE in text and "不因中英文共存就拆删或改判语种" in text
+          and "仅核实为后加对照时才建议修正" in text and "缺证保留待核" in text
+          for text in (md_b, md_en_raw)))
 
 pos, order_ok, missing = -1, True, []
 for ln in RAW_LINES:

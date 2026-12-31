@@ -566,12 +566,14 @@ python3 proofcheck.py  --tex "<初排稿.tex>" [--lang zh|en] [--out <报告.md>
 python3 templatecheck.py --input "<产品目录|初排稿.tex>" [--out <报告.md>] [--template <名称|.sty 路径>]
 python3 infocheck.py   --folder "<期目录>" [--out-dir <目录>]
 python3 infocheck.py   --folder "<期目录>" --preview   # 界面用：检查结果 JSON（不写任何文件）
+python3 infocheck.py   --folder "<期目录>" --source-request   # 从 stdin 读取单篇源稿操作 JSON
 python3 toc.py         --report "<信息检查.txt>" [--template <期目录>] [--settings <目录设置.json>]
 python3 toc.py         --report "<信息检查.txt>" --preview     # 界面用：篇目清单 + 模板来源（JSON）
 python3 toc.py         --report "<信息检查.txt>" [--place] [--compile] [--result-json <结果.json>]
                        # 一键最终交付：落位固定名 → 字体检查 → xelatex ×2 → 自动单页适配（逐份）
 python3 toc.py         --report "<信息检查.txt>" --candidate [--settings <目录设置.json>]
 python3 toc.py         --report "<信息检查.txt>" --adopt-candidate "<candidateId>" [--settings <目录设置.json>]
+                       # GUI 的目录调用均附加 --source-fields，以本期源稿为准
 python3 bibdb.py       <子命令> [参数…]   # 编辑部引用库（子命令见下）
 ```
 
@@ -588,11 +590,40 @@ python3 bibdb.py       <子命令> [参数…]   # 编辑部引用库（子命�
 
 ### `toc.py` 独立候选、采用与预览增量
 
-以下约定只描述引擎接口，不约定 GUI 默认选择哪条路线。前表中的模板继承、`singlePageFit` 和快照回滚均属于旧模板生成路线。
+GUI 的目录调用均附加 `--source-fields`，普通生成先创建双语 PDF 候选，显式确认采用后才替换正式目录。高级旧模板与仅 TeX 入口仍保留。前表中的模板继承、`singlePageFit` 和快照回滚均属于旧模板生成路线；CLI 不传 `--source-fields` 时保留旧接口行为。
+
+**检查结果**：`infocheck.py --preview` 顶层含 `sourceFields: true`，每个 `articles[]` 在原始字段上增加以下字段。检查仍返回 0；缺项不等于检查执行失败，也不代表允许生成目录。
+
+| 字段 | 含义 |
+|---|---|
+| `tocMissing` | 双语题名和署名的缺项键：`zhTitle`、`enTitle`、`zhAuthors`、`enAuthors`；作者按第一至第五角色检查配对 |
+| `sourceMissing` | 卷、期、出版年份、起止页的缺失、无效或冲突提示；与 `tocMissing` 分开返回 |
+| `displayTitle` / `displayAuthor` | 辨认篇目用的题名和首位作者，可为空；另一语种仅作显示回退 |
+| `tocTitleZh` / `tocTitleEn` | 检查详情的目录题名文字，清理稿件断行及常用排版标记；缺项为空，不覆盖原始题名 |
+| `metadataWarnings` | 次要元数据的简短中文提醒，无则 `[]`；不参与目录硬缺项判定 |
+| `sourceSha256` | 同次读取的 TeX 原始 bytes 的 SHA-256 hex；缺文件为 `""` |
+
+`inconsistencies` 仍只计卷期年及页数不一致。检查报告 txt、持久化 JSON 的既有字段与人读末行契约保留；上述预览增量不写入持久化 JSON。`ArticleInfo` 支持第四、第五作者的中英文字段，未取得的可选值仍按原规则省略。Python 返回的 `InfoReport.snapshot` 为本次 `''.join(output)`，`write=False` 时也有，且不写入原 JSON；`InfoReport.directory` 包含逐篇目录缺项、显示字段、提醒和源文件摘要。
+
+**单篇源稿编辑**：`infocheck.py --folder <期目录> --source-request` 从 stdin 接收对象，stdout 返回单个 JSON。`folder` 是本期直接子目录的完整编号名称；只接受其中唯一的安全 TeX 文件。不能与 `--preview` 或 `--out-dir` 混用，成功退出 0，拒绝请求或写入失败退出 2，错误说明写 stderr。
+
+| `action` | 请求字段（除 `action`、`folder` 外） | 返回字段与行为 |
+|---|---|---|
+| `inspect` | 无 | 只读返回 `path`、`sha256`、`fields[]`、`canRestore`，必要时含 `notice`；字段含 `key`、`label`、`value`、`group`、`kind`、`editable`、`reason`（只读原因）、`missing`（必填缺项或次要提醒） |
+| `preview` | `sha256`、`changes`（宏名到编辑值的对象） | 只读返回 `diff[{label,before,after}]` 和 `confirmation` |
+| `apply` | 同次预览的 `sha256`、`changes`、`confirmation` | 重新核对文件与确认内容，备份后写入；返回 `backup`、新 `sha256` |
+| `restorePreview` | 当前 `sha256` | 只读返回上次修改的恢复对比与 `confirmation` |
+| `restore` | 同次恢复预览的 `sha256`、`confirmation` | 核对源稿与备份后恢复上次修改，保留恢复前备份；返回 `backup`、新 `sha256` |
+
+`group` 给出题名、作者顺位或其他稿件信息。`kind` 为 `title`（双语题名）、`name`、`affiliation`、`email`（第一至第五位已用作者）、`text`（摘要或关键词）或 `book`（所评书出版信息）。`affiliation` 每行一个单位，以 LF 分隔；其余为单行。`title` 和 `book` 接受受限的 TeX 标记（如 `\\`、`\emph{…}`、简单行内数学），其余只接受纯文本。保留模板外层字号，不自动翻译、补建宏或从手排目录回填。复杂或有歧义的字段只读；拒绝不安全路径、链接、文件变动、未知字段及不安全输入。写入或恢复成功后，调用方须废弃旧目录预览和候选，重新检查，并提醒用户重新编译稿件；写回本身不编译 PDF。
+
+**严格源稿流程**：`toc.py --source-fields` 在内存中忽略 `entryOverrides`，不采用手排著录建议，不删除旧设置字段。预览返回 `sourceFields: true`，不返回兼容路线的 `metadataRows`；预览本身不表示源稿必填完整。生成前重新检查本期源稿，报告文本须与实时 `InfoReport.snapshot` 一致，双语题名、按位署名、卷期年和起止页须完整有效。候选生成与采用同时核对源稿指纹；源稿变化、报告过期或候选失效均拒绝交付，需重新检查并生成候选。次要元数据提醒不阻断。
 
 **独立候选与显式采用**：`--candidate` 与 `--adopt-candidate <候选编号>` 互斥，且不能与 `--preview`、`--place`、`--compile` 或 `--template` 同用。候选以引擎内置自动排版生成双语 TeX/PDF，回执含 `candidateId`、`candidateDir`、`pages`、`adopted`、`backupDir`、`tocDir`；候选目录为 `<期目录>/.toolbox-tmp/toc-candidate-*`，阶段内不创建或替换正式 `000*`。成功退出 0；前置校验、编译或采用失败退出 2，候选编译失败可保留诊断文件。采用时重新核对候选、报告、设置和原件，先备份原有四个固定名文件，再替换；失败会尝试整体恢复，备份保留。`candidateId` 为不透明、一次性编号：生成新候选使旧编号失效，进入正式替换后即消费，失败回滚后也须重新生成。备份位于本期 `.toolbox-backups/toc-*`，包含原文件不存在的状态；四文件异常恢复不等于断电原子提交。采用回执与候选回执可通过 `--result-json` 写入本期 `.toolbox-tmp` 下非隐藏、独立的 `.json` 文件（生成候选不可使用 `目录结果.json`）；不指定时末行输出结果 JSON。`outputs{zhTex,enTex,zhPdf,enPdf}` 指向候选或采用后的正式四件套；采用前 `placed` 四值为空、`adopted=false`，采用后 `adopted=true`。`compiled=true`、`pages{zh,en}` 为实排页数，`maxPages` 由 `singlePageToc` 决定。该候选来源不使用旧模板继承。
 
-**预览与目录修正**：常规 `--preview` JSON 在现有字段上增加 `metadataRows`，每行含 `name`、`page`、`zhTitle`、`enTitle`、`zhAuthors`、`enAuthors`、`missing` 与 `suggestions`；另有 `hasExistingToc` 布尔值表示是否发现固定名 TeX/PDF；新增 `protectedToc` 布尔值复用交付保护判据，表示旧模板落位是否须保留原件。二者不等价，保护状态也不授权覆盖。`目录设置.json` 可选 `entryOverrides`，以当前报告中唯一匹配的完整篇目文件夹名为键，支持 `zhTitle`、`enTitle`、`zhAuthors`、`enAuthors` 四种纯文本覆盖；预览、候选及旧模板生成均使用这些修正，只改本次目录著录，不回写报告或源稿。不接受空白值、未知字段、TeX 命令、换行或特殊定界符；非法修正通过 `columnValidationError` 报告并阻止生成。`missing` 为缺项字段名列表，`suggestions` 仅为可核对旧手排目录提供的纯文本建议，不自动采用；调用方只回传用户确认修改的字段。`entryOverrides` 缺省为空对象。`templateSource`/`templateNote` 仍仅说明旧模板来源（本期成品 → 显式模板 → 上一期 → 内置），不代表候选排版来源或原件可覆盖；候选固定返回 `templateSource="内置模板"`、`templateNote="双语自动排版，不继承旧模板"`。
+**CLI 兼容预览与目录修正**：仅不带 `--source-fields` 的 `--preview` 返回 `metadataRows`，每行含 `name`、`page`、`zhTitle`、`enTitle`、`zhAuthors`、`enAuthors`、`missing` 与 `suggestions`。该路线保留 `目录设置.json` 中的 `entryOverrides`：以当前报告中唯一匹配的完整篇目文件夹名为键，支持四种纯文本覆盖，只改本次目录著录，不回写报告或源稿。仅在这条兼容路线中，预览、候选和旧模板生成使用这些修正；不接受空白值、未知字段、TeX 命令、换行或特殊定界符。`missing` 为缺项字段名列表，`suggestions` 为手排目录文本建议，不自动采用。GUI 不提供目录专用编辑或沿用建议入口。
+
+两种预览均以 `hasExistingToc` 表示是否发现固定名 TeX/PDF，以 `protectedToc` 表示旧模板落位是否须保护原件；保护状态不授权覆盖。`templateSource`/`templateNote` 仅说明旧模板来源（本期成品 → 显式模板 → 上一期 → 内置），不代表自动排版候选使用旧版式。候选固定返回 `templateSource="内置模板"`、`templateNote="双语自动排版，不继承旧模板"`。
 
 > **批 117（additive）**：`toc.py --result-json` 增 `outputs{zhTex,enTex,zhPdf,enPdf}`——`--place` 时指 `000 Table of Contents` 下固定名，text-only 时指期目录根下实际生成的时间戳文件（PDF 未编译为空串）；卷/期解析不到时 `warnings` 增一条「卷/期无法确定…」（退出码不变）。
 
@@ -1196,7 +1227,7 @@ CLI 受控编译通过 `--on-change` 启用；`--only <序号列表>` 仅能与�
   rule_sections) -> dict`**：按冻结原文逐字切片，产出 v3 context（集合 `O/C/R/F/T/U/M/A`、
   定义、条目、覆盖、正文单元）。`render_taskbook(*, context) -> str` 出八节固定顺序任务书。
   `DEFAULT_RULE_SECTIONS` 提供通用规则和按文献类型选用的规则；
-  同一冻结输入重复渲染 SHA 一致。初排执行 `bib_verify` 时，`source_evidence` 提供 `manuscript_lang`（稿件语种）；不为 mix 追加正文或扩大委派范围；未提供正文的独立 Bib 不推断 mix。适用规则见 `docs/RULES.md` §四.1。字段采纳与回件协议不变。
+  同一冻结输入重复渲染 SHA 一致。初排 `bib_verify` 的 `source_evidence.manuscript_lang` 仅说明稿件语种，文末著录以实际所引版本为准（`BIB_LANGUAGE_RULE`）。仅 `typeset` 有非空 `body_units` 时附正文译名核对规则（`BODY_TITLE_RULE`），发现仅用 `report_only`。不追加正文或扩大委派范围；独立 Bib 不执行正文检查。适用规则见 `docs/RULES.md` §四.1。字段采纳与回件协议不变。
 - **`ai_workflow.read_taskbook(*, work_dir, task_id='') -> dict`**：只读接口，
   返回恰好 `{ok,task_id,template_version,path,sha256,text,chars}`。只认状态登记的
   `taskbook{path,sha256}`，核 `task_id` 与文件实 SHA，不符/缺件整份降级 `ok=False, text=""`。

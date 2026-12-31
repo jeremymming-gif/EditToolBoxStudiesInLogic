@@ -57,7 +57,7 @@ FIELD_ALIASES = {
 #     cn    ← 全中文 1000 条 / 中文作者+英文标题 38 条
 #     (无)  ← 纯英文 3551 条
 #     jp / jps ← 日文（含假名）45 条
-# 判据：已规范的双语对照 mix → 不填；其余含假名 → jp、含中文 → cn。
+# 判据：假名 → jp；保留严格 mix 保护；中英字符共存的题名不单凭汉字推断 cn。
 
 _KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 _CJK = re.compile(r"[\u4e00-\u9fff]")
@@ -180,15 +180,24 @@ def _clean_field_value(name: str, value: str) -> str | None:
     return v
 
 
+def title_has_latin_and_cjk(title: str) -> bool:
+    """仅检查题名可见文字的字符共存，不判断翻译或改写原字段。"""
+    # 命令名（如 \emph）不是外语词；参数中的实际文字仍参与判断。
+    visible = re.sub(r"\\[A-Za-z]+|\\.", "", title or "")
+    return bool(_CJK.search(visible)) and any(_latin_letter(c) for c in visible)
+
+
 def detect_userf(author: str, title: str, extra: str = "") -> str:
     """判断条目该用哪个 userf 值。
 
-    中文 → 'cn'；日文（含假名）→ 'jp'；英文或已规范 mix → ''（不填）。
+    中文 → 'cn'；假名 → 'jp'；严格 mix 或语种未定 → ''（不自动填）。
     """
     blob = f"{author} {title} {extra}"
     if _KANA.search(blob):
         return "jp"
     if is_mix_entry(author, title):
+        return ""
+    if title_has_latin_and_cjk(title) and not _CJK.search(author or extra):
         return ""
     if _CJK.search(blob):
         return "cn"

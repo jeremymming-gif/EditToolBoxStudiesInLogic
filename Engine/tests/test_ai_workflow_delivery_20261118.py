@@ -297,6 +297,27 @@ See \cite{A} and \cite{B}.
         self.assertFalse(failure["delivered"])
         self.assertFalse(self.final.exists())
 
+    def test_title_report_survives_preview_and_delivery_without_editing_tex(self):
+        state = self.convert()
+        frozen = state["conversion"]
+        original = (Path(frozen["stage_dir"]) / frozen["tex_name"]).read_bytes()
+        reason = "第 1 段译名后未见原题，请核对版本。"
+        item = {"item_id": "RPT-1", "action": "report_only", "reason": reason,
+                "evidence_ids": ["BODY-1"], "new": "must not be written"}
+        self.import_typeset(state, [item])
+        for adopt in ("", "typeset"):
+            preview = self.cli("preview", "--adopt", adopt)
+            self.assertIn(reason, "\n".join(preview["notes"]))
+            self.assertEqual(preview["text"]["typeset"]["applied"], [])
+            self.assertEqual(self.state()["last_preview_counts"]["typeset"]["reported"], 1)
+            self.assertEqual(Path(self.state()["preview"]["candidate_text"]).read_bytes(), original)
+        result = self.cli("deliver", "--preview-id", preview["preview_id"])
+        self.assertEqual(result["n_applied"], 0)
+        self.assertEqual((self.final / "Anonymous.tex").read_bytes(), original)
+        note = (self.final / "AI交付检查说明.md").read_text(encoding="utf-8")
+        self.assertIn(reason, note)
+        self.assertNotIn("must not be written", note)
+
     def test_metadata_requires_source_and_only_adopts_registered_placeholder(self):
         state = self.convert()
         year = next(item for item in state["conversion"]["meta_items"]

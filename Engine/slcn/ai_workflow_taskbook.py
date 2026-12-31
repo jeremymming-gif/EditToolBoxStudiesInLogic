@@ -20,7 +20,7 @@ import json
 import re
 
 from . import ai_bib_candidate, bibcheck, bibparse
-from .mix_rules import MIX_RULE
+from .mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE
 
 __all__ = ["DEFAULT_RULE_SECTIONS", "build_context", "render_taskbook"]
 
@@ -29,15 +29,13 @@ DEFAULT_RULE_SECTIONS = [
      "body": "英文作者、编者逐人写成“姓, 名缩写”，保留所有中间名首字母，用 `and` 区隔各人。"
              "姓氏中的 `van`、`von`、`de` 保持小写及原有连接，编者角色标记随姓氏。"
              "普通长名单按本刊规则，作者超过 4 人或编者超过 3 人用 `and others`。"
-             "非 mix 条目的中文、日文姓名不倒装。普通中文多作者以 `and` 分隔。"
+             "中文、日文姓名不倒装。普通中文多作者以 `and` 分隔。"
              "中文译著“原作者（著），译者（译）”保留中文逗号，各组多人用顿号。"},
     {"title": "语种与题名",
-     "body": "先按双语对照混合参考文献规则逐条核实 mix 资格；mix 按英文体例，不填 `userf`。"
-             "非 mix 条目只看作者和题名：含日文假名标 `userf={jp}`，否则含汉字标 `userf={cn}`，纯英文不填 `userf`。"
-             "已有语言字段与作品一致。受句首大写处理的英文文章、章节和会议题名只给专名、术语、"
+     "body": "受句首大写处理的英文文章、章节和会议题名只给专名、术语、"
              "副标题首字母、罗马数字或变量所需字母加保护花括号，不锁住整句。"
              "书名和中文题名无需这种保护。英文题名标点用半角。"},
-    {"title": "双语对照混合参考文献", "body": MIX_RULE},
+    {"title": "所引版本与著录语种", "body": BIB_LANGUAGE_RULE},
     {"title": "字段细节",
      "body": "连续页码用 `--`，期号去掉数字前导零，月份使用三字母缩写。"
              "正式发表的条目用 DOI 或网址定位来源，不把 DOI、URL 写回最终 Bib，ISBN 也仅做查证。"
@@ -524,7 +522,7 @@ def _render_bib(lines: list[str], ctx: dict, evidence: dict) -> bool:
         label = {"en": "英文", "zh": "中文", "cn": "中文"}.get(language, "未提供")
         add(f"稿件语种：{label}。")
         if standalone_bib:
-            add("独立 Bib 未提供正文；不推断 mix 资格，不擅自拆掉已有双语著录。")
+            add("独立 Bib 仅核实本次选定的书目材料，不执行正文检查。")
         types = set()
         for item in [by_key[k] for k in T] + [missing[k] for k in M if k in fillable]:
             types.update(_entry_rule_types(item))
@@ -699,6 +697,12 @@ def render_taskbook(*, context: dict) -> str:
                 add(f"### {label}")
                 _add_data(lines, json.dumps(rows, ensure_ascii=False, indent=2))
         if body_units:
+            add("### 正文译名与原题核对")
+            add(BODY_TITLE_RULE)
+            add("仅依据下列已提供正文单元核对；问题交入 `typeset.items`，每条含唯一 `item_id`、"
+                "`action=report_only`、`reason`（具体位置与依据，避免大段摘录）、"
+                "`evidence_ids`（实际正文单元编号列表）。不交替换值，不转为文字纠错；"
+                "材料不足则标待核，不补取正文或增加自动修改。")
             _render_body(lines, body_units)
         add("")
     if execution.get("text"):

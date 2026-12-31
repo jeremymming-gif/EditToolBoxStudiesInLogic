@@ -516,19 +516,28 @@ class DefaultRuleSectionsTest(unittest.TestCase):
                 self.assertNotIn("#### " + rule["title"], text)
 
 
-class MixTaskbookTest(unittest.TestCase):
-    def test_shared_rule_and_language_render_without_conflicting_cn_rule(self):
+class CitationLanguageTaskbookTest(unittest.TestCase):
+    def test_shared_rule_uses_cited_version_without_old_mix_or_character_heuristic(self):
         from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
-        from slcn.mix_rules import MIX_RULE
-        for lang, label in (("en", "英文"), ("zh", "中文")):
+        from slcn.mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE
+        for lang, label in (("en", "英文"), ("zh", "中文"), ("", "未提供")):
             with self.subTest(lang=lang):
                 text = render_taskbook(context=_build(
                     tex=r"\cite{K01}", state=_state(entry="convert"),
                     evidence={"manuscript_lang": lang}, rules=DEFAULT_RULE_SECTIONS))
-                self.assertEqual(text.count(MIX_RULE), 1)
-                self.assertIn("非 mix 条目只看作者和题名", text)
+                self.assertEqual(text.count(BIB_LANGUAGE_RULE), 1)
+                for obsolete in ("mix", "双语对照混合参考文献", "含日文假名标", "否则含汉字标"):
+                    self.assertNotIn(obsolete, text)
                 self.assertEqual(text.count(f"稿件语种：{label}。"), 1)
                 self.assertNotIn("正文提及：", text)
+                self.assertNotIn(BODY_TITLE_RULE, text)
+                for required in ("实际引用版本", "正式译本", "中文原始信息", "userf = {cn}",
+                                 "纯英文不填", "userf = {jp}", "有原始依据的混排条目不加",
+                                 "原题中的外语词、字母和缩写照录", "不因中英文共存就拆删或改判语种",
+                                 "仅在核实为后加的对照文字时", "交编辑审阅",
+                                 "版本或语种不明时保留已有信息并标待核",
+                                 "不凭姓名、机构或个别汉字推断"):
+                    self.assertIn(required, text)
 
     def test_language_keeps_delegation_and_preserved_materials_unchanged(self):
         state = _state(safe=("K03",), entry="convert")
@@ -543,20 +552,152 @@ class MixTaskbookTest(unittest.TestCase):
             self.assertNotIn(private, text)
         self.assertNotIn("slcn.ai_result/3", text)
 
-    def test_standalone_bib_without_body_does_not_infer_mix(self):
+    def test_standalone_bib_only_checks_bib_and_keeps_reply_contract(self):
         from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        from slcn.mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE
         text = render_taskbook(context=_build(rules=DEFAULT_RULE_SECTIONS))
-        self.assertEqual(text.count("独立 Bib 未提供正文；不推断 mix 资格"), 1)
-        self.assertIn("未提供正文时，不新增 mix", text)
-        self.assertNotIn("正文提及：", text)
+        self.assertEqual(text.count(BIB_LANGUAGE_RULE), 1)
+        self.assertIn("独立 Bib 仅核实本次选定的书目材料", text)
+        for forbidden in ("mix", BODY_TITLE_RULE, "## 初排检查", "## 文字纠错",
+                          "slcn.ai_result/3", "正文提及："):
+            self.assertNotIn(forbidden, text)
+        self.assertEqual(len(re.findall(r"(?m)^```bibtex$", text)), 1)
+        for key in (f"K{i:02d}" for i in range(1, 12)):
+            self.assertIn(_independent_raw(BIB11, key).strip(), text)
 
-    def test_unselected_bib_task_does_not_render_language_or_mix_rules(self):
+    def test_unselected_bib_task_does_not_render_bib_language_rules(self):
         from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        from slcn.mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE
         text = render_taskbook(context=_build(
             state=_state(exec_cats=("text",)), evidence={"manuscript_lang": "en"},
             rules=DEFAULT_RULE_SECTIONS))
-        for marker in ("稿件语种", "双语对照混合参考文献", "正文提及："):
+        for marker in ("稿件语种", BIB_LANGUAGE_RULE, BODY_TITLE_RULE, "mix", "正文提及："):
             self.assertNotIn(marker, text)
+
+    def test_bilingual_and_mixed_input_evidence_is_verbatim_pending_review(self):
+        from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        bib = """@book{Bilingual, author={合成作者 / Synthetic Author},
+  title={合成原题 / Synthetic Title}, publisher={合成出版社}, year={2020}}
+@article{Mixed, author={Example, A.}, title={A Synthetic Study of 合成术语},
+  journal={Synthetic Journal}, year={2021}}
+@book{Japanese, author={合成人名}, title={合成かな題名}, userf={jp}, year={2022}}
+@book{Translated, author={合成译名}, title={合成正式译本}, translator={合成译者},
+  edition={2}, publisher={合成出版机构}, year={2023}, userf={cn}}
+"""
+        ctx = _build(bib=bib, rules=DEFAULT_RULE_SECTIONS,
+                     evidence={"manuscript_lang": "en"})
+        text = render_taskbook(context=ctx)
+        self.assertEqual(ctx["sets"]["T"], ["Bilingual", "Mixed", "Japanese", "Translated"])
+        for item in ctx["items"]:
+            self.assertEqual(item["raw"].strip(), _independent_raw(bib, item["key"]).strip())
+            self.assertIn(item["raw"], text)
+        self.assertIn("仅在核实为后加的对照文字时，才按正式出版信息提出修正建议，交编辑审阅", text)
+        self.assertIn("版本或语种不明时保留已有信息并标待核", text)
+        self.assertIn("有原始依据的混排条目不加 `cn`", text)
+        self.assertIn("不凭姓名、机构或个别汉字推断", text)
+        self.assertIn("保留译者、版次和出版信息", text)
+
+    def test_original_titles_with_foreign_words_are_not_rewritten_in_taskbook(self):
+        from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        bib = """@article{ChineseOriginal, author={合成作者},
+  title={关于 Modal Logic 与 AI 的合成研究}, journal={合成期刊}, year={2024}, userf={cn}}
+@article{EnglishOriginal, author={Example, A.},
+  title={A Synthetic Study of 推理 and AI}, journal={Synthetic Journal}, year={2025}}
+"""
+        for manuscript_lang in ("zh", "en", ""):
+            with self.subTest(manuscript_lang=manuscript_lang):
+                ctx = _build(bib=bib, rules=DEFAULT_RULE_SECTIONS,
+                             evidence={"manuscript_lang": manuscript_lang})
+                text = render_taskbook(context=ctx)
+                self.assertEqual(ctx["sets"]["T"], ["ChineseOriginal", "EnglishOriginal"])
+                self.assertEqual(len(ctx["items"]), 2)
+                for item in ctx["items"]:
+                    raw = _independent_raw(bib, item["key"]).strip()
+                    self.assertEqual(item["raw"].strip(), raw)
+                    self.assertEqual(text.count(raw), 1)
+                self.assertIn("原题中的外语词、字母和缩写照录", text)
+                self.assertIn("不因中英文共存就拆删或改判语种", text)
+                self.assertIn("有原始依据的混排条目不加 `cn`", text)
+                self.assertIn("仅在核实为后加的对照文字时", text)
+                self.assertIn("交编辑审阅", text)
+                self.assertIn("版本或语种不明时保留已有信息并标待核", text)
+
+    def test_body_title_rule_only_with_typeset_and_available_body(self):
+        from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        from slcn.mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE
+        for categories in (("bib_verify",), ("typeset",), ("text",),
+                           ("bib_verify", "typeset"), ("typeset", "text")):
+            for body in ("", "  \n ", "Synthetic translated title in a fragment."):
+                with self.subTest(categories=categories, body=body):
+                    text = render_taskbook(context=_build(
+                        state=_state(entry="convert", exec_cats=categories, adopt_cats=()),
+                        tex=r"\cite{K01}", rules=DEFAULT_RULE_SECTIONS,
+                        evidence={"body_units": [{"unit_id": "BODY-1", "text": body}]}))
+                    expected = "typeset" in categories and bool(body.strip())
+                    self.assertEqual(text.count(BODY_TITLE_RULE), int(expected))
+                    self.assertEqual(text.count(BIB_LANGUAGE_RULE), int("bib_verify" in categories))
+                    if expected:
+                        self.assertIn("只有片段时不推断首次", text)
+                        self.assertIn("已有对照、后续重复、仅提作者、理论、引文编号或原题时不补", text)
+                        self.assertIn("问题交入 `typeset.items`", text)
+                        self.assertIn("不补取正文或增加自动修改", text)
+                        self.assertLess(text.index("## 初排检查"), text.index(BODY_TITLE_RULE))
+                    if categories == ("bib_verify",):
+                        self.assertNotIn("Synthetic translated title", text)
+                        self.assertNotIn("slcn.ai_result/3", text)
+
+    def test_body_title_reports_have_required_fields_without_reply_examples_or_text_edits(self):
+        for categories in (("typeset",), ("typeset", "text")):
+            with self.subTest(categories=categories):
+                text = render_taskbook(context=_build(
+                    bib="", state=_state(entry="convert", exec_cats=categories, adopt_cats=()),
+                    evidence={"body_units": [{"unit_id": "BODY-FRAGMENT", "text": "Synthetic body."}]}))
+                instruction = text.split("### 正文译名与原题核对\n", 1)[1].split("### BODY-FRAGMENT", 1)[0]
+                for required in ("`typeset.items`", "每条含唯一 `item_id`", "`action=report_only`",
+                                 "`reason`（具体位置与依据，避免大段摘录）",
+                                 "`evidence_ids`（实际正文单元编号列表）", "不交替换值，不转为文字纠错",
+                                 "材料不足则标待核", "不补取正文或增加自动修改"):
+                    self.assertIn(required, instruction)
+                self.assertNotIn("```", instruction, "正文译名指令不增加可被回显的回件示例")
+                blocks = re.findall(r"(?ms)^```json\n(.*?)\n```$", text)
+                self.assertEqual(len(blocks), 1, "保留原有唯一回件模板")
+                reply = json.loads(blocks[0])
+                self.assertEqual(set(reply), {"schema", *categories})
+                for category in categories:
+                    self.assertEqual(reply[category]["items"], [])
+                if "text" in categories:
+                    self.assertNotIn("正文译名与原题", text.split("## 文字纠错\n", 1)[1])
+
+    def test_new_rule_does_not_widen_materials_permissions_or_reply_categories(self):
+        from slcn.ai_workflow_taskbook import DEFAULT_RULE_SECTIONS
+        from slcn.mix_rules import BODY_TITLE_RULE
+        state = _state(entry="convert", exec_cats=("bib_verify", "typeset"),
+                       adopt_cats=(), safe=("K03",), allowed=("AuthorizedMissing",))
+        evidence = {
+            "manuscript_lang": "en",
+            "body_units": [{"unit_id": "BODY-FRAGMENT", "text": "PROVIDED_BODY_FRAGMENT"}],
+            "raw_refs": "UNSCOPED_REFERENCE_SENTINEL",
+            "refs_by_key": {"K01": "SCOPED_SOURCE", "K02": "UNCITED_SOURCE_SENTINEL"},
+        }
+        before = _build(tex=r"\nocite{*}\cite{K01,K03}", state=state, evidence=evidence)
+        after = _build(tex=r"\nocite{*}\cite{K01,K03}", state=state,
+                       evidence=evidence, rules=DEFAULT_RULE_SECTIONS)
+        for key in before:
+            if key != "rule_sections":
+                self.assertEqual(before[key], after[key], key)
+        text = render_taskbook(context=after)
+        self.assertEqual(after["sets"]["T"], ["K01"])
+        self.assertFalse(any(after["adopt"].values()))
+        self.assertEqual(text.count(BODY_TITLE_RULE), 1)
+        self.assertEqual(text.count("PROVIDED_BODY_FRAGMENT"), 1)
+        self.assertIn("SCOPED_SOURCE", text)
+        for forbidden in ("@article{K02", "@book{K03", "A Book Title",
+                          "UNCITED_SOURCE_SENTINEL", "UNSCOPED_REFERENCE_SENTINEL"):
+            self.assertNotIn(forbidden, text)
+        front = text.split("## 输入材料，仅供查证，不得回传", 1)[0]
+        payload, = re.findall(r"(?ms)^```json\n(.*?)\n```$", front)
+        self.assertEqual(set(json.loads(payload)), {"schema", "typeset"})
+        self.assertIn("其他问题用 `report_only`", text)
 
 
 class EditorialTaskbookTest(unittest.TestCase):

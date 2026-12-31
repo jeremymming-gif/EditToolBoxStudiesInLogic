@@ -567,7 +567,7 @@ check("② 真实稿报告里「第三节第 5 条」一次都不出现",
 check("② 真实稿报告里出现了修正后的「第三节第 6 条」",
       "第三节第 6 条" in _md_real, "")
 
-# ③ B-405：完整双语格式按英文回读，显式 userf 只提示、不删。
+# ③ B-410：保留历史双语保护；显式 userf 仅人工核对所引版本及标记。
 _MIX_AUTHOR = "Lǚ 吕甲, É. X.-Y. and Chén 陈乙, C. and Wang 王丙, B. and others"
 _MIX_TITLE = "Synthetic Logic: {A} Study 合成逻辑研究"
 for _type, _extra in (
@@ -591,11 +591,16 @@ for _type, _extra in (
               and not any("中文/日文条目必须" in m or "多作者用" in m
                           or "逗号与 and 混用" in m for m in _messages), str(_messages))
         _uf_messages = details(_rep_mix, "Mix", bibreport.LEVEL_INFO, "userf")
-        check(f"③ mix {_type} userf={_value or '无'}：显式错误有专属人工核对提示",
+        check(f"③ mix {_type} userf={_value or '无'}：显式标记仅提示人工核对版本",
               (len(_uf_messages) == 1 and "双语对照（mix）" in _uf_messages[0]
-               and "按英文体例不填" in _uf_messages[0]
                and f"userf = {{{_value}}}" in _uf_messages[0]
-               and "人工核对" in _uf_messages[0]) if _value else not _uf_messages)
+               and "人工核对所引版本及标记" in _uf_messages[0]
+               and "保留显式字段" in _uf_messages[0]) if _value else not _uf_messages)
+        check(f"③ mix {_type} userf={_value or '无'}：不指导新增双语或清除显式字段",
+              all(not any(action in message for action in (
+                  "按英文体例不填", "应删除", "建议删", "请删除", "改为 mix", "改为mix",
+                  "转换为", "转为 mix", "补充中文原题", "补充英文译名"))
+                  for message in _messages))
         check(f"③ mix {_type} userf={_value or '无'}：回读后原字段保全",
               dict(bibnorm.parse_fields(bibnorm.split_entries(_normalized)[0][1])).get("userf", "")
               == _value and bibnorm.normalize_bib(_normalized) == (_normalized, []))
@@ -603,13 +608,14 @@ for _type, _extra in (
 for _au, _ti, _expect in (
     ("李甲", "合成逻辑", "cn"),
     (_MIX_AUTHOR, "Synthetic Logic", "cn"),
-    ("Li, J.", _MIX_TITLE, "cn"),
+    ("Li, J.", _MIX_TITLE, ""),
     ("山田太郎", "論理の研究", "jp"),
 ):
     _rep_nonmix = bibreport.analyze(f"@misc{{Other, author={{{_au}}}, title={{{_ti}}}}}")
-    check(f"③ 非 mix {_au[:12]}：中文/日文及半双语仍要求 userf={_expect}",
+    check(f"③ 非 mix {_au[:12]}：逐案检查 userf={_expect or '不自动推断'}",
           any(f"userf = {{{_expect}}}" in m
-              for m in details(_rep_nonmix, "Other", bibreport.LEVEL_PROBLEM)))
+              for m in details(_rep_nonmix, "Other", bibreport.LEVEL_PROBLEM))
+          if _expect else not details(_rep_nonmix, "Other", needle="userf"))
 
 _en = "@article{English, author={Smith, A. and Jones, B.}, title={Logic: A Study}, year={2026}, journal={Synthetic Journal}, volume={1}, number={1}, pages={1--2}}"
 _rep_en = bibreport.analyze(_en)
@@ -625,7 +631,7 @@ check("③ 普通英文显式 userf 仍有提示，且不误称 mix",
 # ④ B-405：回读与归一化共用真实 author 语义，不以 editor 替代。
 for _label, _people, _title, _expected_uf in (
     ("双语 author", [("author", "Li 李甲, J."), ("editor", "Smith, B.")], "Test 测试", ""),
-    ("双语 editor 不替代单语 author", [("author", "Smith, B."), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("双语 editor 不替代单语 author", [("author", "Smith, B."), ("editor", "Li 李甲, J.")], "Test 测试", ""),
     ("仅双语 editor", [("editor", "Li 李甲, J.")], "Test 测试", "cn"),
     ("空白 author", [("author", "  "), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
     ("仅中文 editor", [("editor", "李甲")], "Test", "cn"),
@@ -650,6 +656,72 @@ for _label, _people, _title, _expected_uf in (
         check(f"④ {_label} reverse={_reverse}：mix 提示仅属于真实双语 author",
               bool(details(_explicit_cn, "A", needle="双语对照（mix）"))
               == (_label == "双语 author"))
+
+# ⑤ B-410 反例：历史双语的人工核对提示不豁免独立问题或退回版违规。
+_b410_original = (f"@article{{History, author={{{_MIX_AUTHOR}}}, title={{{_MIX_TITLE}}}, "
+                  "journal={Synthetic Journal}, volume={1}, number={1}, pages={1--2}, "
+                  "year={2026}, userf={manual}}")
+_b410_normalized, _ = bibnorm.normalize_bib(_b410_original)
+_b410_fields = dict(bibnorm.parse_fields(bibnorm.split_entries(_b410_normalized)[0][1]))
+from slcn import bibdb
+check('⑤ 历史双语规范化与入库字段保护仍在，不凭提示迁移',
+      _b410_fields['author'] == _MIX_AUTHOR and _b410_fields['title'] == _MIX_TITLE
+      and _b410_fields['userf'] == 'manual'
+      and bibdb.canonical_fields(_b410_fields) == _b410_fields)
+_b410_report = bibreport.analyze(_b410_original, _b410_original)
+check('⑤ 人工核对维持 INFO，不升级成强制迁移问题',
+      not details(_b410_report, 'History', bibreport.LEVEL_PROBLEM)
+      and len(details(_b410_report, 'History', bibreport.LEVEL_INFO, '人工核对所引版本及标记')) == 1)
+_b410_bad = _b410_original.replace('year={2026}', 'year={2026}, month={invalid}')
+check('⑤ 历史双语标记不掩盖月份违规，仍为 PROBLEM',
+      bool(details(bibreport.analyze(_b410_bad), 'History', bibreport.LEVEL_PROBLEM, '月份')))
+_b410_missing = _b410_original.replace('journal={Synthetic Journal}, ', '')
+check('⑤ 历史双语不降低缺必填字段报告强度',
+      bool(details(bibreport.analyze(_b410_missing), 'History', bibreport.LEVEL_PROBLEM, 'journal')))
+_b410_deleted = bibreport.analyze('', _b410_original)
+check('⑤ 历史双语条目被删仍报 PROBLEM',
+      bool(details(_b410_deleted, 'History', bibreport.LEVEL_PROBLEM, '条目被删除')))
+check('⑤ 人读报告保留版本核对，不再指导删除历史标记',
+      '人工核对所引版本及标记' in bibreport.render(_b410_report)
+      and '按英文体例不填' not in bibreport.render(_b410_report))
+
+
+# ⑥ B-410：报告不把原题混用字符叫纯英文，也不凭此新增硬错。
+for _title in ("Logic of 合成推理 and Models", "合成逻辑中的 {AI} 与 Models",
+               r"\emph{Logic}与合成逻辑"):
+    for _people in ("author={Smith, A.}", "editor={Smith, A.}", ""):
+        for _uf in (None, "cn", "jp", "manual"):
+            _raw = (f"@misc{{Original, title={{{_title}}}, year={{2026}}"
+                    + (", " + _people if _people else "")
+                    + (f", userf={{{_uf}}}" if _uf is not None else "") + "}")
+            _rep = bibreport.analyze(_raw)
+            _messages = details(_rep, "Original", needle="userf")
+            check(f"⑥ 原题 {_title} {_people} userf={_uf}：不硬报缺 cn、不称纯英文",
+                  not details(_rep, "Original", bibreport.LEVEL_PROBLEM, "userf")
+                  and all("纯英文" not in m for m in details(_rep, "Original")))
+            check(f"⑥ 原题 {_title} {_people} userf={_uf}：显式标记中性提示，无标记不猜",
+                  (len(_messages) == 1 and "语种待核" in _messages[0]
+                   and "保留显式字段" in _messages[0]
+                   and f"userf = {{{_uf}}}" in _messages[0]) if _uf else not _messages)
+            _norm, _ = bibnorm.normalize_bib(_raw)
+            _fields = dict(bibnorm.parse_fields(bibnorm.split_entries(_norm)[0][1]))
+            check(f"⑥ 原题 {_title} {_people} userf={_uf}：报告前后原题原标记不变",
+                  _fields["title"] == _title and _fields.get("userf", "") == (_uf or "")
+                  and bibnorm.normalize_bib(_norm) == (_norm, []))
+            check(f"⑥ 原题 {_title} {_people} userf={_uf}：独立月份违规仍为硬错",
+                  bool(details(bibreport.analyze(_raw[:-1] + ", month={invalid}}"),
+                               "Original", bibreport.LEVEL_PROBLEM, "月份")))
+for _people, _title, _expected in (
+    ("author={李甲}", "合成逻辑中的 {AI}", "cn"),
+    ("editor={李甲}", "Logic 合成逻辑", "cn"),
+    ("author={Smith, A.}", r"\emph{合成逻辑}与\LaTeX{}", "cn"),
+    ("author={Smith, A.}", "合成逻辑", "cn"),
+    ("author={Smith, A.}", "Logic 論理の研究", "jp"),
+):
+    _rep = bibreport.analyze(f"@misc{{Boundary, {_people}, title={{{_title}}}}}")
+    check(f"⑥ 边界 {_people} {_title}：保留必填 {_expected} 的硬错",
+          any(f"userf = {{{_expected}}}" in m for m in
+              details(_rep, "Boundary", bibreport.LEVEL_PROBLEM, "userf")))
 
 print(f"\n{'=' * 66}")
 print(f"失败 {len(FAILS)} 项" + (f"：{FAILS}" if FAILS else "（全部通过）"))

@@ -12,6 +12,10 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import copy
+
+import pytest
 from pathlib import Path
 
 import flet as ft
@@ -231,3 +235,230 @@ def test_issue_step_fixed_field_widths_fit_narrow_right_panel():
                     widths.append(float(arg.value))
     assert widths, "assembly 里应仍有固定宽的 _meta_field 用法（compile_only/merge_out）"
     assert max(widths) <= 300, f"固定宽 {max(widths)} 会在 1000 窗口下溢出右侧参数卡"
+
+
+# B-409：目录不再补写稿件。合成旧预览仅作反例输入，不读取用户材料。
+def _walk_preview(control, *, visible_only=False):
+    if control is None or isinstance(control, str):
+        return
+    if visible_only and getattr(control, "visible", True) is False:
+        return
+    yield control
+    yield from _walk_preview(getattr(control, "content", None), visible_only=visible_only)
+    for child in getattr(control, "controls", []) or []:
+        yield from _walk_preview(child, visible_only=visible_only)
+
+
+def _preview_texts(control, *, visible_only=False):
+    return [node.value for node in _walk_preview(control, visible_only=visible_only)
+            if isinstance(node, ft.Text)]
+
+
+def _source_scene(tmp_path, *, overrides=None):
+    from test_b121_toc_settings import _make_panel
+    panel, report, page = _make_panel(tmp_path)
+    page.set_field("issue_dir", str(tmp_path))
+    page._toc_panel = panel
+    page._info_payload = {"sourceFields": True, "articles": []}
+    if overrides is not None:
+        panel.values["entryOverrides"] = copy.deepcopy(overrides)
+    rows = [{"name": f"entry-{index}", "zhTitle": f"中文题名{index}",
+             "enTitle": f"English title {index}", "zhAuthors": f"署名{index}",
+             "enAuthors": f"Author {index}", "missing": [], "suggestions": {}}
+            for index in range(1, 17)]
+    rows[11].update(zhTitle="标题", missing=["zhTitle"],
+                    suggestions={"zhTitle": "旧目录建议12", "zhAuthors": "旧目录署名12",
+                                 "enTitle": "Old suggested title 12"})
+    rows[12].update(zhTitle="空", missing=["zhTitle"], suggestions={"zhTitle": "旧目录建议13"})
+    rows[13].update(zhAuthors="作者", missing=["zhAuthors"], suggestions={"zhAuthors": "旧目录署名14"})
+    rows[14].update(zhTitle="标题", missing=["zhTitle"])
+    payload = {"sourceFields": True, "templateSource": "内置模板", "metadataRows": rows,
+               "articles": [{"name": row["name"], "title": f"源稿题名{n}"}
+                            for n, row in enumerate(rows, 1)]}
+    return panel, report, page, payload
+
+
+def _assert_no_directory_editor(panel):
+    root = ft.Column(controls=[panel.info, panel.feedback, panel.editor_box])
+    controls = list(_walk_preview(root))
+    # 栏目四格仍可编辑；逐篇题名/署名输入不得混进目录参数。
+    fields = [node for node in controls if isinstance(node, ft.TextField)]
+    assert len(fields) == 3
+    assert {getattr(node, "_form_label", None) for node in fields} == {
+        "栏目名称（中文）", "栏目英文名", "主持人"}
+    buttons = [str(node.content) for node in controls
+               if isinstance(node, (ft.TextButton, ft.OutlinedButton, ft.FilledButton))]
+    assert not any(token in label for label in buttons for token in ("仅补缺项", "沿用", "建议", "补写"))
+    assert not any("旧目录建议" in str(text) or "旧目录署名" in str(text)
+                   for text in _preview_texts(root))
+
+
+@pytest.mark.parametrize("case", ["missing", "complete", "no-suggestions", "english-only", "fallback-author"])
+def test_b409_preview_never_exposes_directory_metadata_editors_or_suggestions(tmp_path, case):
+    panel, report, _, payload = _source_scene(tmp_path)
+    if case == "complete":
+        for row in payload["metadataRows"]:
+            row["missing"] = []
+    elif case == "no-suggestions":
+        for row in payload["metadataRows"]:
+            row["suggestions"] = {}
+    elif case == "english-only":
+        payload["metadataRows"] = [{"name": "entry-1", "zhTitle": "", "enTitle": "Title",
+            "zhAuthors": "署名", "enAuthors": "Author", "missing": ["zhTitle"],
+            "suggestions": {"zhTitle": "旧目录建议"}}]
+    elif case == "fallback-author":
+        payload["metadataRows"] = [{"name": "entry-1", "enAuthors": "Author",
+            "missing": ["enAuthors"], "suggestions": {"enAuthors": "Author"}}]
+    original = copy.deepcopy(payload)
+    before = panel._snapshot()
+    panel._show_preview(payload, str(report))
+    _assert_no_directory_editor(panel)
+    assert panel.payload is payload and payload == original
+    assert panel._snapshot() == before and "entryOverrides" not in panel.values
+    assert len(panel.available) == 16
+    assert panel.available[11]["title"] == "源稿题名12"
+    assert not list(tmp_path.glob("目录设置*"))
+
+
+@pytest.mark.parametrize("overrides", [
+    {"entry-12": {"zhTitle": "旧设置题名", "enAuthors": "Old Author"}},
+    {"entry-12": {"zhTitle": ""}},
+])
+def test_b409_legacy_overrides_are_preserved_without_becoming_an_editor(tmp_path, overrides):
+    panel, report, _, payload = _source_scene(tmp_path, overrides=overrides)
+    before = panel._snapshot()
+    panel._show_preview(payload, str(report))
+    _assert_no_directory_editor(panel)
+    assert panel.values["entryOverrides"] == overrides
+    assert panel._snapshot() == before
+    assert payload["metadataRows"][11]["missing"] == ["zhTitle"]
+    assert panel.available[11]["title"] == "源稿题名12"
+
+
+def test_b409_synchronous_preview_refreshes_titles_preserving_other_properties(tmp_path, monkeypatch):
+    panel, report, _, payload = _source_scene(tmp_path)
+    panel.available = [{"name": "entry-12", "title": "旧题名", "folder": "keep-folder", "extra": 7},
+                       {"name": "unmatched", "title": "keep-title", "folder": "other-folder"}]
+    before = panel._snapshot()
+    monkeypatch.setattr(panel, "sync_settings", lambda: pytest.fail("显示预览不得保存设置"))
+    panel._show_preview(payload, str(report))
+    assert panel.available == [
+        {"name": "entry-12", "title": "源稿题名12", "folder": "keep-folder", "extra": 7},
+        {"name": "unmatched", "title": "keep-title", "folder": "other-folder"}]
+    assert panel._snapshot() == before and "protectedToc" not in panel.payload
+    assert not list(tmp_path.glob("目录设置*"))
+
+
+@pytest.mark.parametrize("change", ["report", "issue", "template", "report-content", "settings-content", "draft", "panel", "preview"])
+def test_b409_async_preview_cannot_replace_context_after_change(tmp_path, monkeypatch, change):
+    from ui import toc_preview as TP
+    panel, report, page, payload = _source_scene(tmp_path)
+    settings = tmp_path / "synthetic-settings.json"
+    settings.write_text("{}", encoding="utf-8")
+    page.set_field("toc_settings", str(settings))
+    panel._show_preview(payload, str(report))
+    before = panel._snapshot()
+    newer = copy.deepcopy(payload)
+    newer["templateSource"] = "new synchronous preview"
+
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return {"ok": True, "json": {"templateSource": "stale asynchronous preview"}}
+
+        monkeypatch.setattr(TP.asyncio, "to_thread", delayed)
+        task = asyncio.create_task(panel._preview_task())
+        await started.wait()
+        if change == "report":
+            page.set_field("toc_report", str(tmp_path / "other.txt"))
+        elif change == "issue":
+            page.set_field("issue_dir", str(tmp_path / "other-issue"))
+        elif change == "template":
+            page.set_field("toc_template", "other-template")
+        elif change == "report-content":
+            report.write_text("changed report", encoding="utf-8")
+        elif change == "settings-content":
+            settings.write_text('{"changed": true}', encoding="utf-8")
+        elif change == "draft":
+            panel.values["columnName"] = "changed draft"
+        elif change == "panel":
+            page._toc_panel = object()
+        else:
+            panel._show_preview(newer, str(report))
+        expected_snapshot = panel._snapshot()
+        release.set()
+        await task
+        assert panel.payload is (newer if change == "preview" else payload)
+        assert panel._snapshot() == expected_snapshot
+        assert "stale asynchronous preview" not in _preview_texts(panel.info)
+        assert "entryOverrides" not in panel.values
+
+    asyncio.run(scenario())
+    if change != "draft":
+        assert panel._snapshot() == before
+
+
+def test_b409_old_async_preview_cannot_replace_new_or_synchronous_preview(tmp_path, monkeypatch):
+    from ui import toc_preview as TP
+    panel, report, _, payload = _source_scene(tmp_path)
+    old_payload = copy.deepcopy(payload)
+    old_payload["templateSource"] = "old preview"
+    new_payload = copy.deepcopy(payload)
+    new_payload["templateSource"] = "new preview"
+
+    async def scenario():
+        events = [asyncio.Event(), asyncio.Event()]
+        started = [asyncio.Event(), asyncio.Event()]
+        calls = []
+
+        async def delayed(*args, **kwargs):
+            index = len(calls)
+            calls.append(index)
+            started[index].set()
+            await events[index].wait()
+            return {"ok": True, "json": [old_payload, new_payload][index]}
+
+        monkeypatch.setattr(TP.asyncio, "to_thread", delayed)
+        first = asyncio.create_task(panel._preview_task())
+        await started[0].wait()
+        second = asyncio.create_task(panel._preview_task())
+        await started[1].wait()
+        events[1].set()
+        await second
+        assert panel.payload is new_payload
+        events[0].set()
+        await first
+        assert panel.payload is new_payload
+        calls.clear()
+        events[0].clear()
+        started[0].clear()
+        late = asyncio.create_task(panel._preview_task())
+        await started[0].wait()
+        panel._show_preview(payload, str(report))
+        events[0].set()
+        await late
+        assert panel.payload is payload
+        _assert_no_directory_editor(panel)
+
+    asyncio.run(scenario())
+
+
+def test_b409_preview_failure_cannot_revive_directory_metadata_actions(tmp_path, monkeypatch):
+    from ui import toc_preview as TP
+    panel, report, _, payload = _source_scene(tmp_path)
+    panel._show_preview(payload, str(report))
+    before = panel._snapshot()
+
+    async def delayed(*args, **kwargs):
+        assert "预览中" in "".join(_preview_texts(panel.info))
+        _assert_no_directory_editor(panel)
+        return {"ok": False, "error": "synthetic failure"}
+
+    monkeypatch.setattr(TP.asyncio, "to_thread", delayed)
+    asyncio.run(panel._preview_task())
+    assert panel._snapshot() == before and "entryOverrides" not in panel.values
+    assert any("预览失败：synthetic failure" in text for text in _preview_texts(panel.info))
+    _assert_no_directory_editor(panel)

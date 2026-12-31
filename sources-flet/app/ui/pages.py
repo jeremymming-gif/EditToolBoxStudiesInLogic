@@ -2358,7 +2358,7 @@ class IssuePage(BasePage):
         {"key": "infocheck", "title": "检查 tex 信息", "icon": "FACT_CHECK_OUTLINED",
          "desc": "扫描整期 tex，核对卷期年、页码与字号行距（只读）"},
         {"key": "toc", "title": "生成目录", "icon": "LIST_ALT_OUTLINED",
-         "desc": "按最新检查报告生成中英文目录 tex；默认只写 tex，不编译"},
+         "desc": "按检查报告生成中英文目录。"},
         {"key": "order", "title": "排序与改名", "icon": "SWAP_HORIZ",
          "desc": "先预览改名，确认后应用；也可生成排序决策稿"},
         {"key": "refresh", "title": "刷新页码", "icon": "REFRESH",
@@ -2888,6 +2888,32 @@ class IssuePage(BasePage):
             return
         self._run_step("infocheck")
 
+    def _on_source_saved(self) -> None:
+        """写回/恢复后丢弃旧稿对应的预览和采用入口，重读本期。"""
+        self._status['toc'] = ASM.StepStatus('idle')
+        self._info_expanded = ''
+        panel = getattr(self, '_toc_panel', None)
+        if panel is not None:
+            panel._clear_preview()
+            panel._articles_for = ''
+            panel.feedback.content = None
+        self.on_toc_report_changed()
+        self._run_infocheck_only()
+
+    def _locate_missing_source(self) -> bool:
+        pending = CK.info_filter(self._info_articles, 'required')
+        if not pending:
+            return False
+        self._info_filter = 'required'
+        self._info_expanded = pending[0]['folder']
+        if self.expanded_step(self._view_of_step('infocheck')) != 'infocheck':
+            self._toggle_section('infocheck')
+        else:
+            self._refresh_info_box()
+        self._collapse_log()
+        self.app.toast('请先补齐稿件信息。')
+        return True
+
     # ── 批 116：4 视图（呈现层，不动路由/步骤）─────────────────────────
     def _view_by_key(self, view_key: str) -> dict | None:
         for view in self.VIEWS:
@@ -3019,6 +3045,12 @@ class IssuePage(BasePage):
             # 目录主按钮随之启用（不强制用户先跑整期 01）。
             # Lead task-17(a)：回填是显式动作（apply=True）；随后按新报告重算结果区
             # 归属，避免把上一份报告的「本次生成完成」带进这份报告。
+            self._sync_info_from_card()
+            if self._info_filter == 'required' and not CK.info_filter(self._info_articles, 'required'):
+                self._info_filter = 'all'
+            if getattr(self, '_toc_candidate_active', False):
+                self._toc_panel.feedback.content = None
+                self.on_toc_report_changed()
             self._latest_report(apply=True)
             self._sync_toc_payload()
             self._rebuild_detail()
@@ -3142,8 +3174,12 @@ class IssuePage(BasePage):
             from ui import toc as TOC
             if running:
                 return "目录处理中…"
+            if TOC.source_mode(self) and CK.info_filter(self._info_articles, 'required'):
+                return '补齐稿件信息'
             if ASM._toc_text_only(self):
                 return "仅生成 tex"
+            if TOC.source_mode(self):
+                return '生成目录'
             if TOC.candidate_mode(self):
                 return "生成候选并预览"
             return "生成目录"
@@ -3162,6 +3198,8 @@ class IssuePage(BasePage):
         if key == "toc":
             if not self._toc_report_ready():
                 return True
+            if CK.info_filter(self._info_articles, 'required'):
+                return self.app.running  # 补齐稿件不依赖栏目表，生成仍须通过栏目校验。
             # B-375 共享门：启用栏目四项必填 + 设置读取失败都要真正禁用（不只是视觉）。
             blocked, _hint = ASM.toc_column_gate(self)
             if blocked:
@@ -3216,6 +3254,8 @@ class IssuePage(BasePage):
             return
         if key == "toc":
             # B-375：栏目无效/设置读错时绝不弹「重新生成目录？」确认框，也不派发。
+            if self._locate_missing_source():
+                return
             blocked, hint = ASM.toc_column_gate(self)
             if blocked:
                 self.app.toast(hint)
@@ -3228,18 +3268,6 @@ class IssuePage(BasePage):
                 return
         if key == "cleantemp":
             self._cleanup.start()
-            return
-        from ui import toc as TOC
-        if key == "toc" and TOC.candidate_mode(self):
-            self._run_step("toc")
-            return
-        if (key == "toc" and not ASM._toc_text_only(self)
-                and not getattr(self.app, "auto_confirm", False)):
-            def _go() -> None:
-                self._run_step("toc")
-            C.confirm(self.page, self.t, title="重新生成目录？",
-                      message="会覆盖 000 目录中的同名 tex/PDF 并重新编译（约 1–3 分钟），稿件不受影响。",
-                      confirm_label="重新生成", on_confirm=_go)
             return
         if key == "merge":
             out = self.field("merge_out")
@@ -3481,6 +3509,10 @@ class IssuePage(BasePage):
     def _status_text(self, key: str) -> str:
         if key == "toc" and getattr(self, "_toc_candidate_active", False):
             panel = getattr(self, "_toc_panel", None)
+            if getattr(panel, '_candidate_adopted', None):
+                return '已采用'
+            if getattr(panel, '_candidate', None):
+                return '待确认'
             candidate_status = str(getattr(panel, "_candidate_status", "") or "")
             if candidate_status:
                 return candidate_status
@@ -3977,6 +4009,11 @@ class IssuePage(BasePage):
         if not self._issue_dir():
             self.app.toast("先选择期目录")
             return
+        if key == 'toc':
+            if self._locate_missing_source():
+                return
+            if not ASM._toc_text_only(self):
+                ASM.toc_panel(self)._candidate_requested = True
         self._clear_stale_cancel()
         self._expand_log()
         ASM.run_step(self, key)

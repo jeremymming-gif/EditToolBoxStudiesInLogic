@@ -390,19 +390,19 @@ _NOT_MIX = [
     ("普通英文", "Smith, A. and Jones, B.", "Synthetic Logic", ""),
     ("普通日文", "山田太郎", "論理の研究", "jp"),
     ("仅双语作者", _MIX_CASES[0][0], "Synthetic Logic", "cn"),
-    ("仅双语题名", "Li, J.", _MIX_CASES[0][1], "cn"),
+    ("仅双语题名", "Li, J.", _MIX_CASES[0][1], ""),
     ("仅中文题名", _MIX_CASES[0][0], "合成逻辑", "cn"),
-    ("缺作者", "", _MIX_CASES[0][1], "cn"),
+    ("缺作者", "", _MIX_CASES[0][1], ""),
     ("缺题名", _MIX_CASES[0][0], "", "cn"),
     ("作者缺拼音姓", "李甲, J.", _MIX_CASES[0][1], "cn"),
     ("作者顺序错", "Li, J. 李甲", _MIX_CASES[0][1], "cn"),
-    ("作者缺中文", "Li, J.", _MIX_CASES[0][1], "cn"),
+    ("作者缺中文", "Li, J.", _MIX_CASES[0][1], ""),
     ("作者用全名", "Li 李甲, Jia", _MIX_CASES[0][1], "cn"),
     ("首字母缺句点", "Li 李甲, J", _MIX_CASES[0][1], "cn"),
     ("首字母小写", "Li 李甲, j.", _MIX_CASES[0][1], "cn"),
     ("多作者半双语", "Li 李甲, J. and Wang, Y.", _MIX_CASES[0][1], "cn"),
     ("缩略名单半双语", "Li 李甲, J. and Wang, Y. and others", _MIX_CASES[0][1], "cn"),
-    ("只有 others", "others", _MIX_CASES[0][1], "cn"),
+    ("只有 others", "others", _MIX_CASES[0][1], ""),
     ("others 在首位", "others and Li 李甲, J.", _MIX_CASES[0][1], "cn"),
     ("others 在中间", "Li 李甲, J. and others and Wang 王乙, Y.", _MIX_CASES[0][1], "cn"),
     ("others 重复", "Li 李甲, J. and others and others", _MIX_CASES[0][1], "cn"),
@@ -417,11 +417,11 @@ _NOT_MIX = [
     ("含日文假名", _MIX_CASES[0][0], "Synthetic Logic 論理の研究", "jp"),
 ]
 for _name, _au, _ti, _uf in _NOT_MIX:
-    check(f"⑧ mix 反例 {_name}：不命中，userf 沿用原规则",
+    check(f"⑧ mix 反例 {_name}：不命中严格 mix，userf 按当前语种依据",
           not bibnorm.is_mix_entry(_au, _ti) and bibnorm.detect_userf(_au, _ti) == _uf)
     _norm, _ = bibnorm.normalize_bib(f"@misc{{NoMix, author={{{_au}}}, title={{{_ti}}}}}")
     _fields = dict(bibnorm.parse_fields(bibnorm.split_entries(_norm)[0][1]))
-    check(f"⑧ mix 反例 {_name}：归一化不意外豁免 userf",
+    check(f"⑧ mix 反例 {_name}：归一化与语种依据一致",
           _fields.get("userf", "") == _uf)
 
 for _uf in ("cn", "jp", "mix", "manual"):
@@ -493,7 +493,7 @@ with tempfile.TemporaryDirectory(prefix="slcn_b405_") as _tmp:
 # ⑩ B-405：author/editor 顺序不影响 mix；缺 author 时仅以 editor 提供语种线索。
 for _label, _people, _title, _expected_uf in (
     ("双语 author", [("author", "Li 李甲, J."), ("editor", "Smith, B.")], "Test 测试", ""),
-    ("双语 editor 不替代单语 author", [("author", "Smith, B."), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
+    ("双语 editor 不替代单语 author", [("author", "Smith, B."), ("editor", "Li 李甲, J.")], "Test 测试", ""),
     ("仅双语 editor", [("editor", "Li 李甲, J.")], "Test 测试", "cn"),
     ("空白 author", [("author", "  "), ("editor", "Li 李甲, J.")], "Test 测试", "cn"),
     ("仅中文 editor", [("editor", "李甲")], "Test", "cn"),
@@ -512,6 +512,47 @@ for _label, _people, _title, _expected_uf in (
         check(f"⑩ {_label} reverse={_reverse}：姓名字段保全，重跑幂等",
               all(_fields[n] == v.strip() for n, v in _people)
               and bibnorm.normalize_bib(_normalized) == (_normalized, []))
+
+
+# ⑪ B-410：原题的中英词双向共存不是译文证据；仅合成内存入藏。
+for _label, _people, _title, _expected in (
+    ("英题含原文词", {"author": "Smith, A."}, "Logic of 合成推理 and Models", ""),
+    ("中题含外语词无作者汉字", {"author": "Smith, A."}, "合成逻辑中的 {AI} 与 Models", ""),
+    ("无作者", {}, "Logic 合成推理", ""),
+    ("英文 editor", {"editor": "Smith, A."}, "合成逻辑 {AI}", ""),
+    ("中文 editor", {"editor": "李甲"}, "Logic 合成逻辑", "cn"),
+    ("空作者中文 editor", {"author": " ", "editor": "李甲"}, "合成逻辑 {AI}", "cn"),
+    ("英文作者不借中文 editor", {"author": "Smith, A.", "editor": "李甲"}, "Logic 合成逻辑", ""),
+    ("中文作者外语词", {"author": "李甲"}, "合成逻辑中的 {AI} 与 Models", "cn"),
+    ("中文作者英词在前", {"author": "李甲"}, "Logic 合成推理 and Models", "cn"),
+    ("纯中文无作者", {}, "合成逻辑", "cn"),
+    ("TeX命令不是外语词", {"author": "Smith, A."}, r"\emph{合成逻辑}与\LaTeX{}", "cn"),
+    ("TeX参数含外语词", {"author": "Smith, A."}, r"\emph{Logic}与合成逻辑", ""),
+    ("重音拉丁字母", {"author": "Smith, A."}, "Études 合成逻辑", ""),
+    ("非拉丁字母", {"author": "Smith, A."}, "Логика 合成逻辑", "cn"),
+    ("假名优先", {"author": "Smith, A."}, "Logic 合成論理の研究", "jp"),
+):
+    for _explicit in (None, "cn", "jp", "manual"):
+        _input = {**_people, "title": _title, "year": "2026"}
+        if _explicit is not None:
+            _input["userf"] = _explicit
+        _raw = "@misc{Original," + ",".join(f"{n}={{{v}}}" for n, v in _input.items()) + "}"
+        _norm, _notes = bibnorm.normalize_bib(_raw)
+        _fields = dict(bibnorm.parse_fields(bibnorm.split_entries(_norm)[0][1]))
+        check(f"⑪ {_label} explicit={_explicit}：语种或显式字段逐案保留",
+              _fields.get("userf", "") == (_expected if _explicit is None else _explicit))
+        check(f"⑪ {_label} explicit={_explicit}：原题所有词逐字保留且重跑不改",
+              _fields["title"] == _title and bibnorm.normalize_bib(_norm) == (_norm, []))
+        with tempfile.TemporaryDirectory(prefix="slcn_b410_") as _tmp:
+            _store = bibdb.Store(os.path.join(_tmp, "synthetic-never-saved.jsonl"))
+            for _run in range(2):
+                _store.import_entry("Original", "misc", _fields,
+                                    {"kind": "imported", "note": "synthetic"}, verified=False)
+            _records = _store.records()
+            check(f"⑪ {_label} explicit={_explicit}：原词入藏保全、重复仅一条",
+                  len(_records) == 1 and _records[0]["fields"]["title"] == _title
+                  and _records[0]["fields"].get("userf", "") == _fields.get("userf", "")
+                  and not bibdb.validate_record(_records[0]))
 
 print()
 print(f"\n{'=' * 66}")

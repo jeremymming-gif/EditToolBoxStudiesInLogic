@@ -594,6 +594,16 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
                 state = "error"
             # app.last_line 由 app 的 on_line 回调更新（见 main.begin_run/_on_line）。
             artifact = EB.artifact_path(getattr(page.app, "last_line", "") or "")
+        pending = ""
+        try:
+            await CK.after_issue_step(page, key, call, code, cancelled, artifact)
+            if key == 'infocheck' and code == 0 and not cancelled:
+                card = getattr(page, '_info', None)
+                pending = CK.info_toc_counts(getattr(card, 'articles', None) or [])
+                if pending:
+                    state = 'warn'  # 检查本身成功；源稿缺项不等于卷期或页数不符。
+        except Exception as exc:  # noqa: BLE001
+            _log_line(page, f"检查结果读取失败：{type(exc).__name__}: {exc}", "warn")
         status = StepStatus(state, exit_code=code, duration_ms=duration,
                             started_at=started_at, finished_at=_now(),
                             artifact=artifact)
@@ -601,7 +611,6 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
         page._refresh_steps()
         results.append(_record(key, status))
         try:  # 后处理（信息卡/目录结果）失败不应打断运行状态收尾
-            await CK.after_issue_step(page, key, call, code, cancelled, artifact)
             # 「last」= 此后不会再有步骤真正运行：成功/告警且后面还有步骤时不算收尾，
             # 失败/取消会在本步后 break，同样按收尾处理（日志 dock 收回，参数区可见）。
             after_step(page, key, call, code, cancelled, artifact,
@@ -624,14 +633,19 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
         else:
             text = EB.result_text(call.entry, code)
             level = EB.result_level(call.entry, code)
+            if pending:
+                text, level = pending + '，请展开对应篇目核对。', 'warn'
             if key == "dirpush":
                 level = _STATE_LEVELS[state]
                 if state == "error" and code == 0:
                     # 引擎 rc=0 但 JSON ok=false（如覆盖失败）：不得显示「完成」。
                     text = '失败 · 引擎报告本次没有生成（见日志）'
-            if key == "toc" and getattr(page, "_toc_candidate_active", False):
-                text = toc_panel(page)._candidate_status
-                level, artifact = "warn", ""
+            candidate = key == "toc" and getattr(page, "_toc_candidate_active", False)
+            if candidate:
+                panel = toc_panel(page)
+                text = panel._candidate_status
+                level = 'ok' if panel._candidate_adopted else 'warn' if panel._candidate else 'error'
+                artifact = ''
             _result_show(page, text, level, artifact)
             if artifact:
                 page.app.store.set_recent("issue_dir", page.field("issue_dir"))
@@ -693,6 +707,9 @@ def after_step(page, key: str, call: EB.EngineCall, code: int, cancelled: bool,
         if box is not None:
             box.controls = [toc_panel(page).candidate_view(actions=False)]
             page._safe_update(box)
+        if (not cancelled and getattr(page, 'selected', '') in ('infocheck', 'toc')
+                and page.expanded_step(page._view_of_step('toc')) != 'toc'):
+            page._toggle_section('toc')
         return
     if key == "cleantemp":
         # T3：整期串行里显式勾选清理时，同一份 JSON 也落成正式结果（绑 root+

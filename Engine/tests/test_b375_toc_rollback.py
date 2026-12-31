@@ -552,6 +552,84 @@ def case_candidate_transactions(root: Path) -> None:
                    for n in before if n not in names)))
         rejects("已采用 token " + kind, lambda: tc.adopt(report, settings, result["candidateId"]))
 
+    # B409: preview may change only candidate PDF ctime (e.g. macOS metadata).
+    # Patch after prepare so the signed, original manifest stays untouched.
+    file_fingerprint = tc._file
+    for mutation in ("ctime", "content", "inode", "mtime", "mode"):
+        report, settings, toc = fixture("preview-pdf-" + mutation)
+        before = snapshot(toc)
+        result = tc.prepare(report, settings, build)
+        folder = Path(result["candidateDir"])
+        manifest_path = folder / ".candidate.json"
+        manifest_bytes = manifest_path.read_bytes()
+        pdfs = {folder / n: file_fingerprint(folder / n) for n in names[2:]}
+        if mutation == "content":
+            for path in pdfs:
+                st = path.stat()
+                data = path.read_bytes()
+                path.write_bytes(b"X" + data[1:])  # Same size; restore original mtime.
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        def preview_fingerprint(path):
+            fingerprint = file_fingerprint(path)
+            if path in pdfs:
+                fingerprint = dict(fingerprint)
+                fingerprint["ctime"] = pdfs[path]["ctime"] + 1
+                if mutation in ("inode", "mtime"):
+                    fingerprint[mutation] = pdfs[path][mutation] + 1
+                elif mutation == "mode":
+                    fingerprint["mode"] = pdfs[path]["mode"] ^ 0o200
+            return fingerprint
+
+        with patch.object(tc, "_file", side_effect=preview_fingerprint):
+            check("B409 PDF 指纹仅预期字段变化 " + mutation, all(
+                {key for key in original if preview_fingerprint(path)[key] != original[key]}
+                == {"ctime"} | ({"sha256"} if mutation == "content" else
+                               {mutation} if mutation != "ctime" else set())
+                for path, original in pdfs.items()))
+            if mutation == "ctime":
+                try:
+                    adopted = tc.adopt(report, settings, result["candidateId"])
+                except (ValueError, OSError) as exc:
+                    check("B409 双语 PDF 仅 ctime 变化允许采用", False, str(exc))
+                else:
+                    backup = Path(adopted["backupDir"])
+                    check("B409 双语 PDF 仅 ctime 变化四件采用及完整备份",
+                          adopted["adopted"] and Path(adopted["tocDir"]) == toc.resolve()
+                          and backup.is_absolute() and backup.is_dir()
+                          and ".toolbox-tmp" not in backup.parts
+                          and all((toc / n).read_bytes() == (folder / n).read_bytes()
+                                  for n in names)
+                          and all(sha256(backup / n) == before[n] for n in names)
+                          and all(snapshot(toc)[n] == before[n] for n in before if n not in names)
+                          and not (toc / "unrelated.log").exists())
+            else:
+                rejects("B409 PDF ctime 伴随变化 " + mutation,
+                        lambda: tc.adopt(report, settings, result["candidateId"]))
+                check("B409 PDF 变化拒绝不备份不落位 " + mutation,
+                      snapshot(toc) == before and not (report.parent / ".toolbox-backups").exists())
+        check("B409 初始清单保持原样 " + mutation, manifest_path.read_bytes() == manifest_bytes)
+
+    for subject in ("report", "settings", *names, *("candidate-" + n for n in names[:2])):
+        report, settings, toc = fixture("ctime-strict-" + subject.replace(" ", "_"))
+        result = tc.prepare(report, settings, build)
+        path = (report if subject == "report" else settings if subject == "settings" else
+                Path(result["candidateDir"]) / subject[len("candidate-"):]
+                if subject.startswith("candidate-") else toc / subject).resolve()
+        before = snapshot(toc)
+
+        def changed_ctime(target):
+            fingerprint = file_fingerprint(target)
+            if target == path:
+                fingerprint = {**fingerprint, "ctime": fingerprint["ctime"] + 1}
+            return fingerprint
+
+        with patch.object(tc, "_file", side_effect=changed_ctime):
+            rejects("B409 非候选 PDF 的 ctime 仍严格 " + subject,
+                    lambda: tc.adopt(report, settings, result["candidateId"]))
+        check("B409 ctime 拒绝不备份不落位 " + subject,
+              snapshot(toc) == before and not (report.parent / ".toolbox-backups").exists())
+
     # Detect mutations during build even when callers do not pass expected.
     for subject in ("report", "settings", *names):
         report, settings, toc = fixture("during-" + subject.replace(" ", "_"))

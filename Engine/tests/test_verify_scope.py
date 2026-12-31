@@ -306,7 +306,8 @@ for _p, _txt in ((_tex_path, TEX), (_nocite_path, TEX_NOCITE), (_bib_path, BIB))
 _ENV = {k: v for k, v in os.environ.items() if not k.startswith("SLCN_")}
 _ENV["PYTHONPATH"] = os.pathsep.join([_ENGINE, os.path.join(_ENGINE, "vendor")])
 _ENV["PYTHONIOENCODING"] = "utf-8"
-_ENV["SLCN_MANUSCRIPTS"] = os.path.join(TMP, "empty-manuscripts")
+_ENV["SLCN_MANUSCRIPTS"] = os.environ.get("SLCN_MANUSCRIPTS", os.path.join(TMP, "empty-manuscripts"))
+_ENV["SLCN_NOTES"] = os.environ.get("SLCN_NOTES", os.path.join(TMP, "empty-notes"))
 
 
 def _run(out_root, extra, source=_tex_path):
@@ -607,9 +608,10 @@ else:
     finally:
         m4.close()
 
-# ══ (g) mix：规则、语种、预算与实际逐条请求同源（纯 mock）══════════════════
-print("\n── (g) mix：旧 API/预算上下文与披露边界 ──")
+# ══ (g) 著录语种：规则、预算与实际逐条请求同源（纯 mock）══════════════════
+print("\n── (g) 著录语种：旧 API/预算上下文与披露边界 ──")
 from slcn import convert_bib, coop, taskcard  # noqa: E402
+from slcn.mix_rules import BIB_LANGUAGE_RULE, BODY_TITLE_RULE  # noqa: E402
 from slcn.build import BuildResult  # noqa: E402
 from convert import build_arg_parser  # noqa: E402
 
@@ -651,7 +653,7 @@ def _mix_run(*extra, lang="en", thinking=None, retry=False):
 
     with (patch.dict(os.environ, {k: v for k, v in _ENV.items()
                                   if not k.startswith("SLCN_")}
-                     | {"SLCN_MANUSCRIPTS": _ENV["SLCN_MANUSCRIPTS"]}, clear=True),
+                     | {key: _ENV[key] for key in ("SLCN_MANUSCRIPTS", "SLCN_NOTES")}, clear=True),
           patch.object(llm, "config_from_env", return_value=llm.LLMConfig("mock", "", "mock")),
           patch.object(llm, "request_params_from_env", return_value=(None, 256, thinking)),
           patch.object(llm, "complete", side_effect=complete),
@@ -672,8 +674,19 @@ _prompts = [p for s, p, kw in _sent]
 check("(g) 两条委派保持，只发送逐条提示，不扩大范围",
       len(_sent) == 2 and "### `Outside`" not in _md
       and all("Outside" not in p for p in _prompts))
-check("(g) 共享规则含 article/book 示例，任务书与 API 规范相同",
-      refmark.MIX_RULE in _md and all(refmark.MIX_RULE in s for s in _systems))
+check("(g) 按所引版本语种著录，任务书与 API 共享规则相同",
+      BIB_LANGUAGE_RULE in _md and all(BIB_LANGUAGE_RULE in s for s in _systems))
+check("(g) 英文稿出现中文姓名/题名也不引导新增 mix，不要求改正文",
+      all(old not in text for text in [_md, *_systems] for old in (
+          "mix 资格", "非 mix", "双语对照混合参考文献", "即使正文只提到一项"))
+      and all(BODY_TITLE_RULE not in text for text in [_md, *_systems])
+      and all("已有双语条目保留原值" not in text
+              and "混排条目保留原值，交编辑核对" not in text for text in [_md, *_systems]))
+check("(g) 旧 Chat/API 原题外语词照录，仅核实后加对照才建议修正，缺证待核",
+      all(all(marker in text for marker in (
+          "原题中的外语词、字母和缩写照录", "不因中英文共存就拆删或改判语种",
+          "仅在核实为后加的对照文字时", "提出修正建议，交编辑审阅",
+          "版本或语种不明时保留已有信息并标待核")) for text in [_md, *_systems]))
 check("(g) 任务书与逐条 API 稿件语种相同",
       "稿件语种：英文（en）" in _md
       and all("稿件语种：英文（en）" in p for p in _prompts))
@@ -684,13 +697,13 @@ check("(g) 原始正文与范围外正文内容未外发，产物 Bib 未改",
       and "LOCAL-ONLY-BODY" not in _md
       and _mix_bibpath.read_text(encoding="utf-8") == _mix_bib)
 _blocked, _blocked_sent, _blocked_est, _blocked_md = _mix_run("--ai-budget-tokens", "1")
-check("(g) 预算超限仍退出 2、零请求，预算含 mix 上下文",
+check("(g) 预算超限仍退出 2、零请求，预算含著录语种上下文",
       _blocked == 2 and not _blocked_sent
       and _blocked_est.call_args.args[1] == _prompts)
 _zh_ret, _zh_sent, _, _zh_md = _mix_run(lang="zh")
 check("(g) 中文稿语种与任务身份一起改变，共用规则完整保留",
       all("稿件语种：中文（zh）" in p for s, p, kw in _zh_sent)
-      and refmark.manuscript_context("zh") in _zh_md and refmark.MIX_RULE in _zh_md
+      and refmark.manuscript_context("zh") in _zh_md and BIB_LANGUAGE_RULE in _zh_md
       and taskcard.extract_task_id(_zh_md) != taskcard.extract_task_id(_md))
 _retry_ret, _retry_sent, _, _retry_md = _mix_run(thinking={"type": "disabled"}, retry=True)
 check("(g) thinking 拒收只重试该条，重试 prompt 不变且后续不再发送 thinking",

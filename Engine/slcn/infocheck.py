@@ -27,6 +27,7 @@ r"""「检查tex信息」的引擎实现（第 94 条：从 mac 的 Swift 侧搬
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -70,6 +71,10 @@ class ArticleInfo:
     actualPDFPages: int | None = None
     hasTeX: bool = False
     hasPDF: bool = False
+    fourthAuthorEnglish: str | None = None
+    fourthAuthorChinese: str | None = None
+    fifthAuthorEnglish: str | None = None
+    fifthAuthorChinese: str | None = None
 
     @property
     def page_mismatch(self) -> bool:
@@ -87,6 +92,15 @@ class InfoReport:
     generatedAt: str = ""
     issueFolder: str = ""
     articles: list[ArticleInfo] = field(default_factory=list)
+    # 仅用于预览、日志和人读摘要；不改变历史 txt 和 JSON 数据快照。
+    directory: list[dict] = field(default_factory=list)
+    snapshot: str = ''
+
+    @property
+    def directory_notes(self) -> list[str]:
+        from .tocmetadata import LABELS
+        return [f"第 {i} 篇：" + '、'.join(LABELS[k] for k in row['tocMissing'])
+                for i, row in enumerate(self.directory, 1) if row['tocMissing']]
 
     @property
     def inconsistencies(self) -> list[str]:
@@ -283,22 +297,33 @@ def _summary_dict(articles: list[ArticleInfo], inconsistencies: list[str]) -> di
     }
 
 
-def _summary_md(articles: list[ArticleInfo], inconsistencies: list[str]) -> str:
+def _summary_md(articles: list[ArticleInfo], inconsistencies: list[str],
+                report: InfoReport | None = None) -> str:
     """人读摘要文件：标题 + 摘要头（明细逐篇给字段/页数，问题项进 top5）。"""
     details: list[str] = []
-    for a in articles:
-        title = a.chineseTitle or a.englishTitle or "（无标题）"
+    from . import issuesource
+    notes = report.directory_notes if report else []
+    numeric = issuesource.required(report) if report else []
+    for i, a in enumerate(articles):
+        title = report.directory[i]['displayTitle'] if report else a.chineseTitle or a.englishTitle
         flag = "　⚠ 页数不符" if a.page_mismatch else ""
+        if numeric and numeric[i]:
+            flag += '　待核对：' + '、'.join(numeric[i])
         actual = a.actualPDFPages if a.actualPDFPages is not None else "—"
-        details.append(f"`{a.folderName}`：{title}"
+        details.append(f"`{a.folderName}`：{title or '（无标题）'}"
                        f"（声明 {a.pages or '—'} 页 / PDF {actual} 页）{flag}")
+    conclusion = _conclusion(articles, inconsistencies)
+    if notes:
+        conclusion = f"卷期年及页数不一致 {len(inconsistencies)} 项；{len(notes)} 篇源稿有目录信息待补"
+    if any(numeric):
+        conclusion = (conclusion if notes or inconsistencies else '检查完成') + f'；{sum(map(bool, numeric))} 篇卷期年或页码待核对'
     header = _rh.render(
-        conclusion=_conclusion(articles, inconsistencies),
+        conclusion=conclusion,
         counts=(("篇数", len(articles)),
                 ("有 tex", sum(1 for a in articles if a.hasTeX)),
                 ("有 pdf", sum(1 for a in articles if a.hasPDF)),
                 ("不一致", len(inconsistencies))),
-        top=inconsistencies,
+        top=inconsistencies + notes,
         details=details,
     )
     return "# 信息检查摘要\n\n" + header
@@ -325,8 +350,10 @@ def process_folders(path: str, out_dir: str | None = None,
     免得"看一眼表格"就往稿件目录里落两个文件。
     """
     out_dir = out_dir or path
+    from . import latex, tocmetadata
     output: list[str] = []
     articles: list[ArticleInfo] = []
+    directory = []
 
     for folder in _pm.numbered_entries(path):
         folder_path = os.path.join(path, folder)
@@ -339,7 +366,10 @@ def process_folders(path: str, out_dir: str | None = None,
         name = _pm.article_name(folder)
 
         output.append(f"{name}\n")
+        block_start = len(output)
         art = ArticleInfo(folder=folder, folderName=name)
+        source_sha = ''
+        macros = {}
 
         # ---------- 读 .tex ----------
         # 与 `compileall` 同一口径：先精确、再宽松兜底（`MingXu.tex` 少了别人的下划线、
@@ -349,27 +379,45 @@ def process_folders(path: str, out_dir: str | None = None,
         tex_file = _pm.find_tex(folder_path, name)
         if tex_file:
             art.hasTeX = True
-            with open(tex_file, encoding="utf-8", errors="replace") as fh:
-                content = fh.read()
+            with open(tex_file, 'rb') as fh:
+                raw_source = fh.read()
+            source_sha = hashlib.sha256(raw_source).hexdigest()
+            content = raw_source.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+            # 正文中的示例命令和模板注释不能覆盖导言区元数据。
+            boundary = next((m for m in re.finditer(r'\\begin\s*\{document\}', content)
+                             if latex._comment_pos_on_line(content, m.start()) is None), None)
+            if boundary:
+                content = content[:boundary.start()]
             lines = content.splitlines()
+            macros = tocmetadata.source_macros(content)
+            events = tocmetadata.source_fields(macros)
 
-            vol = get_line_num(lines, "输入卷号")
+            def number(keyword, *names):
+                # 旧版对整行拼数字会把 -1 或 1x 判成 1，甚至混入行尾注释。
+                # 现用和历史模板优先读取实际宏，其他旧稿仍按提示定位。
+                for name in names:
+                    if name in macros:
+                        value = macros[name][0]
+                        return value if re.fullmatch(r'[0-9]{1,8}', value) else ''
+                return get_line_num(lines, keyword)
+
+            vol = number("输入卷号", "myvolnumber")
             if vol:
                 output.append(f"卷号：{vol}  ")
                 art.volume = vol
-            issue = get_line_num(lines, "输入当年期号")
+            issue = number("输入当年期号", "myissnumber")
             if issue:
                 output.append(f"期号：{issue}  ")
                 art.issue = issue
-            year = get_line_num(lines, "输入出版年份")
+            year = number("输入出版年份", "mypubyear", "myyearnumber")
             if year:
                 output.append(f"年份：{year}\n")
                 art.year = year
-            start = get_line_num(lines, "输入起始页码")
+            start = number("输入起始页码", "myfirstpage", "mystartpage")
             if start:
                 output.append(f"起始页码：{start}  ")
                 art.startPage = start
-            end = get_line_num(lines, "输入终止页码")
+            end = number("输入终止页码", "mylastpage", "myendpage")
             if end:
                 output.append(f"终止页码：{end}  ")
                 art.endPage = end
@@ -379,6 +427,16 @@ def process_folders(path: str, out_dir: str | None = None,
                 art.pages = pages
 
             for i, line in enumerate(lines):
+                if i in events:
+                    for label, attr, value in events[i]:
+                        output.append(f"{label}: {value}\n")
+                        setattr(art, attr, value)
+                    continue
+                # 模板宏（含注释掉的可选作者）不再按注释或汉字重新猜语种。
+                if re.search(r'\\(?:newcommand|renewcommand|providecommand)\*?\s*'
+                             r'(?:\{\s*)?\\my(?:title|(?:first|second|third|fourth|fifth)author)'
+                             r'(?:EN|CN)?\b', line):
+                    continue
                 if _TITLE_KEYWORDS_ZH in line or _TITLE_KEYWORDS_ZH_ALT in line:
                     title = extract_title(collect_braced_lines(lines, i))
                     if title is None:
@@ -466,11 +524,15 @@ def process_folders(path: str, out_dir: str | None = None,
             except Exception as e:  # noqa: BLE001
                 log(f"⚠️ 无法打开 {name}.pdf，跳过页数检查（{type(e).__name__}）。")
 
+        directory.append(dict(tocmetadata.check_fields(art, output[block_start:]),
+                              metadataWarnings=tocmetadata.metadata_warnings(macros) if art.hasTeX else [],
+                              sourceSha256=source_sha))
         output.append("\n")
         articles.append(art)
 
     stamp = stamp or _dt.datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
-    report = InfoReport(generatedAt=stamp, issueFolder=path, articles=articles)
+    report = InfoReport(generatedAt=stamp, issueFolder=path, articles=articles, directory=directory,
+                        snapshot=''.join(output))
     if not write:
         return report
 
@@ -495,6 +557,6 @@ def process_folders(path: str, out_dir: str | None = None,
 
     # B-285a：另写一份人读摘要（四类报告同一套读法；旧 .txt / .json 旧字段不动）
     with open(base + "_摘要.md", "w", encoding="utf-8", newline="") as fh:
-        fh.write(_summary_md(articles, inconsistencies))
+        fh.write(_summary_md(articles, inconsistencies, report))
 
     return report
