@@ -474,7 +474,7 @@ jobs:
 
           **已知限制**
 
-          - 应用壳与引擎 sidecar 均为 onedir（避免每次启动重新解压与签名校验）；包体大小以附件为准。
+          - macOS 的应用壳与引擎 sidecar 均为 onedir。Windows 的应用壳为单文件，须与同目录的 SLCNEngine 文件夹一起保留。
           - 系统拖放不可用（Flet/Flutter 不支持），请用「浏览…」选择文件。
           - Linux 不在发布范围；「打开诊断目录」的 WinError 5 边界本轮未覆盖。
           - TeX/LibreOffice 为条件依赖，未安装时相应功能降级并给出可读错误。
