@@ -67,7 +67,10 @@ def _section_body_controls(self, key: str) -> list:
             body.append(C.inline_note(reason, t, "warn"))
     if key == "merge":
         body.append(self._prep_card())
-    body.append(self._result_zone(key, banner=False))
+    if key == "dirpush":
+        body.insert(0, self._result_zone(key, banner=False))
+    else:
+        body.append(self._result_zone(key, banner=False))
     return body
 
 
@@ -176,7 +179,7 @@ def _result_zone(self, key: str, *, banner: bool = True) -> ft.Control:
     elif key == "cleantemp":
         parts.append(self._cleanup.result())
     elif key == "dirpush":
-        parts.append(self._dirpush_result())
+        parts.append(DIRPUSH.result_box(self))
     return ft.Column(spacing=t.sp("2"), controls=parts)
 
 
@@ -436,9 +439,16 @@ def _dirpush_result(self) -> ft.Control:
     artifact = str(getattr(status, "artifact", "") or "")
     state = self._state_of("dirpush")
     payload = getattr(self, "_dirpush_payload", None)
+    if state in ("running", "cancelled", "skipped"):
+        text = {"running": "正在生成推送文案…", "cancelled": "已取消：未确认本次推送产物。",
+                "skipped": "本次推送已跳过。"}[state]
+        return C.text(text, t, "small", t.palette.text_muted)
+    if state == "error":
+        artifact = ""
+        if payload:
+            payload = dict(payload, ok=False, outputs=[])
     if not artifact and state != "error" and not payload:
-        return self._empty_result("还没有推送记录",
-                                  "在上方选好输出根与范围，点右上「生成摘要」。")
+        return ft.Container()
     rows = [C.section_label("推送结果", t), C.hairline(t)]
     if artifact:
         rows.append(C.text(os.path.basename(artifact), t, "small", t.palette.text))
@@ -446,15 +456,12 @@ def _dirpush_result(self) -> ft.Control:
         # BUG-07：结果卡只渲染本次引擎 JSON；ok=false 明确说没生成，绝不显示成功卡。
         if not payload.get("ok", False):
             rows.append(C.inline_note("推送失败：引擎报告本次没有生成。", t, "error"))
-        else:
-            rows.append(C.inline_note("推送摘要已生成。", t, "ok"))
-        rows += [C.text(line, t, "caption", t.palette.text_muted)
-                 for line in DIRPUSH.summary_lines(payload)]
-    if state == "cancelled":
-        rows.append(C.inline_note('已取消：没有生成本次推送产物。', t, "warn"))
+        rows += DIRPUSH.result_rows(self, payload)
     if state == "error":
         # 失败通常没有产物；先渲染原因，不能因为 artifact 为空退回空态（B P2-1）。
         tail = self._tail_lines("dirpush", 3)
+        if not tail and getattr(status, "error", ""):
+            tail = [status.error]
         rows.append(C.inline_note('推送失败：原因见下面末 3 行（可展开日志看全文）。',
                                   t, "error"))
         rows += [C.text(line, t, "mono", t.palette.error, max_lines=1,

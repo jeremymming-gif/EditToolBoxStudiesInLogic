@@ -76,6 +76,7 @@ def _clone_par(xml: str, text: str) -> etree._Element:
 #: 无法继承表样式底边框；中文原型没有 bottom，删除是空操作。
 _BORDER_SPECS = {
     "host": {0: {"bottom": "nil", "right": "single"}},
+    "book_heading_0": {"top": "single", "left": "single", "bottom": "nil", "right": "single"},
     "col_0": {"top": "nil", "bottom": "nil", "right": "nil"},
     "col_1": {"top": "nil", "bottom": "nil", "left": "nil", "right": "single"},
     "col_last_0": {"top": "nil", "right": "nil", "bottom": None},
@@ -87,6 +88,8 @@ def _apply_cell_border(tc: etree._Element, ci: int, tag: str) -> None:
     """按 `tag` 给目录单元格加/合并 `w:tcBorders`（只用于专栏区域）。"""
     if not tag:
         return
+    book = tag in ("book_heading", "book", "book_last")
+    tag = {"book": "col", "book_last": "col_last"}.get(tag, tag)
     if tag == "host":
         spec = _BORDER_SPECS["host"].get(ci) or _BORDER_SPECS["host"].get(0, {})
     else:
@@ -130,6 +133,12 @@ def _apply_cell_border(tc: etree._Element, ci: int, tag: str) -> None:
             el.set(q("sz"), "4")
             el.set(q("space"), "0")
             el.set(q("color"), "auto")
+    if book:
+        # 原型可能已有底边和右边；合并新边框后仍须按 OOXML 顺序排列。
+        for side in _side_order:
+            edge = borders.find(q(side))
+            if edge is not None:
+                borders.append(edge)
 
 
 def _display_width(s: str) -> int:
@@ -187,6 +196,45 @@ def _build_table(mode_table: dict, rows: list,
                 for v in (values or [""]):
                     tc.append(_clone_par(tmpl, v))
             tr.append(tc)
+        if tag == "book_heading":
+            # Reuse the current mode's heading prototype, merging across both
+            # title/author columns. No host cell or host label is carried over.
+            cells = tr.findall(q("tc"))
+            tc = cells[0]
+            tcpr = tc.find(q("tcPr"))
+            grid = tbl.findall(q("tblGrid") + "/" + q("gridCol"))
+            span = tcpr.find(q("gridSpan"))
+            if span is None:
+                span = etree.Element(q("gridSpan"))
+                width = tcpr.find(q("tcW"))
+                tcpr.insert(list(tcpr).index(width) + 1 if width is not None else 0, span)
+            span.set(q("val"), str(len(grid) or len(cells)))
+            width = tcpr.find(q("tcW"))
+            if grid and width is not None:
+                width.set(q("w"), str(sum(int(col.get(q("w"))) for col in grid)))
+            for cell in cells[1:]:
+                tr.remove(cell)
+            for par in tc.findall(q("p")):
+                props = par.find(q("pPr"))
+                if props is None:
+                    props = etree.Element(q("pPr"))
+                    par.insert(0, props)
+                for name in ("keepNext", "keepLines"):
+                    el = props.find(q(name))
+                    if el is None:
+                        el = etree.Element(q(name))
+                        previous = props.find(q("keepNext")) if name == "keepLines" else props.find(q("pStyle"))
+                        props.insert(list(props).index(previous) + 1 if previous is not None else 0, el)
+                    el.set(q("val"), "1")
+        if tag in {"book_heading", "book", "book_last"}:
+            # A heading must stay with a complete first member row, while
+            # subsequent members remain free to paginate independently.
+            props = tr.find(q("trPr"))
+            if props is None:
+                props = etree.Element(q("trPr"))
+                tr.insert(0, props)
+            if props.find(q("cantSplit")) is None:
+                props.insert(0, etree.Element(q("cantSplit")))
         tbl.append(tr)
     return tbl
 
@@ -211,19 +259,53 @@ def _column_tags(entries: list, *, enabled: bool) -> list[str]:
             for i in range(len(entries))]
 
 
+def _toc_entry_rows(issue: "_collect.IssueData", mode_name: str, *, english: bool,
+                    annual: bool) -> list:
+    """Keep source order; insert one independent book heading per language/issue."""
+    entries = issue.en_entries if english else issue.zh_entries
+    tags = _column_tags(entries, enabled=not annual)
+    books = [entry.is_book_symposium for entry in entries]
+    rows = []
+    headed = False
+    for i, (entry, tag) in enumerate(zip(entries, tags)):
+        if books[i]:
+            if not headed:
+                if mode_name == "annual_bi":
+                    prototype = "en_section" if english else "zh_section"
+                elif english:
+                    prototype = "en_column"
+                else:
+                    prototype = "host_merged" if mode_name == "zh" else "host2"
+                rows.append((prototype, [["Book Symposium" if english else "书评专栏"]], "book_heading"))
+                headed = True
+            tag = "book" if i + 1 < len(books) and books[i + 1] else "book_last"
+        elif tag == "col" and i + 1 < len(books) and books[i + 1]:
+            tag = "col_last"
+        if english:
+            title = [" ".join(entry.title_lines)]
+        elif mode_name == "bi":
+            title = list(entry.title_lines)
+        else:
+            title = ["".join(entry.title_lines)] if entry.title_lines else [""]
+        rows.append(("en_entry" if english else "zh_entry",
+                     [title, [(", " if english else "，").join(entry.authors)]], tag))
+    return rows
+
+
 def _issue_table_rows(issue: "_collect.IssueData", mode_name: str, *, annual: bool
                       ) -> list[tuple[str, list[list[str]]]]:
     bi = mode_name in ("bi", "annual_bi")
     rows: list[tuple[str, list[list[str]]]] = []
     if bi:
+        # 年度双语原型没有普通栏目行。有书评专栏时，两种分区必须同时可辨；
+        # 此时借用本语种的跨列标题行，不改变没有书评专栏的既有年度版式。
+        mixed_annual = annual and any(e.is_book_symposium for e in issue.zh_entries + issue.en_entries)
         rows.append(("en_section", [["英文目录"]]))
         en_col = issue.en_column
         if en_col is not None and en_col.name:
             label = en_col.label or "Column"
-            rows.append(("en_column", [[f"{label}: {en_col.name}"]]))
-        en_tags = _column_tags(issue.en_entries, enabled=not annual)
-        for e, tag in zip(issue.en_entries, en_tags):
-            rows.append(("en_entry", [[" ".join(e.title_lines)], [", ".join(e.authors)]], tag))
+            rows.append(("en_section" if mixed_annual else "en_column", [[f"{label}: {en_col.name}"]]))
+        rows.extend(_toc_entry_rows(issue, mode_name, english=True, annual=annual))
         rows.append(("zh_section", [["中文目录"]]))
         if issue.column is not None:
             if _has_row(issue, mode_name, "host2"):
@@ -231,10 +313,10 @@ def _issue_table_rows(issue: "_collect.IssueData", mode_name: str, *, annual: bo
                                        [f"主持人：{issue.column.host}" if issue.column.host else ""]]))
             elif _has_row(issue, mode_name, "host_merged"):
                 rows.append(("host_merged", [[_zh_host_text(issue)]]))
-        zh_tags = _column_tags(issue.zh_entries, enabled=not annual)
-        for e, tag in zip(issue.zh_entries, zh_tags):
-            title = list(e.title_lines) if not annual else (["".join(e.title_lines)] if e.title_lines else [""])
-            rows.append(("zh_entry", [title, ["，".join(e.authors)]], tag))
+            elif mixed_annual:
+                host = f"　主持人：{issue.column.host}" if issue.column.host else ""
+                rows.append(("zh_section", [[f"{issue.column.label}：{issue.column.name}{host}"]]))
+        rows.extend(_toc_entry_rows(issue, mode_name, english=False, annual=annual))
     else:
         if issue.column is not None:
             host_tag = "" if annual else "host"
@@ -243,14 +325,7 @@ def _issue_table_rows(issue: "_collect.IssueData", mode_name: str, *, annual: bo
             else:
                 rows.append(("host2", [[f"{issue.column.label}：{issue.column.name}"],
                                        [f"主持人：{issue.column.host}" if issue.column.host else ""]]))
-        col_positions = [] if annual else [i for i, e in enumerate(issue.zh_entries) if e.is_column]
-        last_col = col_positions[-1] if col_positions else None
-        for i, e in enumerate(issue.zh_entries):
-            title = ["".join(e.title_lines)] if e.title_lines else [""]
-            tag = ""
-            if last_col is not None and i in col_positions:
-                tag = "col_last" if i == last_col else "col"
-            rows.append(("zh_entry", [title, ["，".join(e.authors)]], tag))
+        rows.extend(_toc_entry_rows(issue, mode_name, english=False, annual=annual))
     return rows
 
 

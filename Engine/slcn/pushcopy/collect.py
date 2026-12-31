@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass, field
 
 from .. import infocheck as _ic
+from .. import issuefields
 from .. import paths as _paths
 from .. import pdfmerge as _pm
 from .. import rules as _rules
@@ -67,6 +68,7 @@ class TocEntry:
     title_lines: list[str] = field(default_factory=list)
     authors: list[str] = field(default_factory=list)
     is_column: bool = False
+    is_book_symposium: bool = False  # 正式目录中的独立分区，与稿件类型无关
 
 
 @dataclass
@@ -92,6 +94,11 @@ class Article:
     source: str = ""
     #: 稿件主标题 `\mytitle`（与 `title_lines` 的展示用中文译名分开；语言判定只看这里）
     main_title_lines: list[str] = field(default_factory=list)
+    is_book_review: bool = False
+
+    @property
+    def has_cn_abstract(self) -> bool:
+        return self.abstract_is_cn and bool(self.abstract.strip())
 
 
 @dataclass
@@ -119,8 +126,23 @@ class IssueData:
     def abstracts_ok(self) -> int:
         # 契约 §十五：只计**中文来源**的可用摘要；英文回落（abstract_is_cn=False）
         # 不计入 abstracts_ok（否则中文推送的“摘要取到率”虚高）。
-        return sum(1 for a in self.articles
-                   if a.abstract.strip() and a.abstract_is_cn)
+        return sum(a.has_cn_abstract for a in self.articles)
+
+    @property
+    def book_reviews(self) -> int:
+        return sum(a.is_book_review for a in self.articles)
+
+    @property
+    def review_abstracts(self) -> int:
+        return sum(a.is_book_review and a.has_cn_abstract for a in self.articles)
+
+    @property
+    def abstracts_required(self) -> int:
+        return len(self.articles) - self.book_reviews
+
+    @property
+    def abstracts_missing(self) -> int:
+        return sum(not a.is_book_review and not a.has_cn_abstract for a in self.articles)
 
 
 # ── 通用 LaTeX 小工具（判据单点；渲染层不重复实现）────────────────────────
@@ -373,6 +395,12 @@ def _header_lines(info: dict) -> list[str]:
 # ── 目录 tex 解析 ───────────────────────────────────────────────────────
 
 
+# 只认独立的跨列标题行，不能把同名文章、注释、主持人或普通栏目识别为分区。
+_BOOK_ROW = re.compile(
+    r'(?m)^[ \t]*\\multicolumn\{[23]\}\{@\{\}l@\{\}\}'
+    r'\{\\large\s*\\bfseries\s+(?:书评专栏|Book Symposium)\}\\\\(?:\[[^\]\n]*\])?[ \t]*$')
+
+
 def _tabularx_body(text: str) -> str:
     text = _strip_comments(text)
     m = re.search(r"\\begin\{tabularx\}", text)
@@ -382,7 +410,16 @@ def _tabularx_body(text: str) -> str:
     end = text.find("\\end{tabularx}", m.end())
     if start < 0 or end < 0:
         return ""
-    return _strip_comments(text[start + 1:end])
+    body = text[start + 1:end]
+    # 旧版非单页目录把书评放在紧邻的第二张表中，不泛读后面其他表格。
+    tail = text[end + len(r"\end{tabularx}"):]
+    second = re.match(r'\s*(?:\\par\s*\\noindent\s*)?\\begin\{tabularx\}[^\n]*\n\s*', tail)
+    if second and _BOOK_ROW.match(tail[second.end():]):
+        rest, sep, _ = tail[second.end():].partition(r"\end{tabularx}")
+        if not sep:
+            raise CollectError("书评专栏目录表未结束")
+        body += "\n" + rest
+    return body
 
 
 _SEP_RE = re.compile(r"\\vdistance|^\s*\\\\\s*\[[^\]\n]*\]\s*$", re.M)
@@ -511,6 +548,8 @@ def _flow_entries(text: str, want_en: bool) -> tuple[Column | None, list[TocEntr
         if command.group(1) == "TOCSection":
             label, _, host = args[0].partition(r"\hfill")
             label = _clean_title(label)
+            if book:
+                raise CollectError("书评专栏应为目录最后一个分区，请核对分区标题")
             book = label in {"书评专栏", "Book Symposium"}
             match = re.fullmatch(r"(Column|Special Issue|专栏|专辑)\s*[：:]\s*(.+)", label)
             if match and column is None:
@@ -529,7 +568,9 @@ def _flow_entries(text: str, want_en: bool) -> tuple[Column | None, list[TocEntr
         authors = [_clean_author(author)]
         if not all(titles) or not authors[0]:
             raise CollectError("TOCFLOW 目录标题或作者为空")
-        entries.append(TocEntry(titles, authors, bool(float(indent)) and not book))
+        entries.append(TocEntry(titles, authors, bool(float(indent)) and not book, book))
+    if book and not any(e.is_book_symposium for e in entries):
+        raise CollectError("书评专栏没有目录条目")
     if not entries:
         raise CollectError("TOCFLOW 目录条目为空")
     return column, entries
@@ -542,19 +583,24 @@ def _parse_column_and_entries(body: str, want_en: bool) -> tuple[Column | None, 
     `\\large` 裸行），分别走 `_parse_zh_block` / `_parse_en_block`，但**都很薄**：
     共同的花括号/命令清洗都在上面。
     """
-    blocks = _blocks(body)
+    sections = _BOOK_ROW.split(body)
+    if len(sections) > 2:
+        raise CollectError("书评专栏标题重复，请核对目录")
     column: Column | None = None
     entries: list[TocEntry] = []
-    for bi, block in enumerate(blocks):
-        if want_en:
-            col, ents = _parse_en_block(block)
-        else:
-            col, ents = _parse_zh_block(block)
-        if col is not None and column is None:
-            column = col
-        entries.extend(ents)
-        # 首块里的专栏行不产生条目；其余块若空属正常间隔
-        _ = bi
+    parse = _parse_en_block if want_en else _parse_zh_block
+    for book, section in enumerate(sections):
+        for block in _blocks(section):
+            col, ents = parse(block)
+            if book:
+                for entry in ents:
+                    entry.is_book_symposium = True
+                    entry.is_column = False
+            elif column is None:
+                column = col
+            entries.extend(ents)
+    if len(sections) == 2 and not any(e.is_book_symposium for e in entries):
+        raise CollectError("书评专栏没有目录条目")
     return column, entries
 
 
@@ -803,7 +849,7 @@ def _cn_meta(text: str, folder: str, warnings: list[str], missing: list[str],
         source = "fallback"
 
     cn_title_key = "mytitleCN" if source == "cn" else "mytitle"
-    cn_abs_key = "myabstractCN" if source == "cn" else "myabstract"
+    review = not identity_only and issuefields.is_book_review(text)
 
     title_lines: list[str] = []
     title_key = cn_title_key
@@ -862,10 +908,10 @@ def _cn_meta(text: str, folder: str, warnings: list[str], missing: list[str],
         else:
             affiliations.append("")
 
-    abstract = ""
+    abstract, abstract_is_cn = "", False
     if not identity_only:
-        abstract = _cn_abstract(clean_text, cn_abs_key, source, folder, val,
-                                warnings, missing, placeholder_hits)
+        abstract, abstract_is_cn = _cn_abstract(clean_text, source, folder, review,
+                                                 warnings, missing, placeholder_hits)
 
     if placeholder_hits:
         uniq = sorted(set(placeholder_hits))
@@ -888,35 +934,53 @@ def _cn_meta(text: str, folder: str, warnings: list[str], missing: list[str],
         "authors": authors,
         "affiliations": affiliations,
         "abstract": abstract,
+        "abstract_is_cn": abstract_is_cn,
+        "is_book_review": review,
         "source": source,
     }
 
 
 
-def _cn_abstract(clean_text: str, cn_abs_key: str, source: str, folder: str, val,
-                 warnings: list[str], missing: list[str], placeholder_hits: list[str]) -> str:
-    abstract = ""
-    a_ok, a_val = val(cn_abs_key)
-    abs_raw_defined, abs_raw_val = _macro_value(clean_text, cn_abs_key)
-    if abs_raw_defined and abs_raw_val.strip() in _PLACEHOLDERS:
-        # 中文摘要是模板占位符 → 按缺失处理，**不回落英文摘要**（中文推送不出现整段英文）
-        placeholder_hits.append(abs_raw_val.strip())
-        missing.append(f"{folder}: {cn_abs_key}（占位符）")
-        a_ok, a_val = True, ""
-    elif not a_ok or not a_val:
-        ok2, a_val2 = val("myabstract")
-        if ok2 and a_val2:
-            if source == "cn":
-                warnings.append(
-                    f"{folder}: 缺少中文字段 {cn_abs_key}，已回落英文 myabstract")
-            a_val = a_val2
-        else:
-            missing.append(f"{folder}: {cn_abs_key}")
-            a_val = ""
-    if a_val:
-        abstract = _clean_abstract(a_val, folder, warnings, missing, _local_macros(clean_text))
+def _abstract_placeholder(value: str) -> bool:
+    # 允许“（无摘要）。”等写法，只匹配整项，不能误删“无穷逻辑…”等正文。
+    value = value.rstrip("。.").strip()
+    if not value or re.fullmatch(r"【未识别[^】]*】", value):
+        return True
+    if (value[:1], value[-1:]) in (("（", "）"), ("(", ")"), ("[", "]"), ("【", "】")):
+        value = value[1:-1].strip().rstrip("。.").strip()
+    return value in _PLACEHOLDERS or bool(re.fullmatch(
+        r"无|無|空|略|暂?无摘要|無摘要|待补|待填|null|none|n/a|tbd|no abstract|[-—…]+|"
+        r"本文讨论了一个非常重要的问题|Insert your abstract here|Abstract",
+        value, re.I))
 
-    return abstract
+
+def _cn_abstract(clean_text: str, source: str, folder: str, review: bool,
+                 warnings: list[str], missing: list[str], placeholder_hits: list[str]) -> tuple[str, bool]:
+    # 书评只收录实际提供的中文摘要，不因中文字段缺失而插入英文模板。
+    has_cn, raw = _macro_value(clean_text, "myabstractCN")
+    key = "myabstractCN" if source == "cn" or (source == "fallback" and has_cn) else "myabstract"
+    is_cn = key == "myabstractCN" or source == "mix"
+    if key == "myabstract":
+        _, raw = _macro_value(clean_text, key)
+    if review and not is_cn:
+        return "", False
+    if not review and key == "myabstractCN" and _is_null(raw):
+        # 保留普通稿原有英文回落，但不能将其统计为已取得中文摘要。
+        _, raw = _macro_value(clean_text, "myabstract")
+        is_cn = False
+    text = "" if _is_null(raw) else _clean_abstract(
+        raw, folder, warnings, missing, _local_macros(clean_text))
+    placeholder = _abstract_placeholder(text)
+    if not text or placeholder or not is_cn:
+        if not review:
+            missing.append(f"{folder}: {key}" + ("（占位符）" if placeholder else ""))
+            if placeholder:
+                placeholder_hits.append(text)
+            elif text and key == "myabstractCN":
+                warnings.append(f"{folder}: 缺少中文字段 {key}，已回落英文 myabstract")
+        if placeholder:
+            return "", False
+    return text, is_cn
 
 
 def article_title_authors(text: str, folder: str) -> tuple[str, list[str]]:
@@ -1302,7 +1366,8 @@ def collect_issue(issue_dir: str, *, with_en_toc: bool | None = None,
         art.authors = meta["authors"]
         art.affiliations = meta["affiliations"]
         art.abstract = meta["abstract"]
-        art.abstract_is_cn = meta["source"] != "fallback"
+        art.abstract_is_cn = meta["abstract_is_cn"]
+        art.is_book_review = meta["is_book_review"]
         art.source = meta["source"]
         articles.append(art)
 
@@ -1371,7 +1436,7 @@ def collect_issue(issue_dir: str, *, with_en_toc: bool | None = None,
             matched = 0
             for entry, art in zip(zh_entries, articles):
                 base = _pm.article_name(art.folder) if art.folder else ""
-                if base in names or art.folder in names:
+                if not entry.is_book_symposium and (base in names or art.folder in names):
                     entry.is_column = True
                     matched += 1
             if matched:
@@ -1385,8 +1450,10 @@ def collect_issue(issue_dir: str, *, with_en_toc: bool | None = None,
                 "本期目录未标注专栏文章（目录 tex 无 `~~~~` 缩进，且无 目录设置.json）："
                 "专栏文章与非专栏文章未加区分")
     if with_en_toc and en_entries and len(en_entries) == len(zh_entries):
+        if [e.is_book_symposium for e in zh_entries] != [e.is_book_symposium for e in en_entries]:
+            warnings.append("中英文目录的书评专栏范围不一致，请核对正式目录。")
         for en_e, zh_e in zip(en_entries, zh_entries):
-            en_e.is_column = zh_e.is_column
+            en_e.is_column = zh_e.is_column and not en_e.is_book_symposium
 
     return IssueData(
         dir=issue_dir,

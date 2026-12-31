@@ -246,6 +246,19 @@ def _definition_error(key, definitions, roots, masked):
     return ''
 
 
+def is_book_review(text: str) -> bool:
+    """只在导言区可确认稿型时豁免摘要。不执行宏，也不从正文、目录分组推断。"""
+    if 'myarticletype' not in text:
+        return False
+    masked = re.split(r'\\begin\s*\{document\}', _mask(text), maxsplit=1)[0]
+    try:
+        definitions = [m for m in latex.find_all_macros(masked) if m.name == 'myarticletype']
+        return bool(definitions and definitions[-1].value.strip().lower() == 'bookreview'
+                    and not _definition_error('myarticletype', definitions, _roots(masked), masked))
+    except ValueError:
+        return False  # 非标准或不完整的导言区：仍按普通稿检查，不能静默免检。
+
+
 def _fields(data: bytes, *, include_optional=False, notices=None):
     text = data.decode('utf-8')
     mask = _mask(text)

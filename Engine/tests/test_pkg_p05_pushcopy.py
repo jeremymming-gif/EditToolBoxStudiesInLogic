@@ -409,6 +409,200 @@ try:
           and len(book_flow.zh_entries) == len(book_flow.en_entries) == 2
           and not any(e.is_column for e in book_flow.zh_entries + book_flow.en_entries))
 
+    # ── F. B-411：正式新旧目录分区 → 当期/年度中文/双语 DOCX ─────────
+    import zipfile
+    from lxml import etree
+    from slcn import toctemplate
+    from slcn.toc import chinese_entry, english_entry
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    q = lambda name: "{" + ns["w"] + "}" + name
+
+    rc, obj, err = jrun("--issue", d_flow, "--out", flow_out, "--with-en-toc", "--json")
+    check("(F) 纯书评分区 CLI 正常生成", rc == 0 and (obj or {}).get("ok") is True,
+          f"rc={rc} err={err[:200]}")
+    if rc == 0:
+        with zipfile.ZipFile(obj["outputs"][0]) as archive:
+            book_doc = etree.fromstring(archive.read("word/document.xml"))
+        book_rows = ["".join(row.xpath(".//w:t/text()", namespaces=ns))
+                     for row in book_doc.findall("w:body/w:tbl/w:tr", ns)]
+        check("(F) 纯书评每段首条前有一次标题，不生成主持人或普通栏目",
+              book_rows.count("书评专栏") == book_rows.count("Book Symposium") == 1
+              and "Fake Title One" in book_rows[book_rows.index("Book Symposium") + 1]
+              and "假标题一" in book_rows[book_rows.index("书评专栏") + 1]
+              and not any("主持人" in text or "Fake Column" in text for text in book_rows))
+
+    unmarked = issue_dir(os.path.join(work, "unmarked-review"), 2026, 3, 88)
+    unmarked_source = os.path.join(unmarked, "02 Fake_2", "Fake_2.tex")
+    w(unmarked_source, "\\newcommand{\\myarticletype}{bookreview}\n"
+      + open(unmarked_source, encoding="utf-8").read())
+    rc, obj, err = jrun("--issue", unmarked, "--out", os.path.join(work, "unmarked-review-out"),
+                        "--with-en-toc", "--json")
+    check("(F) 无分区标记的书评稿件 CLI 正常生成", rc == 0 and (obj or {}).get("ok") is True,
+          f"rc={rc} err={err[:200]}")
+    if rc == 0:
+        with zipfile.ZipFile(obj["outputs"][0]) as archive:
+            unmarked_doc = etree.fromstring(archive.read("word/document.xml"))
+        unmarked_text = "".join(unmarked_doc.xpath("//w:t/text()", namespaces=ns))
+        check("(F) 书评稿件类型不反推目录分区，不覆盖普通栏目",
+              "书评专栏" not in unmarked_text and "Book Symposium" not in unmarked_text
+              and "专栏：假专栏" in unmarked_text and "Column: Fake Column" in unmarked_text)
+
+    book_entries = [
+        SourceEntry(folderName=f"0{i} Fake_{i}", chineseTitle=f"假标题{zh}",
+                    englishTitle=f"Fake Title {en}", chineseAuthors=[author],
+                    englishAuthors=[f"Author {i}"], page=str(i))
+        for i, zh, en, author in ((1, "一", "One", "甲"), (2, "二", "Two", "乙"),
+                                   (3, "三", "Three", "丙"))]
+
+    def marked_issue(parent, number, kind, shape):
+        directory = issue_dir(parent, 2026, number, 85 + number)
+        w(os.path.join(directory, "03 Fake_3", "Fake_3.tex"),
+          "\\newcommand{\\mytitleCN}{假标题三}\n"
+          "\\newcommand{\\myfirstauthorCN}{丙}\n"
+          "\\newcommand{\\myabstractCN}{合成摘要丙。}\n"
+          "\\begin{document}Synthetic body.\\end{document}\n")
+        # Both marked members are ordinary articles: the TOC section must not
+        # be inferred from article type, nor counted as an extra entry.
+        settings = TocSettings(columnKind=kind,
+                               columnName="假栏目" if kind else "",
+                               columnNameEN="Fake Column" if kind else "",
+                               columnHost="假主持" if kind else "",
+                               columnArticles=["01 Fake_1"] if kind else [],
+                               bookSymposiumArticles=["02 Fake_2", "03 Fake_3"])
+        for lang, path in zip(("zh", "en"), PC.toc_files(directory)):
+            if shape == "flow":
+                text = _source(book_entries, settings, lang, "19", str(number), "2026", str(85 + number))
+            else:
+                chinese = lang == "zh"
+                if chinese:
+                    old = open(path, encoding="utf-8").read()
+                    head = old[:old.index(r"\begin{tabularx}")]
+                else:
+                    head = "\\documentclass{ctexart}\n\\begin{document}\n"
+                spec = toctemplate.canonical_column_spec(os.path.basename(path), is_column=bool(kind))
+                begin = r"\begin{tabularx}{\textwidth}" + spec + "\n"
+                heading = ""
+                if kind:
+                    if chinese:
+                        heading = (r"{\large \bf{" + kind + r"：假栏目}}&&\textit{\large 主持人：假主持}"
+                                   + "\n\\\\[3.0 ex]\n")
+                    else:
+                        label = "Special Issue" if kind == "专辑" else "Column"
+                        heading = r"\large \bf{" + label + ": Fake Column}\n\\\\[6.2mm]\n"
+                entry = chinese_entry if chinese else english_entry
+                first = entry(book_entries[0], bool(kind), 1000)
+                rest = "\n\\vdistance\n".join(entry(e, False, 1000) for e in book_entries[1:])
+                if shape == "legacy-split":
+                    # toc.py's two-table boundary: deliberately NO trailing
+                    # vdistance on table 1. Book heading starts table 2.
+                    boundary = "\n\\end{tabularx}\n\\par\\noindent\n" + begin
+                else:
+                    boundary = "\n\\vdistance\n"
+                text = (head + begin + heading + "%中间主体\n" + first + boundary
+                        + toctemplate.book_symposium_heading(chinese) + "\n" + rest
+                        + "\n\\end{tabularx}\n\\end{document}\n")
+                if shape == "legacy-split":
+                    first_body = text.split(r"\end{tabularx}", 1)[0]
+                    check(f"(F) {kind or '无栏目'}/{lang} 双表反例首表无尾 vdistance",
+                          not first_body.rstrip().endswith(r"\vdistance"))
+            w(path, text)
+        return directory
+
+    def verify_book_docx(path, *, bilingual, tables, label):
+        with zipfile.ZipFile(path) as archive:
+            doc = etree.fromstring(archive.read("word/document.xml"))
+        found = doc.findall("w:body/w:tbl", ns)
+        check(f"(F) {label} 按期保留表格数", len(found) == tables)
+        for ti, table in enumerate(found):
+            rows = table.findall("w:tr", ns)
+            text = ["".join(row.xpath(".//w:t/text()", namespaces=ns)) for row in rows]
+            expected = [("书评专栏", "假标题一", "假标题二", "假标题三")]
+            if bilingual:
+                expected.insert(0, ("Book Symposium", "Fake Title One", "Fake Title Two", "Fake Title Three"))
+            for heading, previous, first, last in expected:
+                positions = [i for i, value in enumerate(text) if value == heading]
+                check(f"(F) {label}/{ti}/{heading} 独立标题只一次且在首成员前",
+                      len(positions) == 1 and positions[0] > 0
+                      and positions[0] + 2 < len(text)
+                      and previous in text[positions[0] - 1]
+                      and first in text[positions[0] + 1] and last in text[positions[0] + 2])
+                if len(positions) != 1:
+                    continue
+                index = positions[0]
+                row = rows[index]
+                cells = row.findall("w:tc", ns)
+                keep = row.findall(".//w:pPr/w:keepNext", ns)
+                check(f"(F) {label}/{ti}/{heading} 全宽无主持人并防孤标题",
+                      len(cells) == 1 and cells[0].find("w:tcPr/w:gridSpan", ns).get(q("val")) == "2"
+                      and "主持人" not in text[index] and bool(keep)
+                      and all(el.get(q("val")) == "1" for el in keep)
+                      and row.find("w:trPr/w:cantSplit", ns) is not None
+                      and rows[index + 1].find("w:trPr/w:cantSplit", ns) is not None)
+                borders = cells[0].find("w:tcPr/w:tcBorders", ns)
+                middle = rows[index + 1].findall("w:tc", ns)
+                final = rows[index + 2].findall("w:tc", ns)
+                check(f"(F) {label}/{ti}/{heading} 分组首中末边框正确",
+                      borders.find("w:top", ns).get(q("val")) == "single"
+                      and borders.find("w:bottom", ns).get(q("val")) == "nil"
+                      and all(cell.find("w:tcPr/w:tcBorders/w:bottom", ns).get(q("val")) == "nil"
+                              for cell in middle)
+                      and all(cell.find("w:tcPr/w:tcBorders/w:bottom", ns) is None for cell in final))
+                sides = ["top", "left", "bottom", "right", "insideH", "insideV", "tl2br", "tr2bl"]
+                edges = [cell.find("w:tcPr/w:tcBorders", ns) for cell in cells + middle + final]
+                check(f"(F) {label}/{ti}/{heading} 边框元素顺序符合 OOXML",
+                      all([sides.index(edge.tag.split("}")[-1]) for edge in border]
+                          == sorted(sides.index(edge.tag.split("}")[-1]) for edge in border)
+                          for border in edges if border is not None))
+            if not bilingual:
+                check(f"(F) {label}/{ti} 仅中文不加英文分区", "Book Symposium" not in text)
+            # Only book headings add rows; no phantom host or duplicate entries.
+            entry_count = sum("假标题" in value or "Fake Title" in value for value in text)
+            check(f"(F) {label}/{ti} 分区不计篇目，标题与作者行序不变",
+                  entry_count == (6 if bilingual else 3))
+        return doc
+
+    for shape in ("flow", "legacy", "legacy-split"):
+        for kind in ("", "专栏", "专辑"):
+            for bilingual in (False, True):
+                label = f"{shape}/{kind or '无栏目'}/{'bi' if bilingual else 'zh'}"
+                parent = os.path.join(work, "b411", shape, kind or "none", str(bilingual), "input")
+                output = os.path.join(work, "b411", shape, kind or "none", str(bilingual), "output")
+                inputs = [marked_issue(parent, n, kind, shape) for n in (3, 4)]
+                fingerprint = tree_sha(parent)
+                for directory in inputs:
+                    collected = PC.collect_issue(directory, with_en_toc=bilingual, out_root=output)
+                    check(f"(F) {label} 标记来自正式目录且与文章类型独立",
+                          [e.is_book_symposium for e in collected.zh_entries] == [False, True, True]
+                          and not any(a.is_book_review for a in collected.articles)
+                          and [e.is_column for e in collected.zh_entries] == [bool(kind), False, False])
+                    extra = ["--with-en-toc"] if bilingual else []
+                    rc, obj, err = jrun("--issue", directory, "--out", output, "--json", *extra)
+                    check(f"(F) {label} 当期 CLI 端到端成功", rc == 0 and (obj or {}).get("ok") is True,
+                          f"rc={rc} err={err[:200]}")
+                    if rc != 0:
+                        continue
+                    path = obj["outputs"][0]
+                    doc = verify_book_docx(path, bilingual=bilingual, tables=1, label=label + "/当期")
+                    text = "".join(doc.xpath("//w:t/text()", namespaces=ns))
+                    check(f"(F) {label} 书评标题与普通栏目共存、无虚构主持人",
+                          ((kind + "：假栏目") in text and text.count("主持人：假主持") == 1) if kind
+                          else "主持人" not in text and "Fake Column" not in text)
+                    before_docx = open(path, "rb").read()
+                    rc2, _, _ = jrun("--issue", directory, "--out", output, "--json", *extra)
+                    check(f"(F) {label} 同输入重复生成逐字节一致", rc2 == 0 and open(path, "rb").read() == before_docx)
+                rc, obj, err = jrun("--issue", inputs[0], "--out", output, "--annual", "--year", "2026", "--json")
+                check(f"(F) {label} 年度 CLI 按期体例还原成功", rc == 0 and (obj or {}).get("annual", {}).get("included") == [3, 4],
+                      f"rc={rc} err={err[:200]}")
+                if rc == 0:
+                    annual_doc = verify_book_docx(obj["outputs"][0], bilingual=bilingual, tables=2, label=label + "/年度")
+                    if kind:
+                        annual_text = "".join(annual_doc.xpath("//w:t/text()", namespaces=ns))
+                        check(f"(F) {label} 年度同一期的原栏目与书评专栏并存",
+                              annual_text.count(kind + "：假栏目") == annual_text.count("主持人：假主持") == 2
+                              and annual_text.count("Fake Column") == (2 if bilingual else 0))
+                check(f"(F) {label} 新旧正式目录与源稿均零写入", tree_sha(parent) == fingerprint)
+
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

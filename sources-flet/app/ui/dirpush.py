@@ -241,7 +241,7 @@ def size_text(size: int) -> str:
     return f"{size} B"
 
 
-def summary_lines(payload: dict) -> list[str]:
+def summary_lines(payload: dict, *, include_details: bool = True) -> list[str]:
     """把引擎 JSON 转成给人看的中文摘要（不含任何排版判断）。"""
     payload = payload or {}
     lines: list[str] = []
@@ -264,8 +264,21 @@ def summary_lines(payload: dict) -> list[str]:
         lines.append(f"目录条目：中文 {counts.get('zh_entries', 0)} / "
                      f"英文 {counts.get('en_entries', 0)}；"
                      f"文章 {articles} 篇")
-        # ENGINE_API §十五：摘要取到率 = abstracts_ok / articles（0 篇记 0/0）。
-        lines.append(f"摘要取到 {counts.get('abstracts_ok', 0)}/{articles} 篇")
+        if payload.get("mode") != MODE_ANNUAL and not annual:
+            reviews = counts.get("book_reviews", 0)
+            if reviews:
+                required = counts.get("abstracts_required", articles - reviews)
+                parts = []
+                if required:
+                    completed = counts.get("abstracts_ok", 0) - counts.get("review_abstracts", 0)
+                    parts.append(f"中文摘要 {completed}/{required} 篇")
+                parts.append(f"书评 {reviews} 篇，摘要选填")
+                if counts.get("review_abstracts"):
+                    parts.append(f"书评摘要已收录 {counts['review_abstracts']} 篇")
+                lines.append("；".join(parts))
+            else:
+                # 旧载荷没有书评分类计数，沿用原摘要取到率。
+                lines.append(f"摘要取到 {counts.get('abstracts_ok', 0)}/{articles} 篇")
     if ok:
         for item in output_files(payload):
             lines.append(f"{'计划输出' if payload.get('dry_run') else '输出'}："
@@ -274,9 +287,30 @@ def summary_lines(payload: dict) -> list[str]:
             lines.append("预览：未写任何文件。")
     else:
         lines.append('引擎报告：本次没有生成（见日志与下方提示）。')
-    for text in payload.get("warnings") or []:
-        lines.append(f"注意 · {text}")
+    if include_details:
+        for text in payload.get("warnings") or []:
+            lines.append(f"注意 · {text}")
+        for text in payload.get("missing") or []:
+            lines.append(f"待补 · {text}")
     return lines
+
+
+def result_rows(page, payload: dict) -> list:
+    """首屏保留计数和产物；较多缺项/提醒默认折叠，全部明细仍可展开。"""
+    rows = [C.text(line, page.t, "caption", page.t.palette.text_muted)
+            for line in summary_lines(payload, include_details=False)]
+    missing = payload.get("missing") or []
+    warnings = payload.get("warnings") or []
+    if missing or warnings:
+        details = [f"待补 · {line}" for line in missing]
+        details += [f"注意 · {line}" for line in warnings]
+        section = C.CollapsibleSection(
+            page.t, title="待补与提醒", note=f"待补 {len(missing)} 项 · 提醒 {len(warnings)} 项",
+            expanded=len(details) <= 3,
+            content=ft.Column(controls=[C.text(line, page.t, "caption", selectable=True)
+                                        for line in details]))
+        rows.append(section.root)
+    return rows
 
 
 def result_payload(lines) -> dict | None:
@@ -309,9 +343,9 @@ def run_state(code, cancelled: bool, payload: dict | None) -> str:
     return "done"
 
 
-def result_artifact(payload: dict | None, *, cancelled: bool = False) -> str:
+def result_artifact(payload: dict | None, *, cancelled: bool = False, code: int = 0) -> str:
     """本次运行的产物：只认引擎 JSON outputs[] 中真实存在的文件；取消/失败/预演为空。"""
-    if cancelled or not payload or not payload.get("ok", False) or payload.get("dry_run"):
+    if code != 0 or cancelled or not payload or not payload.get("ok", False) or payload.get("dry_run"):
         return ""
     for raw in payload.get("outputs") or []:
         path = str(raw or "").strip()
@@ -324,9 +358,41 @@ def absorb(page, lines, code, cancelled: bool) -> tuple[str, str]:
     """把一次 dirpush 运行的日志判成 (state, artifact)，并把 JSON 记到页面上。"""
     payload = result_payload(lines)
     state = run_state(code, cancelled, payload)
-    artifact = result_artifact(payload, cancelled=cancelled)
-    page._dirpush_payload = payload
+    artifact = result_artifact(payload, cancelled=cancelled, code=code)
+    page._dirpush_payload = None if cancelled else payload
     return state, artifact
+
+
+def result_box(page) -> ft.Container:
+    """推送页只挂载一个持久结果容器，步骤收尾原地替换内容。"""
+    box = getattr(page, "_dirpush_box", None)
+    if box is None:
+        box = ft.Container()
+        page._dirpush_box = box
+    refresh_result(page)
+    return box
+
+
+def refresh_result(page) -> None:
+    """两条执行路径共用状态刷新；运行/取消/跳过均不复用旧 JSON。"""
+    if page._state_of("dirpush") in ("running", "cancelled", "skipped"):
+        page._dirpush_payload = None
+    box = getattr(page, "_dirpush_box", None)
+    if box is not None:
+        box.content = page._dirpush_result()
+        box.visible = bool(getattr(page, "_dirpush_payload", None)
+                           or getattr(page._status.get("dirpush"), "artifact", "")
+                           or page._state_of("dirpush") not in ("idle", ""))
+        page._safe_update(box)
+
+
+def started(page) -> None:
+    page._dirpush_payload = None
+    page._step_tail.pop("dirpush", None)
+    if page._result is not None:
+        page._result.reset()
+    page._remember_result("")
+    refresh_result(page)
 
 
 class DirPushPanel:

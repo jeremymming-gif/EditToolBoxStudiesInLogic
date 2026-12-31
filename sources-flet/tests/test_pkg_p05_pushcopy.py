@@ -9,7 +9,7 @@
   匹配前剥 tex 注释。
 - BUG-07：rc≠0 / JSON ok=false 都是失败；产物只认本次 JSON outputs；取消/异常
   不落产物；重跑成功只展示新产物。
-- BUG-08：结果摘要显示「摘要取到 abstracts_ok/articles 篇」。
+- BUG-08 / B-411：旧载荷保留摘要取到率；书评摘要选填并单计，年度不报摘要。
 """
 from __future__ import annotations
 
@@ -331,7 +331,82 @@ def test_bug08_summary_shows_abstract_rate_and_fallback():
     annual = [line for line in D.summary_lines(
         {"mode": "annual", "counts": {"zh_entries": 1, "en_entries": 0,
                                       "articles": 0}})]
-    assert any("摘要取到 0/0 篇" in line for line in annual)
+    assert not any("摘要" in line for line in annual)
+
+
+@pytest.mark.parametrize("required,missing,reviews,review_abstracts", [
+    (10, 0, 6, 0), (10, 0, 6, 3), (10, 1, 6, 3),
+    (0, 0, 6, 0), (0, 0, 6, 2),
+])
+def test_b411_reviews_have_optional_abstracts_outside_required_rate(
+        required, missing, reviews, review_abstracts):
+    payload = _payload(counts={
+        "zh_entries": required + reviews, "en_entries": 0,
+        "articles": required + reviews,
+        "abstracts_ok": required - missing + review_abstracts,
+        "book_reviews": reviews, "review_abstracts": review_abstracts,
+        "abstracts_required": required, "abstracts_missing": missing,
+        # 正式目录分区与源稿类型不同，不能由专栏成员数推断书评数。
+        "book_symposium_entries": 2,
+    })
+    app, page = _build_issue()
+    page._dirpush_payload = payload
+    blob = _blob(page._dirpush_result())
+    assert f"书评 {reviews} 篇，摘要选填" in blob
+    if required:
+        assert f"中文摘要 {required - missing}/{required} 篇" in blob
+        assert f"/{required + reviews} 篇" not in blob
+    else:
+        assert "0/0" not in blob and "中文摘要" not in blob
+    if review_abstracts:
+        assert f"书评摘要已收录 {review_abstracts} 篇" in blob
+    else:
+        assert "书评摘要已收录" not in blob
+
+
+def test_b411_nonreview_symposium_member_still_requires_abstract_and_missing_is_visible():
+    missing = "02 Synthetic Article: cnabstract（占位符）"
+    payload = _payload(counts={
+        "zh_entries": 2, "en_entries": 2, "articles": 2,
+        "abstracts_ok": 1, "abstracts_required": 2, "abstracts_missing": 1,
+        "book_reviews": 0, "review_abstracts": 0, "book_symposium_entries": 2,
+    }, missing=[missing], warnings=[])
+    app, page = _build_issue()
+    page._dirpush_payload = payload
+    blob = _blob(page._dirpush_result())
+    assert "摘要取到 1/2 篇" in blob
+    assert "书评" not in blob and "选填" not in blob
+    assert f"待补 · {missing}" in blob
+    texts = [c for c in _walk(page._dirpush_result())
+             if isinstance(c, ft.Text) and c.value == f"待补 · {missing}"]
+    assert len(texts) == 1 and texts[0].max_lines is None
+
+
+@pytest.mark.parametrize("annual_marker", [
+    {"mode": "annual"},
+    {"mode": "annual", "annual": {"year": 2026, "included": [1]}},
+    {"annual": {"year": 2026, "included": [1, 2]}},
+])
+def test_b411_annual_omits_abstracts_even_with_old_or_nonzero_counts(annual_marker):
+    payload = _payload(counts={
+        "zh_entries": 16, "en_entries": 16, "articles": 16,
+        "abstracts_ok": 13, "abstracts_required": 10, "abstracts_missing": 0,
+        "book_reviews": 6, "review_abstracts": 3,
+    }, **annual_marker)
+    blob = "\n".join(D.summary_lines(payload))
+    assert "摘要" not in blob and "选填" not in blob
+    assert "中文 16 / 英文 16" in blob
+
+
+def test_b411_legacy_payload_keeps_rate_and_exposes_missing_without_reclassifying():
+    payload = _payload(counts={"zh_entries": 2, "en_entries": 0,
+                               "articles": 2, "abstracts_ok": 1},
+                       missing=["Synthetic source: cnabstract"], warnings=["Synthetic warning"])
+    lines = D.summary_lines(payload)
+    assert "摘要取到 1/2 篇" in lines
+    assert "待补 · Synthetic source: cnabstract" in lines
+    assert "注意 · Synthetic warning" in lines
+    assert not any("书评" in line for line in lines)
 
 
 # ── BUG-07：纯函数判据 ───────────────────────────────────────────────────
@@ -527,3 +602,152 @@ def test_build_call_explicit_internal_dry_run_still_supported(tmp_path, engine):
     assert "--dry-run" in args_of(call)
     call2 = D.build_call(issue=str(tmp_path / "期"))
     assert "--dry-run" not in args_of(call2)
+
+
+# B-411：验证已挂载控件，两条运行链均不得依靠切页重建。
+def _mounted_push(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "repo_warning", lambda *args, **kwargs: "")
+    app, page = _build_issue()
+    page.set_field("issue_dir", str(tmp_path / "合成一期"))
+    page.activate("dirpush", source="test")
+    box = page._dirpush_box
+    assert box is not None and any(c is box for c in _walk(page._step_box))
+    assert sum(c is box for c in _walk(page._step_box)) == 1
+    assert sum(c is page._result.root for c in _walk(page._step_box)) == 1
+    assert box.visible is False
+    assert "在上方" not in _blob(box)
+    # 结果位于参数前；运行中若依赖重建，会直接令测试失败。
+    body = page._section_bodies["dirpush"]
+    assert any(c is box for c in _walk(body.controls[0]))
+    monkeypatch.setattr(page, "_rebuild_detail", lambda *a, **k: pytest.fail("运行不应重建页面"))
+    return app, page, box
+
+
+def _run_push(page, runner, call):
+    if runner == "assembly":
+        return asyncio.run(ASM._run_sequence(page, ["dirpush"], {"dirpush": call}))
+    return asyncio.run(page._run_calls([("dirpush", call)]))
+
+
+@pytest.mark.parametrize("runner", ["assembly", "pages"])
+def test_b411_mounted_result_refreshes_first_run_rerun_and_issue_change(
+        tmp_path, engine, monkeypatch, runner):
+    app, page, box = _mounted_push(tmp_path, monkeypatch)
+    updates = []
+    monkeypatch.setattr(page, "_safe_update", lambda *controls: updates.extend(controls))
+    call = D.build_call(issue=page.field("issue_dir"))
+    for name in ("第一版.docx", "第二版.docx"):
+        output = tmp_path / name
+        output.write_bytes(b"synthetic")
+        payload = _payload(outputs=[str(output)], counts={
+            "zh_entries": 4, "articles": 4, "abstracts_ok": 3,
+            "book_reviews": 2, "review_abstracts": 1,
+            "abstracts_required": 2, "abstracts_missing": 0})
+
+        async def run(call, *, on_line=None, **kwargs):
+            assert page._dirpush_payload is None
+            assert "正在生成" in _blob(box)
+            assert _open_buttons(box) == []
+            assert "第一版" not in _blob(box)
+            for line in _json_lines(payload):
+                on_line(line)
+            return 0
+
+        monkeypatch.setattr(EB, "run_call", run)
+        _run_push(page, runner, call)
+        assert page._dirpush_box is box and any(c is box for c in updates)
+        assert box.visible is True and name in _blob(box)
+        assert "中文摘要 2/2 篇；书评 2 篇，摘要选填" in _blob(box)
+        assert "书评摘要已收录 1 篇" in _blob(box)
+        assert _open_buttons(box)
+        assert "推送摘要已生成。" not in _blob(box)
+    assert "第一版" not in _blob(box)
+    # 身份提交后、延迟重绘前，旧挂载结果立即消失。
+    assert page._commit_issue_identity(str(tmp_path / "合成二期"))
+    assert page._dirpush_box is box and box.visible is False
+    assert "第二版" not in _blob(box) and _open_buttons(box) == []
+
+
+@pytest.mark.parametrize("runner", ["assembly", "pages"])
+@pytest.mark.parametrize("prior_success", [False, True])
+@pytest.mark.parametrize("failure", ["exit", "json", "success_json_exit", "exception", "cancel", "declined"])
+def test_b411_mounted_result_clears_first_and_rerun_failures(
+        tmp_path, engine, monkeypatch, runner, prior_success, failure):
+    app, page, box = _mounted_push(tmp_path, monkeypatch)
+    call = D.build_call(issue=page.field("issue_dir"))
+    old = tmp_path / "旧结果.docx"
+    old.write_bytes(b"synthetic")
+    if prior_success:
+        _fake_runner(monkeypatch, [(0, _json_lines(_payload(outputs=[str(old)])), False)], app)
+        _run_push(page, runner, call)
+        assert "旧结果" in _blob(box)
+    if failure == "exception":
+        async def raising(*args, **kwargs):
+            raise OSError("合成启动失败")
+        monkeypatch.setattr(EB, "run_call", raising)
+    elif failure == "declined":
+        monkeypatch.setattr(app, "begin_run", lambda call: False)
+        async def forbidden(*args, **kwargs):
+            pytest.fail("取消启动不得调用引擎")
+        monkeypatch.setattr(EB, "run_call", forbidden)
+    else:
+        payload = _payload(ok=failure != "json", outputs=[str(old)], warnings=["合成原因"])
+        lines = ["合成磁盘失败"] if failure == "exit" else _json_lines(payload)
+        code = 2 if failure in ("exit", "success_json_exit") else 0
+        _fake_runner(monkeypatch, [(code, lines, failure == "cancel")], app)
+    _run_push(page, runner, call)
+    cancelled = failure in ("cancel", "declined")
+    assert page._status["dirpush"].state == ("cancelled" if cancelled else "error")
+    assert page._status["dirpush"].artifact == ""
+    assert box.visible is True and page._dirpush_box is box
+    assert ("已取消" if cancelled else "推送失败") in _blob(box)
+    assert "旧结果" not in _blob(box)
+    assert _open_buttons(box) == []
+    if cancelled:
+        assert page._dirpush_payload is None
+
+
+def test_b411_many_warnings_collapse_but_single_missing_is_visible(monkeypatch, tmp_path):
+    _, page, _ = _mounted_push(tmp_path, monkeypatch)
+    payload = _payload(missing=["合成摘要缺失"], warnings=[f"合成提醒 {i}" for i in range(12)])
+    rows = D.result_rows(page, payload)
+    details = rows[-1]
+    assert "待补 1 项 · 提醒 12 项" in _blob(details)
+    detail_body = details.controls[1]
+    assert detail_body.visible is False
+    toggle = next(c for c in _walk(details) if getattr(c, "tooltip", "") == "展开待补与提醒")
+    toggle.on_click(None)
+    assert detail_body.visible is True
+    assert "待补 · 合成摘要缺失" in _blob(detail_body)
+    assert "注意 · 合成提醒 11" in _blob(detail_body)
+    assert all(c.max_lines is None for c in _walk(detail_body) if isinstance(c, ft.Text))
+    single = D.result_rows(page, _payload(missing=["合成摘要缺失"]))[-1]
+    assert single.controls[1].visible is True
+
+
+@pytest.mark.parametrize("state", ["skipped", "cancelled"])
+def test_b411_pending_step_clears_mounted_old_result(tmp_path, engine, monkeypatch, state):
+    app, page, box = _mounted_push(tmp_path, monkeypatch)
+    old = tmp_path / "旧结果.docx"
+    old.write_bytes(b"synthetic")
+    _fake_runner(monkeypatch, [(0, _json_lines(_payload(outputs=[str(old)])), False)], app)
+    _run_push(page, "assembly", D.build_call(issue=page.field("issue_dir")))
+    assert _open_buttons(box)
+    ASM._mark_pending(page, [], ["dirpush"], state)
+    assert page._dirpush_payload is None
+    assert "旧结果" not in _blob(box) and _open_buttons(box) == []
+    assert ("跳过" if state == "skipped" else "已取消") in _blob(box)
+
+
+def test_b411_build_failure_refreshes_mounted_result(tmp_path, monkeypatch):
+    _, page, box = _mounted_push(tmp_path, monkeypatch)
+
+    def invalid(*args, **kwargs):
+        raise ValueError("合成参数失败")
+
+    monkeypatch.setattr(ASM, "build_step_call", invalid)
+    asyncio.run(ASM._run_sequence(page, ["dirpush"]))
+    assert page._status["dirpush"].state == "error"
+    assert box.visible is True and "推送失败" in _blob(box)
+    assert "合成参数失败" in _blob(box)
+    assert _open_buttons(box) == []

@@ -195,7 +195,74 @@ def test_collect_fields_and_docx_end_to_end() -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def test_review_abstracts_independent_of_toc() -> None:
+    from pathlib import Path
+    from slcn.toctemplate import book_symposium_heading
+
+    with tempfile.TemporaryDirectory() as tmp:
+        issue = Path(_issue_dir(os.path.join(tmp, 'src'), number=3))
+        # 书评在分区外；普通文章在书评专栏内。不能反向推断稿型。
+        toc = issue / '000 Table of Contents' / 'Chinese Content.tex'
+        toc.write_text(toc.read_text(encoding='utf-8').replace(
+            r'{\large 假标题二}', book_symposium_heading(True) + '\n' + r'{\large 假标题二}'), encoding='utf-8')
+        review = issue / '01 Fake_1' / 'Fake_1.tex'
+        ordinary = issue / '02 Fake_2' / 'Fake_2.tex'
+        kind = r'\newcommand{\myarticletype}{bookreview}'
+        fields = (r'\newcommand{\mytitleCN}{中文题名}\newcommand{\myfirstauthorCN}{甲}'
+                  r'\newcommand{\myabstract}{English abstract.}')
+        ordinary.write_text(fields + r'\newcommand{\myabstractCN}{摘要}', encoding='utf-8')
+        for value in (None, '', 'null', '摘要', '无', '无摘要。', '（无摘要）', '( 无摘要。 )',
+                      '（无）。', 'No abstract.', 'None.', '【未识别：中文摘要，请手工填写】',
+                      'Insert your abstract here.', '本文讨论了一个非常重要的问题'):
+            abstract = '' if value is None else r'\newcommand{\myabstractCN}{' + value + '}'
+            review.write_text(kind + fields + abstract, encoding='utf-8')
+            data = collect_issue(str(issue), with_en_toc=True)
+            assert data.book_reviews == 1 and data.abstracts_required == 1
+            assert data.abstracts_ok == data.review_abstracts == 0
+            assert not data.articles[0].warnings and not data.articles[0].abstract
+            assert data.abstracts_missing == len(data.missing) == 1
+            assert data.missing[0].startswith('02 Fake_2: myabstractCN')
+            assert any('书评专栏范围不一致' in w for w in data.warnings)
+        # 选填摘要不会掩盖应填项；无中文摘要的普通稿回落英文也不算中文。
+        review.write_text(kind + r'\newcommand{\mytitle}{中文题名}\newcommand{\myabstract}{无穷逻辑。}', encoding='utf-8')
+        ordinary.write_text(fields, encoding='utf-8')
+        out = str(Path(tmp) / 'out')
+
+        def export(*args):
+            result = subprocess.run([PY, os.path.join(ENGINE, 'dirpush.py'), '--issue', str(issue),
+                                     '--json', '--out', out, *args], env=ENV, capture_output=True, check=True)
+            payload = json.loads(result.stdout)
+            return payload['counts'], _visible_text(_docx_xml(payload['outputs'][0]))
+
+        counts, text = export('--with-en-toc')
+        assert counts['abstracts_ok'] == counts['review_abstracts'] == 1
+        assert counts['abstracts_required'] == counts['abstracts_missing'] == 1
+        assert '摘要：无穷逻辑。' in text and '摘要：English abstract.' in text
+        ordinary.write_text(kind + fields + r'\newcommand{\myabstractCN}{无摘要。}', encoding='utf-8')
+        review.write_text(kind + fields + r'\newcommand{\myabstractCN}{（无摘要）}', encoding='utf-8')
+        counts, text = export('--with-en-toc')
+        assert counts['book_reviews'] == 2 and counts['book_symposium_entries'] == 1
+        assert counts['abstracts_required'] == counts['abstracts_missing'] == 0
+        assert '论文摘要' not in text and 'English abstract.' not in text
+        counts, text = export('--annual', '--year', '2026', '--include-issues', '3')
+        assert counts['abstracts_required'] == counts['abstracts_ok'] == counts['abstracts_missing'] == 0
+        assert '书评专栏' in text and '论文摘要' not in text
+
+
+def test_review_type_must_be_explicit() -> None:
+    from slcn.issuefields import is_book_review
+    kind = r'\newcommand{\myarticletype}{bookreview}'
+    assert is_book_review(kind + r'\begin{document}')
+    assert is_book_review('\\newcommand{\\myarticletype}% note\n{ bookreview }')
+    for tex in ('%' + kind, r'\begin{document}' + kind, kind + kind, r'\iffalse' + kind + r'\fi',
+                r'\newcommand{\x}{' + kind + '}', kind.replace('bookreview', 'original'),
+                kind.replace('{bookreview}', '[1]{bookreview}'), r'\input{other}'):
+        assert not is_book_review(tex)
+
+
 _TESTS = (
+    test_review_type_must_be_explicit,
+    test_review_abstracts_independent_of_toc,
     test_clean_inline_tex_macros,
     test_clean_inline_adjacent_chars,
     test_existing_aliases_not_regressed,

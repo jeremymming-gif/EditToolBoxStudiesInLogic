@@ -161,26 +161,35 @@ def _issue_json(issue: _collect.IssueData) -> dict:
     }
 
 
-def _counts(issues: list[_collect.IssueData]) -> dict:
+def _counts(issues: list[_collect.IssueData], *, annual: bool = False) -> dict:
     zh = sum(len(i.zh_entries) for i in issues)
     en = sum(len(i.en_entries) for i in issues if i.with_en_toc)
     col = sum(sum(1 for e in i.zh_entries if e.is_column) for i in issues)
+    symposium = sum(sum(1 for e in i.zh_entries if e.is_book_symposium) for i in issues)
     articles = sum(len(i.articles) for i in issues)
-    if len(issues) == 1:
+    if not annual and len(issues) == 1:
         return {
             "zh_entries": zh,
             "en_entries": en,
             "column_entries": col,
+            "book_symposium_entries": symposium,
             "articles": articles,
             "abstracts_ok": issues[0].abstracts_ok,
-            "abstracts_missing": articles - issues[0].abstracts_ok,
+            "book_reviews": issues[0].book_reviews,
+            "review_abstracts": issues[0].review_abstracts,
+            "abstracts_required": issues[0].abstracts_required,
+            "abstracts_missing": issues[0].abstracts_missing,
         }
     # 年度模式不生成摘要段（spec：年度只含目录）
     return {
         "zh_entries": zh,
         "en_entries": en,
         "column_entries": col,
+        "book_symposium_entries": symposium,
         "articles": articles,
+        "book_reviews": sum(i.book_reviews for i in issues),
+        "review_abstracts": 0,
+        "abstracts_required": 0,
         "abstracts_ok": 0,
         "abstracts_missing": 0,
     }
@@ -195,7 +204,9 @@ def _empty_result(mode: str, dry_run: bool, message: str) -> dict:
         "outputs": [],
         "issue": None,
         "counts": {"zh_entries": 0, "en_entries": 0, "column_entries": 0,
-                   "articles": 0, "abstracts_ok": 0, "abstracts_missing": 0},
+                   "book_symposium_entries": 0, "articles": 0, "book_reviews": 0,
+                   "review_abstracts": 0, "abstracts_required": 0,
+                   "abstracts_ok": 0, "abstracts_missing": 0},
         "warnings": [message],
         "missing": [],
         "annual": None,
@@ -229,10 +240,28 @@ def _emit(obj: dict, as_json: bool) -> None:
         if a.get("missing_issues"):
             print(f"  缺期：{','.join(str(n) for n in a['missing_issues'])}")
     c = obj["counts"]
-    print(f"目录条目：中文 {c['zh_entries']} / 英文 {c['en_entries']}；"
-          f"文章 {c['articles']}（摘要取到 {c['abstracts_ok']}）")
+    heading = (f"目录条目：中文 {c['zh_entries']} / 英文 {c['en_entries']}；"
+               f"文章 {c['articles']}")
+    annual = obj.get("mode") == "annual" or bool(obj.get("annual"))
+    reviews = c.get("book_reviews", 0)
+    if annual:
+        print(heading)
+    elif reviews:
+        print(heading)
+        required = c.get("abstracts_required", c["articles"] - reviews)
+        parts = []
+        if required:
+            parts.append(f"中文摘要 {c['abstracts_ok'] - c.get('review_abstracts', 0)}/{required} 篇")
+        parts.append(f"书评 {reviews} 篇，摘要选填")
+        if c.get("review_abstracts"):
+            parts.append(f"书评摘要已收录 {c['review_abstracts']} 篇")
+        print("；".join(parts))
+    else:
+        print(heading + f"（摘要取到 {c['abstracts_ok']}）")
     for line in obj.get("warnings") or []:
         print(f"WARNING: {line}", file=sys.stderr)
+    for line in obj.get("missing") or []:
+        print(f"待补：{line}", file=sys.stderr)
     for path in obj.get("outputs") or []:
         print(f"{'计划输出' if obj['dry_run'] else '输出'}：{path}")
     if obj["dry_run"]:
@@ -358,7 +387,7 @@ def _run_annual(args, out_root: str, as_json: bool) -> int:
         "dry_run": bool(args.dry_run),
         "outputs": [docx_path],
         "issue": _annual_issue_json(args, out_root, year, plan.data),
-        "counts": _counts(plan.data),
+        "counts": _counts(plan.data, annual=True),
         "warnings": warnings,
         "missing": [],
         "annual": {

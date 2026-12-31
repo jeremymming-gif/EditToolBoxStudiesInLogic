@@ -2391,6 +2391,7 @@ class IssuePage(BasePage):
         self._status: dict = {step["key"]: "idle" for step in self.STEPS}
         self._run_results: list = []
         self._dirpush_payload = None
+        self._dirpush_box = None
         self._content_box = ft.Column(spacing=10)
         self._params_box = ft.Column(spacing=10)
         self._step_pages: list = []
@@ -3091,6 +3092,8 @@ class IssuePage(BasePage):
         合并清空后显示「本次合并正在运行…」，避免旧产物冒充本轮。
         """
         self._active_step = key
+        if key == "dirpush":
+            DIRPUSH.started(self)
         if key == "toc":
             from services import toc_settings as TS
             panel = getattr(self, "_toc_panel", None)
@@ -3694,6 +3697,7 @@ class IssuePage(BasePage):
         self._status = {step["key"]: "idle" for step in self.STEPS}
         # BUG-07：换期清掉上一期的推送结果，避免旧 JSON 串到新一期。
         self._dirpush_payload = None
+        DIRPUSH.refresh_result(self)
         self._issue_order_panel = None
         self._issue_paging_panel = None
         # 目录面板缓存里有上一期的栏目表/预览；重建，避免带进新一期。
@@ -4044,8 +4048,8 @@ class IssuePage(BasePage):
             # BUG-07：rc≠0 或 JSON ok=false（含同名覆盖失败）都算失败；
             # 产物只认本次引擎 JSON 里真实存在的 outputs[]，不靠日志行猜路径。
             state = DIRPUSH.run_state(code, cancelled, payload)
-            artifact = DIRPUSH.result_artifact(payload, cancelled=cancelled)
-            self._dirpush_payload = payload
+            artifact = DIRPUSH.result_artifact(payload, cancelled=cancelled, code=code)
+            self._dirpush_payload = None if cancelled else payload
         elif cancelled:
             state = "cancelled"
         elif code == 0:
@@ -4214,6 +4218,7 @@ class IssuePage(BasePage):
         self._refresh_merge_result()
 
     def _refresh_steps(self) -> None:
+        DIRPUSH.refresh_result(self)
         if self._log is not None:
             self._sync_log_dock()
         self._sync_header()
