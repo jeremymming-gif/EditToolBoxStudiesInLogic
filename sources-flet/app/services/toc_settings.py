@@ -53,6 +53,18 @@ def normalize(raw) -> dict:
     data["titleWrapLimit"] = _float(raw.get("titleWrapLimit"), 20.0)
     data["titleWrapLimitEN"] = _float(raw.get("titleWrapLimitEN"), 30.0)
     data["singlePageToc"] = bool(raw.get("singlePageToc", True))
+    overrides = raw.get("entryOverrides")
+    if isinstance(overrides, dict):
+        clean = {}
+        fields = ("zhTitle", "enTitle", "zhAuthors", "enAuthors")
+        for name, values in overrides.items():
+            if isinstance(name, str) and isinstance(values, dict):
+                item = {key: value for key, value in values.items()
+                        if key in fields and isinstance(value, str)}
+                if item:
+                    clean[name] = item
+        if clean:
+            data["entryOverrides"] = clean
     return data
 
 

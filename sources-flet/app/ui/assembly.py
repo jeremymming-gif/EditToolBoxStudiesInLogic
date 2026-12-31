@@ -229,6 +229,12 @@ def build_step_call(page, key: str) -> EB.EngineCall:
                 page.set_field("toc_report", latest)
         if not report:
             raise ValueError('请先选信息检查报告（可运行「检查 tex 信息」生成）')
+        # 兼容旧入口保留手选报告/设置；候选交易在下方单独做期根校验。
+        candidate = TOC.candidate_mode(page)
+        if candidate:
+            identity_error = TOC.candidate_issue_error(page, report, page.field("toc_settings"))
+            if identity_error:
+                raise ValueError(identity_error)
         # 批 121 A6：整期装配与面板共用同一份自动保存后的栏目设置。
         # 面板在场 → 校验 + 自动保存（失败显式中止）；否则按「已保存默认文件 → recent」回退。
         settings = ""
@@ -256,10 +262,28 @@ def build_step_call(page, key: str) -> EB.EngineCall:
             result_json = TOC.ensure_result_dir(report)
         except OSError:
             result_json = TOC.legacy_result_json_path(report)
-        return EB.toc_call(report=report, template=_recent(page, "toc_template"),
+        if candidate:
+            identity_error = TOC.candidate_issue_error(page, report, settings)
+            if identity_error:
+                raise ValueError(identity_error)
+        if candidate:
+            result_json = TOC.candidate_result_path(report)
+            if panel is not None:
+                panel._candidate_requested = False
+        call = EB.toc_call(report=report, candidate=candidate, template=_recent(page, "toc_template"),
                            settings=settings,
                            text_only=bool(_toc_text_only(page)),
                            result_json=result_json)
+        if candidate:
+            if panel is None:
+                panel = toc_panel(page)
+                panel.values = TOC.submitted_settings(call)
+                panel.selected = list(panel.values.get("columnArticles") or [])
+                panel._saved_snapshot = panel._snapshot()
+                panel._loaded_path = settings or TS.path_for(os.path.dirname(report))
+                panel._loaded_report = report
+            panel.remember_candidate_call(call)
+        return call
     if key == "merge":
         return EB.merge_call(
             folder=issue, out=page.field("merge_out"),
@@ -482,6 +506,10 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
             if call is None:
                 # 懒构建：前一步（infocheck）刚产出的报告要让 toc 在这里自动发现。
                 call = build_step_call(page, key)
+            if key == "toc":
+                page._toc_candidate_active = ("--candidate" in call.argv or "--adopt-candidate" in call.argv)
+                if page._toc_candidate_active:
+                    toc_panel(page).begin_candidate(call)
         except (ValueError, RuntimeError) as exc:
             duration = round((time.monotonic() - started) * 1000, 1)
             status = StepStatus("error", exit_code=None, duration_ms=duration,
@@ -499,6 +527,8 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
         _result_reset(page)
         CK.before_issue_step(page, key)
         if page.app.begin_run(call) is False:
+            if key == "toc" and getattr(page, "_toc_candidate_active", False):
+                after_step(page, key, call, -1, True, "")
             _mark_pending(page, results, keys[position:], "cancelled")
             break
 
@@ -525,6 +555,8 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
                 page.app.toast(f"任务启动失败：{exc}")
                 page.app.mark("run_start_error", step=key, error=str(exc))
             results.append(_record(key, status))
+            if key == "toc" and getattr(page, "_toc_candidate_active", False):
+                after_step(page, key, call, -1, cancelled, "")
             _mark_pending(page, results, keys[position + 1:],
                           "cancelled" if cancelled else "skipped")
             break
@@ -546,7 +578,7 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
             page.app.finish_run(followup, code)
         duration = round((time.monotonic() - started) * 1000, 1)
         cancelled = bool(getattr(page.app, "cancel_requested", False))
-        stop_sequence = code >= 2 or code < 0
+        stop_sequence = code >= 2 or code < 0 or (key == "toc" and "--candidate" in call.argv)
         if key == "dirpush":
             # BUG-07：rc≠0 / JSON ok=false（含同名覆盖失败）都算失败；产物只认
             # 本次引擎 JSON outputs[] 里真实存在的文件，不再拿日志行末尾猜路径。
@@ -597,6 +629,9 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
                 if state == "error" and code == 0:
                     # 引擎 rc=0 但 JSON ok=false（如覆盖失败）：不得显示「完成」。
                     text = '失败 · 引擎报告本次没有生成（见日志）'
+            if key == "toc" and getattr(page, "_toc_candidate_active", False):
+                text = toc_panel(page)._candidate_status
+                level, artifact = "warn", ""
             _result_show(page, text, level, artifact)
             if artifact:
                 page.app.store.set_recent("issue_dir", page.field("issue_dir"))
@@ -648,6 +683,17 @@ def after_step(page, key: str, call: EB.EngineCall, code: int, cancelled: bool,
     last 表示这是本次运行的最后一步：toc 结束（成功/失败/取消）时页面据此
     决定是否收起已自动展开的日志 dock（整期串行中间步保持展开）。
     """
+    if key == "toc" and any(flag in getattr(call, "argv", ()) for flag in ("--candidate", "--adopt-candidate")):
+        toc_panel(page).finish_candidate(call, code, cancelled)
+        page._active_step = ""
+        collapse = getattr(page, "_collapse_log", None)
+        if callable(collapse):
+            collapse()
+        box = getattr(page, "_toc_box", None)
+        if box is not None:
+            box.controls = [toc_panel(page).candidate_view(actions=False)]
+            page._safe_update(box)
+        return
     if key == "cleantemp":
         # T3：整期串行里显式勾选清理时，同一份 JSON 也落成正式结果（绑 root+
         # operationId），cancelled/partial 同样刷新真实结果态，不能只看 rc0。

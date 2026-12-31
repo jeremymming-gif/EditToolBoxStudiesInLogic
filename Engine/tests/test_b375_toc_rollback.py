@@ -493,6 +493,308 @@ def case_builtin_empty_template(root: Path) -> None:
                       and not backup_leaks(root), result.error)
 
 
+def case_candidate_transactions(root: Path) -> None:
+    """B-408: synthetic files only; no layout, user settings or library lookup."""
+    from slcn import toccandidate as tc
+
+    names = ("Chinese Content.tex", "contents.tex", "Chinese Content.pdf", "contents.pdf")
+
+    def fixture(label, *, absent=False, partial=False):
+        issue = root / label
+        issue.mkdir(parents=True)
+        report, settings = issue / "report.txt", issue / "目录设置.json"
+        report.write_text("SYNTHETIC REPORT", encoding="utf-8")
+        settings.write_text("{}", encoding="utf-8")
+        toc = issue / TOC_NAME
+        if not absent:
+            toc.mkdir()
+            for n in names[:2] if partial else names:
+                (toc / n).write_text("OLD " + n, encoding="utf-8")
+            (toc / "keep.txt").write_text("UNRELATED", encoding="utf-8")
+            (toc / ".keep.candidate-other").write_text("KEEP HIDDEN", encoding="utf-8")
+        return report, settings, toc
+
+    def build(folder):
+        for n in names:
+            (folder / n).write_text("NEW " + n, encoding="utf-8")
+        (folder / "unrelated.log").write_text("NOT DELIVERED", encoding="utf-8")
+        return {"zh": 1, "en": 2}
+
+    def rejects(label, call):
+        try:
+            call()
+        except (ValueError, OSError):
+            check("B408 拒绝 " + label, True)
+        else:
+            check("B408 拒绝 " + label, False)
+
+    for kind in ("full", "partial", "absent"):
+        report, settings, toc = fixture("success-" + kind, absent=kind == "absent", partial=kind == "partial")
+        before = snapshot(toc) if toc.exists() else None
+        expected = tc.inputs(report, settings)
+        result = tc.prepare(report, settings, build, expected=expected)
+        check("B408 准备不动正式目录 " + kind,
+              (snapshot(toc) if toc.exists() else None) == before and not result["adopted"])
+        check("B408 返回契约 " + kind, set(result) == {
+            "candidateId", "candidateDir", "pages", "adopted", "backupDir", "tocDir"}
+            and result["pages"] == {"zh": 1, "en": 2}
+            and result["backupDir"] == "" and result["tocDir"] == result["candidateDir"]
+            and Path(result["candidateDir"]).is_absolute())
+        adopted = tc.adopt(report, settings, result["candidateId"], expected=expected)
+        backup = Path(adopted["backupDir"])
+        check("B408 四件采用及持久备份 " + kind,
+              adopted["adopted"] and Path(adopted["tocDir"]) == toc.resolve()
+              and backup.is_absolute() and backup.is_dir() and ".toolbox-tmp" not in backup.parts
+              and all((toc / n).read_text() == "NEW " + n for n in names)
+              and all((backup / n).read_text() == "OLD " + n for n in names if before and n in before))
+        check("B408 无关文件保留 " + kind, not (toc / "unrelated.log").exists()
+              and (before is None or all(snapshot(toc)[n] == before[n]
+                   for n in before if n not in names)))
+        rejects("已采用 token " + kind, lambda: tc.adopt(report, settings, result["candidateId"]))
+
+    # Detect mutations during build even when callers do not pass expected.
+    for subject in ("report", "settings", *names):
+        report, settings, toc = fixture("during-" + subject.replace(" ", "_"))
+        path = report if subject == "report" else settings if subject == "settings" else toc / subject
+        def changing(folder):
+            pages = build(folder)
+            path.write_text("CHANGED", encoding="utf-8")
+            return pages
+        rejects("build 内输入变化 " + subject, lambda: tc.prepare(report, settings, changing))
+        check("B408 失败生成不公布 token " + subject,
+              not (report.parent / ".toolbox-tmp" / ".toc-candidate-current").exists())
+
+    for subject in ("report", "settings", *names):
+        report, settings, toc = fixture("stale-" + subject.replace(" ", "_"))
+        expected = tc.inputs(report, settings)
+        path = report if subject == "report" else settings if subject == "settings" else toc / subject
+        path.write_text("CHANGED BEFORE CLI READ", encoding="utf-8")
+        rejects("CLI 读取前快照过期 " + subject,
+                lambda: tc.prepare(report, settings, build, expected=expected))
+        check("B408 过期快照无工作目录 " + subject, not (report.parent / ".toolbox-tmp").exists())
+
+    for subject in ("report", "settings", *names, *("candidate-" + n for n in names), "manifest"):
+        report, settings, toc = fixture("tamper-" + subject.replace(" ", "_"))
+        result = tc.prepare(report, settings, build)
+        if subject == "report":
+            path = report
+        elif subject == "settings":
+            path = settings
+        elif subject == "manifest":
+            path = Path(result["candidateDir"]) / ".candidate.json"
+        elif subject.startswith("candidate-"):
+            path = Path(result["candidateDir"]) / subject[len("candidate-"):]
+        else:
+            path = toc / subject
+        path.write_text("TAMPERED", encoding="utf-8")
+        before = snapshot(toc)
+        rejects("采用时篡改 " + subject, lambda: tc.adopt(report, settings, result["candidateId"]))
+        check("B408 篡改拒绝不备份不落位 " + subject,
+              snapshot(toc) == before and not (report.parent / ".toolbox-backups").exists())
+
+    for target_kind in ("settings", "old", "candidate"):
+        for missing in (False, True):
+            report, settings, toc = fixture(f"missing-{target_kind}-{missing}", partial=True)
+            if missing and target_kind == "settings":
+                settings.unlink()
+            result = tc.prepare(report, settings, build)
+            path = (settings if target_kind == "settings" else toc / names[3]
+                    if target_kind == "old" else Path(result["candidateDir"]) / names[3])
+            if path.exists():
+                path.unlink()
+            else:
+                path.write_text("APPEARED", encoding="utf-8")
+            rejects(f"缺失状态变化 {target_kind}/{missing}",
+                    lambda: tc.adopt(report, settings, result["candidateId"]))
+
+    for kind in ("report", "settings", "toc", "old", "candidate", "folder", "work", "meta", "hardlink"):
+        report, settings, toc = fixture("link-" + kind)
+        result = tc.prepare(report, settings, build)
+        folder = Path(result["candidateDir"])
+        path = {"report": report, "settings": settings, "toc": toc, "old": toc / names[0],
+                "candidate": folder / names[0], "folder": folder,
+                "work": report.parent / ".toolbox-tmp", "meta": folder / ".candidate.json",
+                "hardlink": folder / names[0]}[kind]
+        moved = path.with_name(path.name + "-moved")
+        path.rename(moved)
+        if kind == "hardlink":
+            os.link(moved, path)
+        else:
+            path.symlink_to(moved, target_is_directory=moved.is_dir())
+        rejects("链接 " + kind, lambda: tc.adopt(report, settings, result["candidateId"]))
+        check("B408 链接拒绝无备份 " + kind, not (report.parent / ".toolbox-backups").exists())
+
+    report, settings, toc = fixture("cross-a")
+    other_report, other_settings, other_toc = fixture("cross-b")
+    result = tc.prepare(report, settings, build)
+    rejects("跨期 settings", lambda: tc.prepare(report, other_settings, build))
+    rejects("跨期 token", lambda: tc.adopt(other_report, other_settings, result["candidateId"]))
+    rejects("路径穿越 token", lambda: tc.adopt(report, settings, "../../bad"))
+    rejects("Unicode token", lambda: tc.adopt(report, settings, "无效"))
+    newer = tc.prepare(report, settings, build)
+    rejects("旧候选 token", lambda: tc.adopt(report, settings, result["candidateId"]))
+    extra_report = report.with_name("same-content.txt")
+    extra_report.write_bytes(report.read_bytes())
+    rejects("相同内容不同报告路径", lambda: tc.adopt(extra_report, settings, newer["candidateId"]))
+    captured = tc.inputs(report, settings)
+    settings.write_text('{"changed": true}', encoding="utf-8")
+    rejects("adopt expected 过期", lambda: tc.adopt(report, settings, newer["candidateId"], expected=captured))
+
+    # Same bytes are still stale after an atomic settings-file replacement.
+    report, settings, toc = fixture("same-settings-replaced")
+    expected = tc.inputs(report, settings)
+    same_bytes = settings.read_bytes()
+    temp_settings = settings.with_suffix(".replacement")
+    temp_settings.write_bytes(same_bytes)
+    os.replace(temp_settings, settings)
+    rejects("同内容设置原子重保存使 prepare 快照失效",
+            lambda: tc.prepare(report, settings, build, expected=expected))
+    candidate = tc.prepare(report, settings, build)
+    temp_settings.write_bytes(settings.read_bytes())
+    os.replace(temp_settings, settings)
+    rejects("同内容设置原子重保存使 adopt 失效",
+            lambda: tc.adopt(report, settings, candidate["candidateId"]))
+
+    # BaseException models cancellation/process interruption at the build point.
+    # The in-process transaction lock must be released so the same issue can retry.
+    report, settings, toc = fixture("cancel-reenter")
+    class SyntheticCancel(BaseException):
+        pass
+    def cancel_build(folder):
+        raise SyntheticCancel("cancelled preview")
+    try:
+        tc.prepare(report, settings, cancel_build)
+    except SyntheticCancel:
+        check("B408 取消异常传播", True)
+    else:
+        check("B408 取消异常传播", False)
+    retried = tc.prepare(report, settings, build)
+    check("B408 取消后可重入 prepare",
+          retried["candidateDir"] and not (report.parent / ".toolbox-tmp" / ".toc-candidate.lock").exists())
+    adopted_after_cancel = tc.adopt(report, settings, retried["candidateId"])
+    check("B408 取消后可重入 adopt", adopted_after_cancel["adopted"])
+
+    # Exercise the real CLI-owned process lock with process death inside build.
+    # Only synthetic issue/state trees are passed to the child process.
+    from slcn import issuewrite
+    for death in ("exit", "terminate"):
+        report, settings, toc = fixture("process-death-" + death)
+        child = r'''
+import os, signal, sys
+from pathlib import Path
+from slcn import issuewrite, toccandidate
+report, settings = map(Path, sys.argv[1:3])
+def build(folder):
+    (folder / "interrupted.txt").write_text("synthetic interrupted build")
+    if sys.argv[3] == "exit":
+        os._exit(23)
+    os.kill(os.getpid(), signal.SIGTERM)
+with issuewrite.issue_write_guard(report.parent):
+    toccandidate.prepare(report, settings, build)
+'''
+        state = report.parent.parent / ("isolated-process-state-" + death)
+        env = dict(os.environ, SLCN_ISSUE_STATE_DIR=str(state))
+        proc = subprocess.run([PY, "-c", child, str(report), str(settings), death],
+                              env=env, cwd=ENGINE, capture_output=True, text=True, timeout=15)
+        check("B408 build 进程实际退出 " + death, proc.returncode != 0
+              and bool(list((report.parent / ".toolbox-tmp").glob("toc-candidate-*/interrupted.txt"))),
+              proc.stderr)
+        # Legacy mkdir locks from the previous implementation must not block.
+        legacy = report.parent / ".toolbox-tmp" / ".toc-candidate.lock"
+        legacy.mkdir()
+        with patch.dict(os.environ, {"SLCN_ISSUE_STATE_DIR": str(state)}):
+            with issuewrite.issue_write_guard(report.parent):
+                retried = tc.prepare(report, settings, build)
+                done = tc.adopt(report, settings, retried["candidateId"])
+        check("B408 崩溃及旧目录锁后重入 " + death, done["adopted"] and legacy.is_dir())
+
+    # Successful receipt callback sees committed files; callback failure rolls
+    # the fixed four-file group back to its exact initial state.
+    report, settings, toc = fixture("receipt-success")
+    before = snapshot(toc)
+    receipt = report.parent / "formal-receipt.json"
+    candidate = tc.prepare(report, settings, build)
+    seen = []
+    def write_receipt(result):
+        seen.append(result)
+        temp_receipt = receipt.with_suffix(".tmp")
+        temp_receipt.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp_receipt, receipt)
+    adopted_receipt = tc.adopt(report, settings, candidate["candidateId"], on_commit=write_receipt)
+    check("B408 on_commit 成功回执", bool(seen) and json.loads(receipt.read_text()) == adopted_receipt
+          and adopted_receipt["adopted"] and snapshot(toc) != before)
+
+    for kind in ("full", "partial", "absent"):
+        for cancelled in (False, True):
+            report, settings, toc = fixture(f"receipt-failure-{kind}-{cancelled}",
+                                           absent=kind == "absent", partial=kind == "partial")
+            before = snapshot(toc) if toc.exists() else None
+            candidate = tc.prepare(report, settings, build)
+            called = []
+            def reject_receipt(result):
+                called.append(result)
+                check(f"B408 回调位于四件写入后 {kind}/{cancelled}",
+                      result["adopted"] and Path(result["tocDir"]) == toc.resolve()
+                      and all((toc / n).read_text() == "NEW " + n for n in names))
+                if cancelled:
+                    raise SyntheticCancel("SYNTHETIC RECEIPT CANCELLATION")
+                raise RuntimeError("SYNTHETIC RECEIPT FAILURE")
+            try:
+                tc.adopt(report, settings, candidate["candidateId"], on_commit=reject_receipt)
+            except SyntheticCancel:
+                check(f"B408 回调取消传播 {kind}", cancelled)
+            except OSError:
+                check(f"B408 回调失败转公共错误 {kind}", not cancelled)
+            else:
+                check(f"B408 回调失败拒绝 {kind}/{cancelled}", False)
+            check(f"B408 回调失败后四件/缺件状态恢复 {kind}/{cancelled}", bool(called)
+                  and (snapshot(toc) if toc.exists() else None) == before)
+            retried = tc.prepare(report, settings, build)
+            check(f"B408 回调失败后重入 {kind}/{cancelled}",
+                  tc.adopt(report, settings, retried["candidateId"])["adopted"])
+
+    for missing in (False, True):
+        for failure in range(4):
+            report, settings, toc = fixture(f"rollback-{missing}-{failure}", absent=missing)
+            before = snapshot(toc) if toc.exists() else None
+            result = tc.prepare(report, settings, build)
+            original_replace = os.replace
+            fired = []
+            def fail_once(source, target):
+                target = Path(target)
+                if target.parent == toc.resolve() and target.name == names[failure] and not fired:
+                    fired.append(True)
+                    raise OSError("SYNTHETIC REPLACE FAILURE")
+                return original_replace(source, target)
+            with patch.object(tc.os, "replace", side_effect=fail_once):
+                rejects(f"替换步骤失败 {missing}/{failure}",
+                        lambda: tc.adopt(report, settings, result["candidateId"]))
+            check(f"B408 成组恢复文件集合及 SHA {missing}/{failure}", bool(fired)
+                  and (snapshot(toc) if toc.exists() else None) == before)
+            check(f"B408 失败保留持久备份 {missing}/{failure}",
+                  len(list((report.parent / ".toolbox-backups").glob("toc-*"))) == 1)
+
+    for value in ({"zh": 0, "en": 1}, {"zh": True, "en": 1}, {"zh": 1},
+                  {"zh": 1, "en": 3}, None):
+        report, settings, toc = fixture("bad-pages-" + uuid_hex())
+        def invalid(folder):
+            build(folder)
+            return value
+        rejects("无效页数 " + str(value), lambda: tc.prepare(report, settings, invalid))
+
+    report, settings, toc = fixture("build-error")
+    def boom(folder):
+        raise RuntimeError("SYNTHETIC BUILD ERROR")
+    rejects("build 异常转公共错误", lambda: tc.prepare(report, settings, boom))
+    rejects("缺四件套", lambda: tc.prepare(report, settings, lambda folder: {"zh": 1, "en": 1}))
+    check("B408 生成失败原件完整", all((toc / n).read_text() == "OLD " + n for n in names))
+
+
+def uuid_hex() -> str:
+    import uuid
+    return uuid.uuid4().hex
+
+
 def main() -> int:
     print("B-375 失败回滚：--place 失败时 000 不得留下混合半成品")
     root = Path(tempfile.mkdtemp(prefix="slcn_b375_rollback_"))
@@ -516,6 +818,7 @@ def main() -> int:
         case_generated_overwrite_guard(root / "guard")
         case_generated_normal_replacement(root / "normal")
         case_builtin_empty_template(root / "empty")
+        case_candidate_transactions(root / "candidate")
     finally:
         force_rmtree(root)
     print("\n" + "=" * 64)

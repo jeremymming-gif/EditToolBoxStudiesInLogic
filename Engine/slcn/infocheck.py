@@ -30,6 +30,7 @@ import datetime as _dt
 import json
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from . import pdfmerge as _pm
@@ -109,7 +110,7 @@ def no_chinese(s: str) -> bool:
 
 
 def extract_latex_value(line: str) -> str:
-    """从 tex 的一行里取出「真正的值」：先去掉注释，再取**最后一个**花括号组。
+    """从 tex 的一行里取出「真正的值」：去注释后取最后一个完整外层组。
 
     上游直接拿整行当作者名，于是报告里会粘上中文注释（见模块开头第 1 条差异）。
     """
@@ -124,13 +125,58 @@ def extract_latex_value(line: str) -> str:
             code = line[:i]
             break
         i += 1
-    # 第 2 步：取最后一个花括号组的内容
-    open_at = code.rfind("{")
-    if open_at >= 0:
-        close_at = code.rfind("}")
-        if close_at > open_at:
-            return code[open_at + 1:close_at].strip()
+    # 第 2 步：嵌套组属于值本身，转义花括号不参与配平。
+    depth = 0
+    start = 0
+    value = None
+    i = 0
+    while i < len(code):
+        if code[i] == "\\":
+            i += 2
+            continue
+        if code[i] == "{":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif code[i] == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                value = code[start:i]
+        i += 1
+    if value is not None:
+        return value.strip()
     return code.strip()
+
+
+def _author_value(line: str) -> str:
+    r"""保全姓名，去掉通讯标记；TeX 重音转 Unicode 供目录直接使用。"""
+    value = extract_latex_value(line)
+    # 仅移除 Letter 通讯标记及其常见上标包装，不吞掉其他姓名内容。
+    letter = r"\\Letter\b\s*"
+    text_letter = r"\\text\s*\{\s*" + letter + r"\}"
+    value = re.sub(r"\$\s*\^\s*(?:\{\s*" + text_letter
+                   + r"\s*\}|" + text_letter + r")\s*\$", "", value)
+    value = re.sub(r"\\textsuperscript\s*\{\s*" + letter + r"\}", "", value)
+    value = re.sub(letter, "", value)
+    return decode_author_accents(value).strip()
+
+
+def decode_author_accents(value: str) -> str:
+    r"""将姓名中的 TeX 单字母重音转成 NFC Unicode，其他内容原样保留。"""
+    accents = {
+        "`": "\u0300", "'": "\u0301", "^": "\u0302", '"': "\u0308",
+        "~": "\u0303", "=": "\u0304", ".": "\u0307", "u": "\u0306",
+        "v": "\u030c", "H": "\u030b", "c": "\u0327", "k": "\u0328",
+        "r": "\u030a", "b": "\u0331", "d": "\u0323",
+    }
+
+    def accent(match: re.Match) -> str:
+        base = match.group(2) or match.group(3)
+        return unicodedata.normalize("NFC", base + accents[match.group(1)])
+
+    value = re.sub(r"\\([`'\^\"~=\.]|[uvHckrbd](?![A-Za-z]))\s*(?:\{([A-Za-z])\}|([A-Za-z]))",
+                   accent, value)
+    return value
 
 
 def extract_title(text: str) -> str | None:
@@ -351,7 +397,7 @@ def process_folders(path: str, out_dir: str | None = None,
 
                 if "第一作者姓名" in line or "Insert the first author name." in line:
                     if i + 1 < len(lines):
-                        val = extract_latex_value(lines[i + 1])
+                        val = _author_value(lines[i + 1])
                     else:
                         log(f"⚠️ {name}.tex 第 {i + 2} 行不存在（关键词出现在文件末尾），该字段留空。")
                         val = ""
@@ -367,7 +413,7 @@ def process_folders(path: str, out_dir: str | None = None,
                 #    且行首是 `%` 的（被注释掉的模板行）要跳过 —— 与上游一致。
                 if ("第二作者姓名" in line or "Insert the second author if" in line) \
                         and not line.startswith("%"):
-                    val = extract_latex_value(line)
+                    val = _author_value(line)
                     if no_chinese(val):
                         output.append(f"第二作者英文: {val}\n")
                         art.secondAuthorEnglish = val
@@ -378,7 +424,7 @@ def process_folders(path: str, out_dir: str | None = None,
 
                 if ("第三作者姓名" in line or "Insert the third author if" in line) \
                         and not line.startswith("%"):
-                    val = extract_latex_value(line)
+                    val = _author_value(line)
                     if no_chinese(val):
                         output.append(f"第三作者英文: {val}\n")
                         art.thirdAuthorEnglish = val

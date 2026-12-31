@@ -2512,6 +2512,10 @@ class App:
     def stop_run(self) -> None:
         if not self.running:
             return
+        # 采用只有本地四件套提交，没有编译。不能在逐文件替换时杀掉进程。
+        if "--adopt-candidate" in getattr(self.current_call, "argv", ()):
+            self.toast("正在备份并替换目录，请等本次写入完成。")
+            return
         self.cancel_requested = True
         self.mark("cancel_requested", pid=getattr(self.proc, "pid", None),
                   entry=self.current_call.entry if self.current_call else "")

@@ -956,3 +956,16 @@ def test_two_label_line_opens_declared_report_not_dir(tmp_path, monkeypatch):
     assert "无法核实" in page._result.title.value
     assert not page._result.open_btn.visible and not page._result.copy_btn.visible
     assert not page._artifact_row.visible and not page._result.artifact
+
+
+def test_toc_candidate_can_stop_before_adoption_but_not_mid_replacement(monkeypatch):
+    app = _run_shim(running=True)
+    app.cancel_requested = False
+    stopped = []
+    monkeypatch.setattr(M.EB, "kill_tree", stopped.append)
+    app.current_call = SimpleNamespace(entry="toc.py", argv=["--adopt-candidate", "id"])
+    M.App.stop_run(app)
+    assert not stopped and not app.cancel_requested and "替换目录" in app.toasts[-1]
+    app.current_call = SimpleNamespace(entry="toc.py", argv=["--candidate"])
+    M.App.stop_run(app)
+    assert stopped == [app.proc] and app.cancel_requested

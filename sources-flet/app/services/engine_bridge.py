@@ -1348,14 +1348,20 @@ def infocheck_call(*, folder: str, preview: bool = False) -> EngineCall:
 
 
 def toc_call(*, report: str, template: str = "", text_only: bool = False,
-             result_json: str = "", preview: bool = False, settings: str = "") -> EngineCall:
+             result_json: str = "", preview: bool = False, settings: str = "",
+             candidate: bool = False, adopt_candidate: str = "") -> EngineCall:
     # B-117：调用方传什么值都按布尔语义走，避免字符串 "false" 被当成真值。
     text_only = bool(text_only)
     args = ["--report", report]
-    _append_opt(args, "--template", template)
+    if not candidate and not adopt_candidate:
+        _append_opt(args, "--template", template)
     _append_opt(args, "--settings", settings)
     if preview:
         args.append("--preview")
+    elif candidate:
+        args.append("--candidate")
+    elif adopt_candidate:
+        args.extend(["--adopt-candidate", str(adopt_candidate)])
     elif not text_only:
         args.extend(["--place", "--compile"])
     # 批 115 / D1-115-29：`--result-json` 无条件带（仅生成 tex 时也要写结构化结果，

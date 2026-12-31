@@ -1181,3 +1181,282 @@ def test_b407_begin_without_panel_uses_call_defaults_and_retry_replaces_snapshot
     call.argv.extend(["--settings", str(settings_path)])
     _b407_begin_toc(page, call=call)
     assert page._toc_run_settings == TS.read(str(settings_path))[0]
+
+# B-408: isolated candidate → inspect both PDFs → explicit adoption.
+def _b408_candidate(page, issue, report, *, token='synthetic-candidate'):
+    panel = ASM.toc_panel(page)
+    panel._candidate_requested = True
+    call = ASM.build_step_call(page, 'toc')
+    page._toc_candidate_active = True
+    panel.begin_candidate(call)
+    folder = issue / '.toolbox-tmp' / token
+    folder.mkdir(parents=True, exist_ok=True)
+    outputs = {}
+    for key in ('zhTex', 'enTex', 'zhPdf', 'enPdf'):
+        path = folder / (key + ('.pdf' if key.endswith('Pdf') else '.tex'))
+        path.write_text('synthetic only', encoding='utf-8')
+        outputs[key] = str(path)
+    payload = {'candidateId': token, 'candidateDir': str(folder), 'outputs': outputs,
+               'placed': {}, 'pages': {'zh': 1, 'en': 2}, 'adopted': False}
+    receipt = Path(call.argv[call.argv.index('--result-json') + 1])
+    receipt.write_text(json.dumps(payload), encoding='utf-8')
+    ASM.after_step(page, 'toc', call, 0, False, '')
+    return panel, call, payload
+
+
+def test_b408_mode_report_parent_000_prefix_and_tex_compat(tmp_path):
+    page, issue, report = _build_page(tmp_path)
+    assert '--candidate' not in ASM.build_step_call(page, 'toc').argv
+    folder = issue / '000 Table of Contents'
+    folder.mkdir()
+    (folder / 'Chinese Content.tex').write_text('synthetic', encoding='utf-8')
+    call = ASM.build_step_call(page, 'toc')
+    assert '--candidate' in call.argv
+    assert not set(('--template', '--compile', '--place')) & set(call.argv)
+    receipt = call.argv[call.argv.index('--result-json') + 1]
+    assert Path(receipt).parent == issue / '.toolbox-tmp'
+    assert receipt != TOC.result_json_path(str(report))
+    assert receipt != ASM.build_step_call(page, 'toc').argv[-1]
+    page.app.store.data.setdefault('options', {})['toc_text_only'] = True
+    assert '--candidate' not in ASM.build_step_call(page, 'toc').argv
+    assert '--compile' not in ASM.build_step_call(page, 'toc').argv
+    other = tmp_path / 'other'
+    other.mkdir()
+    other_report = other / '信息检查.txt'
+    other_report.write_text('other synthetic report', encoding='utf-8')
+    page.set_field('toc_report', str(other_report))
+    assert '--candidate' not in ASM.build_step_call(page, 'toc').argv
+    page.app.store.data['options']['toc_text_only'] = False
+    panel = ASM.toc_panel(page)
+    panel._candidate_requested = True
+    with pytest.raises(ValueError, match='不属于当前期目录'):
+        ASM.build_step_call(page, 'toc')
+
+
+def test_b408_engine_existing_flag_selects_candidate(tmp_path):
+    page, issue, report = _build_page(tmp_path)
+    panel = ASM.toc_panel(page)
+    panel.payload = {'hasExistingToc': True, 'protectedToc': True}
+    panel._preview_report = str(report)
+    panel._preview_binding = TOC.candidate_binding(page, str(report))
+    panel._preview_snapshot = panel._snapshot()
+    panel._preview_template = page.field('toc_template')
+    assert '--candidate' in ASM.build_step_call(page, 'toc').argv
+
+
+def test_b408_suggestions_preserve_typed_fields_and_no_legacy_schema_pollution(tmp_path):
+    page, issue, report = _build_page(tmp_path)
+    panel = ASM.toc_panel(page)
+    rows = [{'name': 'entry-one', 'zhTitle': '待补', 'enTitle': 'Title',
+             'zhAuthors': '甲', 'enAuthors': 'A', 'missing': ['zhTitle'],
+             'suggestions': {'zhTitle': '建议题名', 'zhAuthors': '甲，乙', 'enAuthors': 'A, B'}}]
+    panel.payload = {'metadataRows': rows}
+    labels = _button_labels(ft.Column(controls=panel._preview_card_lines(
+        panel.payload, str(report))))
+    assert any('3 项' in text for text in labels)
+    panel._set_entry_override('entry-one', 'zhTitle', '手填题名')
+    panel._apply_suggestions(rows, str(report))
+    assert panel.values['entryOverrides'] == {'entry-one': {
+        'zhTitle': '手填题名', 'zhAuthors': '甲，乙', 'enAuthors': 'A, B'}}
+    assert panel._candidate == {}
+    path, error = panel.sync_settings()
+    assert not error
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    assert data['entryOverrides']['entry-one']['zhAuthors'] == '甲，乙'
+    assert 'entryOverrides' not in TS.normalize(TS.defaults())
+    assert 'entryOverrides' not in TS.normalize({'entryOverrides': {}})
+    panel.payload = {}
+    panel._apply_suggestions(rows, str(report))
+    assert any('旧预览' in text for text in _texts(panel.feedback))
+
+
+def test_b408_candidate_preview_confirm_and_adopt_does_not_resave(tmp_path, monkeypatch):
+    page, issue, report = _build_page(tmp_path, settings={})
+    panel, call, payload = _b408_candidate(page, issue, report)
+    labels = _button_labels(panel.candidate_view())
+    assert '打开中文候选 PDF' in labels and '打开英文候选 PDF' in labels
+    assert any('尚未采用' in text for text in _texts(page._toc_result()))
+    assert not any('本次生成完成' in text for text in _texts(page._toc_result()))
+    opened = []
+    monkeypatch.setattr(page, 'open_artifact', lambda path, **kw: opened.append(path))
+    panel._candidate_open(payload['outputs']['zhPdf'], panel._candidate)(None)
+    assert opened == [payload['outputs']['zhPdf']]
+    submitted = []
+    monkeypatch.setattr(ASM, '_start', lambda p, key, c: submitted.append(c))
+    monkeypatch.setattr(panel, 'sync_settings', lambda **kw: pytest.fail('adoption must not save settings'))
+    confirmation = {}
+    monkeypatch.setattr(TOC.C, 'confirm', lambda *a, **kw: confirmation.update(kw))
+    panel._confirm_adopt()
+    assert not submitted
+    confirmation['on_confirm']()
+    assert len(submitted) == 1
+    adopt = submitted[0]
+    assert '--adopt-candidate' in adopt.argv and '--candidate' not in adopt.argv
+    assert not set(('--template', '--compile', '--place')) & set(adopt.argv)
+    assert adopt.argv[-1] == TOC.result_json_path(str(report))
+    panel.begin_candidate(adopt)
+    adopted = dict(payload, adopted=True, placed=payload['outputs'], backupDir=str(issue / 'backup'))
+    Path(TOC.result_json_path(str(report))).write_text(json.dumps(adopted), encoding='utf-8')
+    panel.finish_candidate(adopt, 0, False)
+    assert any('已采用并交付' in text for text in _texts(panel.feedback))
+    assert '打开正式英文目录 PDF' in _button_labels(panel.feedback)
+
+
+@pytest.mark.parametrize('change', ['settings', 'report', 'disk-settings', 'keep', 'cancel', 'failure', 'old-receipt'])
+def test_b408_stale_cancel_failed_or_kept_candidate_cannot_adopt(tmp_path, monkeypatch, change):
+    page, issue, report = _build_page(tmp_path, settings={})
+    panel, call, payload = _b408_candidate(page, issue, report)
+    old = panel._candidate
+    stale_open = panel._candidate_open(payload['outputs']['enPdf'], old)
+    opened, dispatched = [], []
+    monkeypatch.setattr(page, 'open_artifact', lambda *a, **kw: opened.append(a))
+    monkeypatch.setattr(ASM, '_start', lambda *a: dispatched.append(a))
+    if change == 'settings':
+        panel._set_value('columnName', 'changed')
+        panel._set_value('columnName', '')
+    elif change == 'report':
+        panel._on_report_changed(str(report))  # A→B→A must revoke old action identities
+    elif change == 'disk-settings':
+        Path(panel._candidate_settings).write_text('{}', encoding='utf-8')
+    elif change == 'keep':
+        panel._keep_original()
+    else:
+        panel.begin_candidate(call)
+        # Existing receipt cannot be accepted when this invocation writes nothing.
+        panel.finish_candidate(call, 2 if change == 'failure' else 0, change == 'cancel')
+    stale_open(None)
+    panel._start_adopt(old)
+    assert not dispatched and not opened
+    assert not panel._candidate_current(old)
+    assert not any('已采用并交付' in text for text in _texts(panel.feedback))
+
+
+def test_b408_adopt_settings_must_belong_to_issue(tmp_path, monkeypatch):
+    page, issue, report = _build_page(tmp_path, settings={})
+    panel, call, payload = _b408_candidate(page, issue, report)
+    outside = tmp_path / '目录设置.json'
+    outside.write_text('{}', encoding='utf-8')
+    page.set_field('toc_settings', str(outside))
+    monkeypatch.setattr(ASM, '_start', lambda *a: pytest.fail('outside settings must not run'))
+    panel._start_adopt(panel._candidate)
+    panel._candidate_requested = True
+    with pytest.raises(ValueError, match='设置必须位于'):
+        ASM.build_step_call(page, 'toc')
+
+
+def test_b408_compatible_preview_uses_original_template_and_protected_uses_candidate(tmp_path):
+    page, issue, report = _build_page(tmp_path)
+    folder = issue / '000 Table of Contents'
+    folder.mkdir()
+    (folder / 'contents.tex').write_text('synthetic compatibility placeholder', encoding='utf-8')
+    panel = ASM.toc_panel(page)
+    # With no current preview, existing products conservatively select a candidate.
+    assert TOC.candidate_mode(page)
+    panel.payload = {'hasExistingToc': True, 'protectedToc': False}
+    panel._preview_report = str(report)
+    panel._preview_binding = TOC.candidate_binding(page, str(report))
+    panel._preview_snapshot = panel._snapshot()
+    panel._preview_template = page.field('toc_template')
+    assert page._primary_label('toc') == '生成目录'
+    original = ASM.build_step_call(page, 'toc')
+    assert '--candidate' not in original.argv
+    assert '--compile' in original.argv and '--place' in original.argv
+    panel.payload['protectedToc'] = True
+    assert page._primary_label('toc') == '生成候选并预览'
+    assert '--candidate' in ASM.build_step_call(page, 'toc').argv
+    panel._candidate_requested = True
+    panel.payload['protectedToc'] = False
+    assert '--candidate' in ASM.build_step_call(page, 'toc').argv
+    assert not panel._candidate_requested  # separate button does not change the saved/default mode
+
+
+def test_b408_frozen_call_and_action_layout(tmp_path):
+    from dataclasses import dataclass
+    page, issue, report = _build_page(tmp_path)
+    panel = ASM.toc_panel(page)
+    @dataclass(frozen=True)
+    class FrozenCall:
+        argv: list[str]
+    call = FrozenCall(['toc.py', '--report', str(report), '--candidate',
+                       '--result-json', TOC.candidate_result_path(str(report))])
+    panel.begin_candidate(call)
+    panel.finish_candidate(call, 2, False)
+    assert not panel._candidate
+    rows = panel.params()
+    assert rows.index(panel.feedback) < rows.index(panel._metadata_box())
+    assert not any('首次生成也' in text for row in rows for text in _all_texts(row))
+    metadata = [{'name': f'entry-{n}', 'zhTitle': '题名', 'enTitle': 'Title',
+                 'zhAuthors': '甲', 'enAuthors': 'A', 'missing': [], 'suggestions': {}}
+                for n in range(16)]
+    panel.payload = {'metadataRows': metadata}
+    panel._metadata_box().controls = [TOC.C.CollapsibleSection(
+        panel.t, title='题名与署名', content=ft.Column(controls=panel._metadata_controls(metadata)),
+        expanded=False).root]
+    assert rows.index(panel.feedback) < rows.index(panel._metadata_box())
+
+
+def test_b408_replaced_panel_and_queued_input_change_reject_adoption(tmp_path, monkeypatch):
+    page, issue, report = _build_page(tmp_path)
+    panel, call, payload = _b408_candidate(page, issue, report)
+    candidate = panel._candidate
+    page._toc_panel = None  # issue switch discarded this panel
+    monkeypatch.setattr(ASM, '_start', lambda *a: pytest.fail('discarded panel must not submit'))
+    panel._start_adopt(candidate)
+    assert not panel._candidate_current(candidate)
+    page._toc_panel = panel
+    panel._candidate_requested = True
+    queued = ASM.build_step_call(page, 'toc')
+    panel._set_value('columnName', 'changed after submission')
+    with pytest.raises(ValueError, match='报告或设置已变化'):
+        panel.begin_candidate(queued)
+
+
+def test_b408_unedited_metadata_does_not_add_overrides(tmp_path):
+    page, issue, report = _build_page(tmp_path)
+    panel = ASM.toc_panel(page)
+    panel.payload = {'metadataRows': [{'name': 'synthetic-entry', 'zhTitle': 'original'}]}
+    panel._set_entry_override('synthetic-entry', 'zhTitle', 'original')
+    assert 'entryOverrides' not in panel._snapshot()
+    panel._set_entry_override('synthetic-entry', 'zhTitle', 'changed')
+    assert panel._snapshot()['entryOverrides'] == {'synthetic-entry': {'zhTitle': 'changed'}}
+    panel._set_entry_override('synthetic-entry', 'zhTitle', 'original')
+    assert 'entryOverrides' not in panel._snapshot()
+
+
+def test_b408_text_only_toggle_refreshes_primary_label_immediately(tmp_path, monkeypatch):
+    page, issue, report = _build_page(tmp_path)
+    monkeypatch.setattr(page.app, 'set_option', lambda key, value:
+                        page.app.store.data.setdefault('options', {}).__setitem__(key, value))
+    assert page._primary_label('toc') != '仅生成 tex'
+    panel = ASM.toc_panel(page)
+    panel._on_text_only_change(SimpleNamespace(control=SimpleNamespace(value=True)))
+    assert page._primary_label('toc') == '仅生成 tex'
+    panel._on_text_only_change(SimpleNamespace(control=SimpleNamespace(value=False)))
+    assert page._primary_label('toc') != '仅生成 tex'
+
+
+def test_b408_suggestions_refresh_missing_and_keep_one_action(tmp_path):
+    page, issue, report = _build_page(tmp_path)
+    panel = ASM.toc_panel(page)
+    rows = [{'name': 'entry-one', 'zhTitle': '', 'enTitle': 'Title',
+             'zhAuthors': '', 'enAuthors': 'A', 'missing': ['zhTitle', 'zhAuthors'],
+             'suggestions': {'zhTitle': '建议题名', 'zhAuthors': '甲，乙'}}]
+    panel.payload = {'metadataRows': rows}
+    panel._apply_suggestions(rows, str(report))
+    all_text = '\n'.join(_all_texts(panel.info)) + '\n' + '\n'.join(_all_texts(panel._metadata_box()))
+    assert '待补' not in all_text
+    assert '2 项' not in all_text
+    assert sum('沿用本期目录题名和署名' in text
+               for text in _button_labels(ft.Column(controls=panel._preview_card_lines(
+                   panel.payload, str(report))))) == 0
+
+
+def test_b408_adoption_action_only_in_feedback_and_products_remain_openable(tmp_path):
+    page, issue, report = _build_page(tmp_path)
+    panel, call, payload = _b408_candidate(page, issue, report)
+    feedback_labels = _button_labels(panel.candidate_view())
+    result_labels = _button_labels(panel.candidate_view(actions=False))
+    assert feedback_labels.count('采用此目录，替换正式目录…') == 1
+    assert '采用此目录，替换正式目录…' not in result_labels
+    assert '打开中文候选 PDF' in feedback_labels
+    assert '打开英文候选 PDF' in feedback_labels

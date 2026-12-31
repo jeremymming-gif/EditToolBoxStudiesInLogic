@@ -185,6 +185,62 @@ check("(b) 关键词落在文件末尾 → 该字段留空、有告警、**不�
       rep2.articles[0].firstAuthorChinese in (None, "") and any("不存在" in x for x in logs),
       f"{logs}")
 
+print("\n── (b408) 嵌套通讯标记：前三位作者完整取值与双语目录串联 ──")
+_author_markers = (r"$^{\text{\Letter}}$", r" $^\text{\Letter}$",
+                   r"\textsuperscript{\Letter}")
+for _marker_index, _marker in enumerate(_author_markers):
+    with tempfile.TemporaryDirectory(prefix="slcn_b408_authors_") as _authors_root:
+        _authors_folder = pathlib.Path(_authors_root) / "01 Synthetic_Authors"
+        _authors_folder.mkdir()
+        _authors_lines = []
+        for _role, _zh in zip(("first", "second", "third"), ("甲乙", "丙丁", "戊己")):
+            # 英文模板的提示语不决定姓名语言；中文模板提示同样不决定英文姓名语言。
+            if _role == "first":
+                _authors_lines += [r"\newcommand{\myfirstauthorCN} % Insert the first author name.",
+                                   "{" + _zh + _marker + "}",
+                                   r"\newcommand{\myfirstauthor} % 请输入第一作者姓名",
+                                   "{" + r"A\`{e} B\'{i}" + _marker + "}"]
+            else:
+                _ordinal = "二" if _role == "second" else "三"
+                _authors_lines += [
+                    "\\newcommand{\\my" + _role + "authorCN}{" + _zh + _marker
+                    + "} % Insert the " + _role + " author if ...",
+                    "\\newcommand{\\my" + _role + "author}{" + r"A\`{e} B\'{i}" + _marker
+                    + "} % 请输入第" + _ordinal + "作者姓名"]
+        (_authors_folder / "Synthetic_Authors.tex").write_text(
+            "\n".join(_authors_lines), encoding="utf-8")
+        _authors_report = IC.process_folders(_authors_root, stamp="AUTHORS")
+        _authors_article = _authors_report.articles[0]
+        check(f"(b408-{_marker_index}) 三角色中英文值完整、按姓名语言归类、重音为 Unicode",
+              [getattr(_authors_article, r + "AuthorChinese") for r in ("first", "second", "third")]
+              == ["甲乙", "丙丁", "戊己"]
+              and [getattr(_authors_article, r + "AuthorEnglish") for r in ("first", "second", "third")]
+              == ["Aè Bí"] * 3)
+        _authors_txt = (pathlib.Path(_authors_root) / "信息检查AUTHORS.txt").read_text(encoding="utf-8")
+        _authors_json = json.loads((pathlib.Path(_authors_root) / "信息检查AUTHORS.json").read_text(encoding="utf-8"))
+        _authors_entry = TOC.parse_entry("Synthetic_Authors", _authors_txt.splitlines())
+        check(f"(b408-{_marker_index}) txt→parse_entry 保留三位双语作者；JSON 同值",
+              _authors_entry.chineseAuthors == ["甲乙", "丙丁", "戊己"]
+              and _authors_entry.englishAuthors == ["Aè Bí"] * 3
+              and _authors_json["articles"][0]["secondAuthorEnglish"] == "Aè Bí")
+
+check("(b408) 外层配平保留完整值和转义花括号；仅去未转义注释",
+      IC.extract_latex_value(r"\newcommand{\mysecondauthorCN}{甲乙\textsuperscript{\Letter}} % Insert the second author if ...")
+      == r"甲乙\textsuperscript{\Letter}"
+      and IC.extract_latex_value(r"{A\{B\} C\% D} % 中文提示") == r"A\{B\} C\% D")
+check("(b408) 反例：普通姓名、字体命令、Unicode 重音、空值及嵌套姓名不受损",
+      all(IC._author_value("{" + s + "}") == s
+          for s in ("A B", "Mikko Yrjönsuuri", r"\kaishu 甲乙", "", r"\textit{A B}"))
+      and IC._author_value(r"{A\`e B\'i}") == "Aè Bí")
+check("(b408) 公共重音 helper：组合/无括号形式转 Unicode，保留周围格式与通讯标记",
+      IC.decode_author_accents(r" A\`{e} B\'{i} ") == " Aè Bí "
+      and IC.decode_author_accents(r"A\`e B\'i") == "Aè Bí"
+      and IC.decode_author_accents(r"\v{S} \c{c} \"{o}") == "Š ç ö"
+      and IC.decode_author_accents(r"\kaishu 甲乙\textsuperscript{\Letter}")
+      == r"\kaishu 甲乙\textsuperscript{\Letter}"
+      and IC.decode_author_accents("Mikko Yrjönsuuri") == "Mikko Yrjönsuuri"
+      and IC.decode_author_accents("") == "")
+
 print("\n── (a) 生成目录：条目与拼装 ──")
 report = make_report(root)
 lines = TOC.python_readlines(open(report, encoding="utf-8").read())

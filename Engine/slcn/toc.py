@@ -28,6 +28,7 @@ from . import fsutil as _fsutil
 from . import infocheck as _ic          # 复用 extract_title / get_line_num（与 Swift 侧是同一份逻辑）
 from . import paths as _paths
 from . import toctemplate as _tt
+from . import tocmetadata
 
 #: 目录条目的换行写法（LaTeX 里是 `\\` 两字符）——**表格行结束**。
 _LINEBREAK = "\\\\"
@@ -339,7 +340,7 @@ def clean_author_en(raw: str | None) -> str:
 _AUTHOR_LINE_RE = re.compile(r"(第[一二三])作者(英文|中文)\s*[:：]\s*(.*)")
 _AUTHOR_ROLE_INDEX = {"第一": 0, "第二": 1, "第三": 2}
 #: 源稿占位符（88 期末篇里真的写着「标题」「第一作者」）——只标注、不改行为
-_PLACEHOLDER_TITLES = {"标题", "题目", "无", "None"}
+_PLACEHOLDER_TITLES = {"标题", "题目", "无", "空", "None"}
 _PLACEHOLDER_AUTHOR_RE = re.compile(r"^第[一二三]作者$")
 
 
@@ -360,16 +361,12 @@ def parse_entry(folder_name: str, block: list[str]) -> TocEntry:
                 entry.page = str(int(first[5:].strip()))
             except ValueError:
                 pass
-        elif "中文标题:" in line:
-            raw = line.split("中文标题:")[-1].strip()
+        elif match := _REPORT_TITLE_RE.match(line):
+            raw = line[match.end():].strip()
             if raw == "None":
                 entry.titleParseFailed = True
-            else:
+            elif "中文标题" in match[0]:
                 entry.chineseTitle = raw
-        elif "英文标题" in line:
-            raw = line.split("英文标题:")[-1].strip()
-            if raw == "None":
-                entry.titleParseFailed = True
             else:
                 entry.englishTitle = raw
         else:
@@ -902,6 +899,7 @@ class TocSettings:
     # B-395：勾选生成单页目录（默认 true，旧行为）；不勾选允许 1–2 页。
     singlePageToc: bool = True
     bookSymposiumArticles: list[str] = field(default_factory=list)
+    entryOverrides: dict[str, dict[str, str]] = field(default_factory=dict)
 
     fileName = "目录设置.json"
 
@@ -967,7 +965,7 @@ class TocSettings:
 
     def section_validation_error(self, report_names: list[str]) -> str:
         """分区共用校验；书评只认当前报告的完整文件夹名，不沿用旧栏目尾词匹配。"""
-        error = self.column_validation_error()
+        error = self.column_validation_error() or tocmetadata.validate(self.entryOverrides, report_names)
         if error:
             return error
         selected = self.bookSymposiumArticles
@@ -1061,6 +1059,7 @@ class TocSettings:
             titleWrapLimitEN=float(data.get("titleWrapLimitEN", 30)),
             singlePageToc=bool(data.get("singlePageToc", True)),
             bookSymposiumArticles=data.get("bookSymposiumArticles", []),
+            entryOverrides=data.get("entryOverrides", {}),
         )
 
     def save(self, folder: str) -> str:
@@ -1078,6 +1077,7 @@ class TocSettings:
                 "singlePageToc": self.singlePageToc,
                 **({"bookSymposiumArticles": self.bookSymposiumArticles}
                    if self.bookSymposiumArticles else {}),
+                **({"entryOverrides": self.entryOverrides} if self.entryOverrides else {}),
             }, fh, ensure_ascii=False, indent=2)
         return path
 
@@ -1130,10 +1130,28 @@ def resolve_template(report_dir: str, settings: "TocSettings",
 
 
 def template_source(report_path: str, settings: "TocSettings") -> tuple[str, str]:
-    """供结果 JSON 用：`(templateSource, templateNote)`。"""
+    """旧字段保留中文初选来源；说明按两种语言分别预检实际列布局。"""
     d = os.path.dirname(os.path.abspath(report_path))
-    choice = resolve_template(d, settings, "Chinese Content.tex")
-    return choice.source, choice.note
+    names = [name for name, _ in list_articles(report_path)]
+    notes = []
+    sources = []
+    for lang, filename in (("中文", "Chinese Content.tex"), ("英文", "contents.tex")):
+        choice = resolve_template(d, settings, filename)
+        sources.append(choice.source)
+        try:
+            _tt.canonicalize_head(choice.parts.head, filename,
+                                  is_column=_column_layout(settings, names))
+            detail = choice.note
+        except _tt.TemplateLayoutError:
+            detail = f"{choice.source}版式不兼容，回退内置模板"
+        notes.append(f"{lang}：{detail}")
+    prefix = "本期 000 Table of Contents 里已有成品。" if TEMPLATE_CURRENT in sources else ""
+    return sources[0], prefix + "；".join(notes)
+
+
+def _column_layout(settings: TocSettings, names: list[str]) -> bool:
+    return settings.is_column_enabled and (
+        settings.is_album or any(settings.in_toc(name, names) for name in names))
 
 
 # ── 生成文件 ─────────────────────────────────────────────────────────────
@@ -1208,9 +1226,7 @@ def generate_tex(report_path: str, flag: str, settings: TocSettings,
     # 栏目版式排版（窄栏宽 / 断行上限）。专辑全收 ⇒ 恒有标记；专栏看有效命中 ——
     # columnArticles 里全是别的报告的 stale 篇名（有效标记数 0）时正文按普通版式排版，
     # 栏目行仍照旧打印。report_names 与后面构造的 parsed 一一对应（同源于 articles）。
-    column_layout = settings.is_column_enabled and (
-        settings.is_album
-        or any(settings.in_toc(name, report_names) for name in report_names))
+    column_layout = _column_layout(settings, report_names)
     head = _tt.ensure_windows_fontset(_tt.patch_header(
         parts.head,
         volume=volume or "?", issue=issue or "?", year=year or "?",
@@ -1257,6 +1273,7 @@ def generate_tex(report_path: str, flag: str, settings: TocSettings,
     parsed: list[tuple[str, TocEntry]] = []
     for folder_name, block in articles:
         entry = parse_entry(folder_name, block)
+        tocmetadata.apply(entry, settings.entryOverrides, legacy=True)
         if entry.titleParseFailed:
             log(f"⚠️ {folder_name}：标题在检查报告里是「None」，"
                 "请回「检查tex信息」核对该篇 tex 的标题填写。")
@@ -1369,6 +1386,7 @@ def manual_edits(report_path: str, settings: "TocSettings") -> list[dict[str, st
         return edits
     for folder_name, block in split_articles(lines):
         e = parse_entry(folder_name, block)
+        tocmetadata.apply(e, settings.entryOverrides, legacy=True)
         if not e.chineseTitle.strip():
             add("title", folder_name,
                 "标题在检查报告里为空或「None」—— 请回「检查tex信息」核对该篇 tex 的标题填写")
@@ -1401,16 +1419,7 @@ def manual_edits(report_path: str, settings: "TocSettings") -> list[dict[str, st
 
 
 def template_source_note(report_path: str, settings: TocSettings) -> str:
-    """供界面使用：推断本期的模板来源说明（本期已有 → 显式指定 → 上一期 → 内置）。"""
-    d = os.path.dirname(os.path.abspath(report_path))
-    choice = resolve_template(d, settings, "Chinese Content.tex")
-    if choice.source == TEMPLATE_CURRENT:
-        return "本期 000 Table of Contents 里已有成品，将继承它的版式"
-    if choice.source == TEMPLATE_EXPLICIT:
-        return f"将继承指定模板 {os.path.basename(os.path.normpath(choice.folder))} 的版式"
-    if choice.source == TEMPLATE_PREVIOUS:
-        return f"将继承上一期 {os.path.basename(os.path.normpath(choice.folder))} 的版式"
-    return "找不到可继承的成品，将使用内置模板（卷期号等需手工核对）"
+    return template_source(report_path, settings)[1]
 
 
 def run(txt_path: str, settings: TocSettings, log=lambda _s: None,

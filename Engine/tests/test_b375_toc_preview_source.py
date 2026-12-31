@@ -176,6 +176,74 @@ def case_current(root: Path) -> None:
     check("(d4) 预览零写入", before == after, f"before={before} after={after}")
 
 
+def case_candidate(root: Path) -> None:
+    """The same report must be safe in preview, blocked generation and adoption."""
+    issue = root / '2030年第2期(99)'
+    report = write(issue / '信息检查.txt', r'''Alpha
+卷号：19 期号：2 年份：2030
+起始页码：1  终止页码：10  页数：10
+第一作者中文: 甲
+第一作者英文: A
+第二作者英文: \Letter}$
+中文标题: 空
+英文标题: Review of \emph{Logic}
+Beta
+卷号：19 期号：2 年份：2030
+起始页码：11  终止页码：20  页数：10
+第一作者中文: 乙
+第一作者英文: B
+中文标题: 测试二
+英文标题: Examples
+''')
+    for name in ('01 Alpha', '02 Beta'):
+        write(issue / name / 'sample.tex', '% synthetic')
+    folder = issue / TOC_DIR
+    zh = write(folder / 'Chinese Content.tex', r'''\begin{document}
+\cnitem{测试一}{甲}{1}
+\cnentry{测试二}{乙}{11}
+\end{document}''')
+    en = write(folder / 'contents.tex', r'''\begin{document}
+\entry{Review of \emph{Logic}}{A, C}{1}
+\entry{Examples}{B}{11}
+\end{document}''')
+    before = snapshot(root)
+    rc, out, _ = preview(report)
+    data = payload_of(out)
+    rows = data.get('metadataRows', [])
+    check('手排保护和双语预览不写入', rc == 0 and data.get('protectedToc') is True
+          and all(x in data['templateNote'] for x in ('中文', '英文', '保护')) and before == snapshot(root))
+    check('占位与旧报告孤立通讯标记进入缺项', len(rows) == 2 and set(rows[0]['missing']) == {'zhTitle', 'enAuthors'})
+    edits = {'zhTitle': '测试一', 'enAuthors': 'A, C'}
+    check('双语同序且题名和首位署名匹配才建议', bool(rows) and rows[0]['suggestions'] == edits)
+    old = en.read_text(encoding='utf-8')
+    for label, modified in [('错页', old.replace('{11}', '{12}')), ('首位署名', old.replace('A, C', 'D, C')),
+                            ('题名', old.replace('Examples', 'Different')), ('命令', old.replace('A, C', r'\input{file}'))]:
+        write(en, modified)
+        check(f'手排{label}不可信，不提供建议', not any(row['suggestions'] for row in
+              payload_of(preview(report)[1])['metadataRows']))
+    write(en, old)
+    def rejected(*flags):
+        result = subprocess.run([PY, str(ENGINE / 'toc.py'), '--report', str(report), *flags],
+                                capture_output=True, encoding='utf-8', cwd=ENGINE)
+        return result.returncode == 2 and 'Traceback' not in result.stderr
+    check('缺项拒绝候选', rejected('--candidate') and not (issue / '.toolbox-tmp').exists())
+    settings = issue / '目录设置.json'
+    for bad in ({'Alpha': {'zhTitle': r'\input{x}'}}, {'Unknown': edits}, {'Alpha': {'page': '2'}}):
+        write(settings, json.dumps({'entryOverrides': bad}))
+        check('错误目录修正拒绝生成', rejected('--candidate'))
+    write(settings, json.dumps({'entryOverrides': {'Alpha': edits}}))
+    row = payload_of(preview(report)[1])['metadataRows'][0]
+    check('目录修正优先，报告不改', not row['suggestions'] and not row['missing']
+          and row['enAuthors'] == edits['enAuthors'] and '中文标题: 空' in report.read_text(encoding='utf-8'))
+    check('候选不能覆盖正式回执', rejected('--candidate', '--result-json', str(issue / '.toolbox-tmp' / '目录结果.json')))
+    check('拒绝跨期写回执', rejected('--candidate', '--result-json', str(root / 'other.json')) and not (root / 'other.json').exists())
+    check('非预览令牌拒绝采用', rejected('--adopt-candidate', 'unknown'))
+    check('候选不能与旧交付叠用', rejected('--candidate', '--compile'))
+    write(issue / '03 Gamma' / 'sample.tex', '% synthetic')
+    check('拒绝缺篇旧报告', rejected('--candidate') and not (issue / '.toolbox-tmp').exists())
+    check('原双语手排未改变', en.read_text(encoding='utf-8') == old and r'\cnitem' in zh.read_text(encoding='utf-8'))
+
+
 def main() -> int:
     print("B-375 toc --preview templateSource（D5）")
     root = Path(tempfile.mkdtemp(prefix="slcn_b375_preview_src_"))
@@ -184,6 +252,7 @@ def main() -> int:
         case_explicit(root)
         case_previous(root)
         case_current(root)
+        case_candidate(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print("\n" + "=" * 64)

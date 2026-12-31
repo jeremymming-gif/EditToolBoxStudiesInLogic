@@ -485,3 +485,30 @@ def test_run_step_backcompat_keeps_log_and_writes_status(tmp_path, engine, monke
     ASM.run_step(blank, "merge")
     assert blank.app.toasts == ["请先选择期目录"]
     assert blank.app.marks[-1][0] == "validation_error"
+
+
+def test_b408_candidate_stops_serial_before_merge(tmp_path, monkeypatch, engine):
+    from ui import toc as TOC
+    page = make_page(tmp_path)
+    report = str(tmp_path / '信息检查.txt')
+    page.set_field('toc_report', report)
+    receipt = tmp_path / '.toolbox-tmp' / 'candidate-receipt.json'
+    receipt.parent.mkdir(exist_ok=True)
+    call = EB.toc_call(report=report, candidate=True, result_json=str(receipt))
+    called = []
+    async def fake_run(call, **kwargs):
+        called.append(call)
+        outputs = {}
+        for key in ('zhTex', 'enTex', 'zhPdf', 'enPdf'):
+            path = tmp_path / key
+            path.write_text('synthetic', encoding='utf-8')
+            outputs[key] = str(path)
+        receipt.write_text(json.dumps({'candidateId': 'synthetic', 'adopted': False,
+                                      'outputs': outputs}), encoding='utf-8')
+        return 0
+    monkeypatch.setattr(EB, 'run_call', fake_run)
+    results = asyncio.run(ASM._run_sequence(page, ['toc', 'merge'], {'toc': call}))
+    assert called == [call]
+    assert str(page._status['merge']) == 'skipped'
+    assert '尚未采用' in page._result.text
+    assert page._result.artifact == ''

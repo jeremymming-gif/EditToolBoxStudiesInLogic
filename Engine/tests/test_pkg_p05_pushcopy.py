@@ -278,6 +278,137 @@ try:
     check("(D6) 普通模式缺 --issue → rc=2、JSON ok:false、stderr 中文原因",
           rc6 == 2 and (obj6 or {}).get("ok") is False and "缺少 --issue" in err6,
           f"rc={rc6} obj={(obj6 or {}).get('ok')} err={err6.strip()[:120]!r}")
+
+    # ── E. B-408：只读已采用的新目录（全部为 _source 生成的合成 TeX）──
+    from pathlib import Path
+    from unittest.mock import patch
+    from slcn.toc import TocEntry as SourceEntry, TocSettings
+    from slcn.tocflow import _source
+
+    d_flow = issue_dir(os.path.join(work, "flow"), 2026, 3, 88)
+    flow_out = os.path.join(work, "flow_out")
+    source_entries = [
+        SourceEntry(folderName="01 Fake_1", chineseTitle=r"假标题\textbf{一}",
+                    englishTitle=r"Fake \emph{Title} One", chineseAuthors=["张三", "李四"],
+                    englishAuthors=["San Zhang", "Si Li"], page=17),
+        SourceEntry(folderName="02 Fake_2", chineseTitle="假标题二",
+                    englishTitle="Fake Title Two", chineseAuthors=["王五"],
+                    englishAuthors=["Wu Wang"], page=123),
+    ]
+    flow_settings = TocSettings(columnKind="专栏", columnName="假专栏",
+                                columnNameEN="Fake Column", columnHost=r"假\textbf{主持}",
+                                columnArticles=["01 Fake_1"],
+                                bookSymposiumArticles=["02 Fake_2"])
+    zh_flow = _source(source_entries, flow_settings, "zh", "19", "3", "2026", "88")
+    en_flow = _source(source_entries, flow_settings, "en", "19", "3", "2026", "88")
+    flow_zh, flow_en = PC.toc_files(d_flow)
+    w(flow_zh, zh_flow)
+    w(flow_en, en_flow)
+    # 候选故意与正式 000 冲突；采集不得打开它，也不得采用它的数据。
+    candidate = os.path.join(d_flow, ".toc-candidates", "unadopted")
+    w(os.path.join(candidate, "Chinese Content.tex"), zh_flow.replace("2026", "2099"))
+    w(os.path.join(candidate, "contents.tex"), "INVALID UNADOPTED CANDIDATE")
+    before_flow = tree_sha(d_flow)
+    real_open = open
+    real_path_open = Path.open
+    candidate_reads: list[str] = []
+    def formal_only(path, *args, **kwargs):
+        if isinstance(path, (str, bytes, os.PathLike)):
+            if ".toc-candidates" in os.fsdecode(path):
+                candidate_reads.append(os.fsdecode(path))
+                raise AssertionError("读取了候选临时区")
+        return real_open(path, *args, **kwargs)
+    def formal_path_only(path, *args, **kwargs):
+        if ".toc-candidates" in str(path):
+            candidate_reads.append(str(path))
+            raise AssertionError("读取了候选临时区")
+        return real_path_open(path, *args, **kwargs)
+    with patch("builtins.open", side_effect=formal_only), patch.object(
+            Path, "open", new=formal_path_only):
+        flow = PC.collect_issue(d_flow, with_en_toc=True, out_root=flow_out)
+    check("(E1) 新目录期头卷/期/总期/日期完整解析",
+          (flow.vol, flow.number, flow.total, flow.year, flow.month, flow.day)
+          == (19, 3, 88, 2026, 6, 18))
+    check("(E2) 专栏和带嵌套格式的主持人、英文栏目均保留",
+          flow.column == PC.Column("专栏", "假专栏", "假主持")
+          and flow.en_column == PC.Column("Column", "Fake Column"))
+    check("(E3) 双语标题署名保留，页码/宏定义/书评标题不混入条目",
+          [(e.title_lines, e.authors) for e in flow.zh_entries]
+          == [(["假标题一"], ["张三，李四"]), (["假标题二"], ["王五"])]
+          and [(e.title_lines, e.authors) for e in flow.en_entries]
+          == [(["Fake Title One"], ["San Zhang, Si Li"]), (["Fake Title Two"], ["Wu Wang"])])
+    check("(E4) 书评缩进不冒充普通专栏成员，中英一致",
+          [e.is_column for e in flow.zh_entries] == [True, False]
+          and [e.is_column for e in flow.en_entries] == [True, False])
+    check("(E5) 采集全程只读正式 000、未读取候选、输入指纹不变",
+          not candidate_reads and tree_sha(d_flow) == before_flow
+          and not os.path.exists(flow_out))
+    rc, obj, err = jrun("--issue", d_flow, "--out", flow_out, "--with-en-toc",
+                        "--json")
+    flow_docx = os.path.join(flow_out, "2026 年第 3 期", "逻辑学研究2026年第3期目录摘要.docx")
+    flow_xml = ""
+    if os.path.isfile(flow_docx):
+        import zipfile
+        with zipfile.ZipFile(flow_docx) as z:
+            flow_xml = z.read("word/document.xml").decode("utf-8")
+    check("(E6) 新目录 CLI 生成双语推送文案、标题署名和主持人入 DOCX",
+          rc == 0 and (obj or {}).get("ok") is True
+          and all(t in flow_xml for t in ("假标题一", "假标题二", "Fake Title One",
+                                          "San Zhang, Si Li", "假主持"))
+          and r"\TOCEntry" not in flow_xml, f"rc={rc} err={err[:200]}")
+
+    def flow_rejected(zh: str, en: str = en_flow) -> bool:
+        w(flow_zh, zh)
+        w(flow_en, en)
+        try:
+            PC.collect_issue(d_flow, with_en_toc=True, out_root=flow_out)
+        except PC.CollectError:
+            return True
+        return False
+
+    check("(E7) 新期头缺总期仍拒绝（不得从目录名/候选补齐）",
+          flow_rejected(zh_flow.replace("总第 88 期", "")))
+    check("(E8) 新主体无条目仍拒绝（宏定义不算条目）",
+          flow_rejected("\n".join(line for line in zh_flow.splitlines()
+                                  if not line.startswith(r"\TOCEntry{"))))
+    first_row = next(line for line in zh_flow.splitlines() if line.startswith(r"\TOCEntry{"))
+    for label, bad_row in (
+            ("页码非数字", first_row.replace("}{17}{", "}{BAD}{")),
+            ("参数缺失", first_row[:first_row.rfind("{")]),
+            ("不配平", first_row[:-1]),
+            ("尾随额外参数", first_row + "{EXTRA}"),
+            ("空标题", first_row.replace(r"{假标题\textbf{一}}", "{}")),
+            ("标识非法", first_row.replace(source_entries[0].folderName.encode().hex(), "not-hex"))):
+        check(f"(E9) 损坏新条目：{label}仍拒绝",
+              flow_rejected(zh_flow.replace(first_row, bad_row)))
+    check("(E10) 损坏英文新主体仍拒绝双语输出",
+          flow_rejected(zh_flow, en_flow.replace(r"\end{document}", "")))
+    w(flow_zh, zh_flow)
+    os.remove(flow_en)
+    try:
+        PC.collect_issue(d_flow, with_en_toc=True, out_root=flow_out)
+        missing_en_rejected = False
+    except PC.CollectError:
+        missing_en_rejected = True
+    check("(E11) 缺正式英文目录不得从候选补齐", missing_en_rejected)
+    os.remove(flow_zh)
+    try:
+        PC.collect_issue(d_flow, with_en_toc=True, out_root=flow_out)
+        missing_zh_rejected = False
+    except PC.CollectError:
+        missing_zh_rejected = True
+    check("(E12) 缺正式中文目录不得从候选补齐", missing_zh_rejected)
+
+    # 无普通专栏时，书评标题不能被采成栏目或额外条目。
+    book_only = TocSettings(bookSymposiumArticles=["01 Fake_1", "02 Fake_2"])
+    for lang, path in (("zh", flow_zh), ("en", flow_en)):
+        w(path, _source(source_entries, book_only, lang, "19", "3", "2026", "88"))
+    book_flow = PC.collect_issue(d_flow, with_en_toc=True, out_root=flow_out)
+    check("(E13) 纯书评双语目录：无虚构栏目、无额外条目",
+          book_flow.column is None and book_flow.en_column is None
+          and len(book_flow.zh_entries) == len(book_flow.en_entries) == 2
+          and not any(e.is_column for e in book_flow.zh_entries + book_flow.en_entries))
+
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

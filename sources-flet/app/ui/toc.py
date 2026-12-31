@@ -15,62 +15,48 @@ from services import engine_bridge as EB
 from services import toc_settings as TS
 from ui import components as C
 
+# Re-export the existing TOC helpers for assembly, result views and callers.
+from ui.toc_preview import (
+    TMP_DIR, RESULT_JSON_NAME, TocPreviewMixin, candidate_binding, candidate_issue_error,
+    candidate_result_path, ensure_result_dir, existing_result_json_path,
+    existing_settings_path, first_line, legacy_result_json_path, preview_lines,
+    receipt_stamp, result_json_path, result_lines,
+)
+
 PREVIEW_HINT = ('默认用本期最新的信息检查报告，也可手动选择；报告是检查时的快照，稿件之后有改动请重新检查。栏目表改动会在预览或生成前自动保存。')
-TEXT_ONLY_HINT = ('只写 tex，不落位到 000、不编译；仍会写入 .toolbox-tmp 中间文件和结果 JSON，并先自动保存栏目表。取消勾选才会落位并编译。')
-
-#: 批 121（B-355/E 车道接口）：生成中间件统一放期目录的 `.toolbox-tmp/`。
-TMP_DIR = ".toolbox-tmp"
-RESULT_JSON_NAME = "目录结果.json"
+TEXT_ONLY_HINT = ('只写 tex，不落位到 000、不编译；仍会写入 .toolbox-tmp 中间文件和结果 JSON，并先自动保存栏目表。取消勾选后按版式预检选择直接生成或候选。')
 
 
-def result_json_path(report: str) -> str:
-    """结果 JSON 的目标路径：`<报告目录>/.toolbox-tmp/目录结果.json`。
+def report_issue_error(page, report: str, settings: str = "") -> str:
+    if not report or not page.field("issue_dir"):
+        return "请先选择期目录和信息检查报告。"
+    return ""
 
-    报告目录为空（测试桩只给相对文件名）时回退旧路径 `目录结果.json`，
-    保持批 120 之前的调用口径。
-    """
+
+def candidate_mode(page) -> bool:
+    from ui import assembly as ASM
+    if ASM._toc_text_only(page):
+        return False
+    panel = getattr(page, "_toc_panel", None)
+    report = page.field("toc_report") or latest_report(page.field("issue_dir"))
+    if panel is not None:
+        if getattr(panel, "_candidate_requested", False):
+            return True
+        if (getattr(panel, "_preview_report", "") == report
+                and getattr(panel, "_preview_binding", None) == candidate_binding(page, report)
+                and getattr(panel, "_preview_snapshot", None) == panel._snapshot()
+                and getattr(panel, "_preview_template", None) == page.field("toc_template")
+                and isinstance(panel.payload.get("protectedToc"), bool)):
+            return panel.payload["protectedToc"]
     if not report:
-        return ""
-    report_dir = os.path.dirname(report)
-    if not report_dir:
-        return RESULT_JSON_NAME
-    return os.path.join(report_dir, TMP_DIR, RESULT_JSON_NAME)
-
-
-def legacy_result_json_path(report: str) -> str:
-    """旧版结果 JSON 路径（兼容用户已有文件与旧测试）。"""
-    if not report:
-        return ""
-    return os.path.join(os.path.dirname(report), RESULT_JSON_NAME)
-
-
-def existing_result_json_path(report: str) -> str:
-    """「打开结果 JSON」用：新路径优先，旧路径兜底，都没有则返回新目标路径。"""
-    for path in (result_json_path(report), legacy_result_json_path(report)):
-        if path and os.path.exists(path):
-            return path
-    return result_json_path(report)
-
-
-def ensure_result_dir(report: str) -> str:
-    """生成前创建结果目录（`.toolbox-tmp/`），返回结果 JSON 路径；失败抛 OSError。"""
-    path = result_json_path(report)
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    return path
-
-
-def existing_settings_path(path: str) -> str:
-    """B-375 Lead m00904：只返回真实存在的设置文件路径，否则返回空串。
-
-    引擎对显式 `--settings` 指向不存在的文件会直接拒绝（「找不到设置文件」）。
-    首次进入还没有 `目录设置.json` 时，sync_settings() 会保留「路径已确定但文件
-    不存在」的状态（保护：不为显示控件提前建文件），此时必须省略该参数让引擎用
-    内置默认——预览和生成共用这套「只传已存在的设置文件」解析。
-    """
-    path = str(path or "")
-    return path if path and os.path.isfile(path) else ""
+        return False
+    try:
+        return any(folder.is_dir() and any(
+            any(folder.glob(pattern)) for pattern in
+            ("Chinese Content*.tex", "Chinese Content*.pdf", "contents*.tex", "contents*.pdf"))
+            for folder in Path(report).parent.glob("000*"))
+    except OSError:
+        return True  # unreadable existing artifacts must never select direct overwrite
 
 
 def read_result(report: str) -> dict:
@@ -194,44 +180,6 @@ def report_is_empty(report: str) -> bool:
 
 
 
-def preview_lines(payload: dict, *, column_kind: str = "",
-                  report_articles: int | None = None) -> list[str]:
-    payload = payload or {}
-    source = str(payload.get("templateSource") or "").strip()
-    note = str(payload.get("templateNote") or "").strip()
-    if source:
-        lines = [f"模板来源：{source}"]
-        if note:
-            lines.append(note)
-    elif note:
-        # 引擎 preview JSON 目前只回 templateNote（templateSource 只在正式结果 JSON 里）；
-        # note 已写明「内置模板/上一期/本期成品」等口径，直接给用户看，别显示「（未知）」。
-        # Lead m00904：首次进入（无设置文件）预览信息卡应显示内置模板来源。
-        lines = [f"模板来源：{note}"]
-    else:
-        lines = ["模板来源：（未知）"]
-    symposium = payload.get("bookSymposiumArticles") or []
-    if not isinstance(symposium, list) or any(not isinstance(x, str) for x in symposium):
-        symposium = []  # 非法设置的原因由 columnValidationError 展示。
-    if symposium:
-        lines.append(f"书评专栏 / Book Symposium：{symposium[0]} → {symposium[-1]} · {len(symposium)} 篇")
-    if str(column_kind or "").strip() == "专辑":
-        # 2026-11-06 用户决定(c) + 独立验收 task-6(1)：专辑的有效集合 = 当前报告全部
-        # 篇目，settings.columnArticles（通常是空/旧子集）不是专辑的生效集合，预览卡
-        # 不能显示「已选 0 篇」。N 取当前报告篇目数（已载入 available，缺省用引擎
-        # preview 回传的 articles），且只用于显示，不写回 columnArticles。
-        count = report_articles if report_articles is not None \
-            else len(payload.get("articles") or [])
-        count = max(0, int(count) - len(symposium))
-        scope = "书评专栏以外全部" if symposium else "本期全部"
-        lines.append(f"栏目：{scope} {count} 篇自动收入（无需勾选）")
-        return lines
-    articles = payload.get("columnArticles") or []
-    lines.append(f"栏目：{'已启用' if payload.get('columnEnabled') else '本期无栏目'}"
-                 f" · 已选 {len(articles)} 篇")
-    return lines
-
-
 def result_paths(payload: dict) -> list[tuple[str, str]]:
     placed = (payload or {}).get("placed") or {}
     pairs = [
@@ -241,29 +189,6 @@ def result_paths(payload: dict) -> list[tuple[str, str]]:
         ("英文目录 PDF", placed.get("enPdf", "")),
     ]
     return [(label, str(path)) for label, path in pairs if path]
-
-
-def result_lines(payload: dict) -> list[str]:
-    payload = payload or {}
-    lines: list[str] = []
-    pages = payload.get("pages") or {}
-    if pages:
-        lines.append(f"页数：中文 {pages.get('zh', 0)} 页 / 英文 {pages.get('en', 0)} 页")
-    column = payload.get("column") or {}
-    if column.get("enabled"):
-        lines.append(f"本期栏目：{column.get('title', '')}")
-    symposium = payload.get("bookSymposiumArticles") or []
-    if not isinstance(symposium, list) or any(not isinstance(x, str) for x in symposium):
-        symposium = []
-    if symposium:
-        lines.append(f"书评专栏 / Book Symposium：{symposium[0]} → {symposium[-1]} · {len(symposium)} 篇")
-    if payload.get("manualEdits"):
-        lines.append(f"人工改动 {len(payload.get('manualEdits') or [])} 处（见结果 JSON）")
-    else:
-        lines.append("人工改动：无")
-    for warning in payload.get("warnings") or []:
-        lines.append(f"注意 · {warning}")
-    return lines
 
 
 def result_outputs(payload: dict, issue: str = "") -> list[tuple[str, str, bool]]:
@@ -296,13 +221,6 @@ def result_outputs(payload: dict, issue: str = "") -> list[tuple[str, str, bool]
         if found:
             pairs.append((label, str(found[-1]), True))
     return pairs
-
-
-def first_line(text: str) -> str:
-    for line in str(text or "").splitlines():
-        if line.strip():
-            return line.strip()
-    return ""
 
 
 # 2026-11-06 用户决定(b)(c)：启用栏目（专栏/专辑）四项必填，缺项一次列全；
@@ -359,7 +277,7 @@ def column_issue(values, article_names: list[str] | None = None) -> tuple[bool, 
     return True, (f"已启用「{kind}」，但还缺：{'、'.join(missing)}。四项都填好才能生成目录；不启用栏目请把类型改为「本期无栏目」。")
 
 
-class TocPanel:
+class TocPanel(TocPreviewMixin):
     """目录步骤的预览/栏目表/生成 UI；状态保存在实例上，切步骤不丢。"""
 
     def __init__(self, page) -> None:
@@ -400,6 +318,14 @@ class TocPanel:
         self._articles_loading = False
         # 已确认报告解析出 0 篇（同 stem JSON 明确 articles=[]）的报告路径。
         self._report_empty = ""
+        self._candidate = {}
+        self._candidate_report = ""
+        self._candidate_snapshot = None
+        self._candidate_binding = None
+        self._candidate_generation = 0
+        self._candidate_status = "尚未生成候选。"
+        self._candidate_requested = False
+        self.metadata_box = ft.Column(spacing=self.t.sp("1"))
 
     # ── 参数区 ─────────────────────────────────────────────────────────
     def params(self) -> list:
@@ -451,11 +377,12 @@ class TocPanel:
             C.option_row("仅生成 tex（不写入、不编译）", TEXT_ONLY_HINT, self.t,
                          icon="DESCRIPTION_OUTLINED",
                          checked=self._text_only(),
-                         on_change=lambda e: self.app.set_option("toc_text_only",
-                                                                 e.control.value)),
-            self.info,
-            self.editor_box,
+                         on_change=self._on_text_only_change),
+            C.secondary_button("生成候选目录并预览 PDF", lambda e: self._request_candidate(), self.t),
             self.feedback,
+            self.info,
+            self._metadata_box(),
+            self.editor_box,
         ]
 
     def _on_single_page_toc_change(self, e) -> None:
@@ -470,6 +397,10 @@ class TocPanel:
             return bool(ASM._toc_text_only(self.page))
         except Exception:  # noqa: BLE001
             return bool((self.app.store.get("options", {}) or {}).get("toc_text_only", False))
+
+    def _on_text_only_change(self, event) -> None:
+        self.app.set_option("toc_text_only", bool(event.control.value))
+        self._notify_page()
 
     def _request_preview(self) -> None:
         """frozen #2 返工：可见「预览模板/篇目」入口。
@@ -556,8 +487,10 @@ class TocPanel:
         current = value if value is not None else self.page.field("toc_report")
         current = str(current or "").strip()
         self.payload = {}
+        self.invalidate_candidate()
         self.info.content = None
-        self._safe_update(self.info)
+        self._metadata_box().controls = []
+        self._safe_update(self.info, self._metadata_box())
         store = getattr(getattr(self.page, "app", None), "store", None)
         set_recent = getattr(store, "set_recent", None)
         if callable(set_recent):
@@ -650,7 +583,15 @@ class TocPanel:
         return TS.normalize(data)
 
     def _mark_dirty(self) -> None:
+        self.invalidate_candidate()
         self._dirty = True
+        if getattr(getattr(self, "page", None), "_toc_candidate_active", False):
+            self.feedback.content = self.candidate_view()
+            self._safe_update(self.feedback)
+            box = getattr(self.page, "_toc_box", None)
+            if box is not None:
+                box.controls = [self.candidate_view(actions=False)]
+                self._safe_update(box)
         self._notify_page()
 
     def _notify_page(self) -> None:
@@ -1237,85 +1178,6 @@ class TocPanel:
             except Exception:  # noqa: BLE001 - 页面桩/未挂载
                 pass
 
-    # ── 预览 / 生成 ────────────────────────────────────────────────────
-    async def _preview_task(self) -> None:
-        report = self._report()
-        snapshot = self._snapshot()
-        if not report:
-            self._notice('请先选信息检查报告（可运行「检查 tex 信息」生成）', "error")
-            self.page.mark("validation_error", step="toc", reason="missing report")
-            return
-        blocked, hint = self.column_issue()
-        if blocked:
-            # B-375 Lead 返工（m00363 A，spec line 28）：辅助预览不锁死——只要选了报告
-            # 就继续预览，缺项只做警示；引擎 preview 会回 columnValidationError，
-            # 由下面的信息卡展示。生成入口（按钮/重新生成/仅TeX/整期串行）仍然阻断。
-            self._notice(hint + '（仍可预览；补齐后才能生成目录）', "warn")
-            self.page.mark("toc_column_invalid", reason=hint, blocked=True)
-        elif hint:
-            self._notice(hint, "warn")
-        settings_path, save_error = self.sync_settings()
-        if save_error:
-            self._notice(f"栏目表保存失败：{save_error}", "error")
-            self.page.mark("toc_settings_error", path=settings_path, error=save_error)
-            return
-        # B-375 Lead m00904：与生成侧 build_step_call 同一套「只传已存在的设置文件」
-        # 解析。sync_settings 在「路径已确定但文件还不存在且无改动」时不写文件；
-        # 此时把不存在的路径传给引擎会被拒绝（原生 smoke：首次进入预览失败）。
-        # 因此这里 isfile 才传，否则回退到报告同目录已存在的设置，再没有就省略
-        # --settings 让引擎用内置默认（不创建任何设置文件）。
-        settings = existing_settings_path(settings_path)
-        if not settings:
-            saved = TS.path_for(os.path.dirname(report))
-            settings = existing_settings_path(saved)
-        self.info.content = C.StatusView(self.t).set("预览中…", "run").root
-        call = EB.toc_call(report=report, template=self.page.field("toc_template"),
-                           settings=settings, preview=True)
-        try:
-            result = await asyncio.to_thread(EB.read_json_command, call, timeout=180,
-                                             notes=self.app.notes_repo)
-        except Exception as exc:  # noqa: BLE001
-            result = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "json": {}}
-        if report != self._report() or snapshot != self._snapshot():
-            return  # 旧报告/旧草稿的异步预览不得覆盖当前状态。
-        payload = result.get("json") or {}
-        if not result.get("ok") or not payload:
-            error_text = first_line(result.get("error")) or "引擎没有返回 JSON"
-            self._notice(f"预览失败：{error_text}", "error")
-            # Lead m00984(2)：预览失败/异常后信息卡不能一直停留在「预览中…」；
-            # 换成失败说明（feedback 里另有错误行），避免看起来像卡住。
-            self.info.content = C.notice_bar(f"预览失败：{error_text}", self.t, "error")
-            self._safe_update(self.info)
-            self.page.mark("toc_preview", ok=False, error=str(result.get("error") or ""))
-            return
-        self.payload = payload
-        if not self.available:
-            await self._load_articles()
-            if report != self._report():
-                return
-        warning = str(payload.get("columnValidationError") or "").strip()
-        # task-6(1)：专辑行显示「本期全部 N 篇自动收入」；N 优先用面板已载入的当前
-        # 报告篇目数，载入失败/为空时用引擎 preview 回传的 articles 数（只显示，不写回）。
-        card_lines: list = [
-            C.text(line, self.t, "small")
-            for line in preview_lines(
-                payload,
-                column_kind=str(self.values.get("columnKind") or ""),
-                report_articles=len(self.available) or None,
-            )
-        ]
-        if warning:
-            # B-375：引擎 preview 仍退出 0，但把「四项不齐/种类无法识别」交回外壳显示。
-            card_lines.append(C.notice_bar(f"引擎：{warning}", self.t, "warn"))
-        self.info.content = C.card(ft.Column(spacing=self.t.sp("half"), controls=card_lines),
-                                   self.t)
-        self._render_editor()
-        self._safe_update(self.info)
-        self.page.mark("toc_preview", ok=True,
-                       source=payload.get("templateSource"),
-                       column=bool(payload.get("columnEnabled")),
-                       articles=len(self.available))
-
     async def _load_articles(self) -> None:
         issue = self.page.field("issue_dir")
         report = self._report()
@@ -1356,6 +1218,13 @@ class TocPanel:
             return
         if hint:
             self._notice(hint, "warn")
+        identity_error = report_issue_error(self.page, report)
+        if identity_error:
+            self._notice(identity_error, "error")
+            return
+        if candidate_mode(self.page):
+            self._request_candidate()
+            return
         settings_path, save_error = self.sync_settings()
         if save_error:
             self._notice(f"栏目表保存失败：{save_error}", "error")
@@ -1368,6 +1237,7 @@ class TocPanel:
             self.page.mark("toc_generated", ok=False, error=str(exc), text_only=self._text_only())
             return
         text_only = self._text_only()
+        before_receipt = receipt_stamp(result_path)
         call = EB.toc_call(report=report, template=self.page.field("toc_template"),
                            settings=settings_path, text_only=text_only,
                            result_json=result_path)
@@ -1380,15 +1250,17 @@ class TocPanel:
                                              notes=self.app.notes_repo)
         except Exception as exc:  # noqa: BLE001
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "json": {}}
-        payload = result.get("json") or read_result(report)
-        # 引擎正式生成只回日志、不打印 JSON；有结果 JSON 就算成功（退出码 1 仅表示需人工核对）。
-        ok = bool(payload)
+        payload = EB.toc_result(result_path) if receipt_stamp(result_path) != before_receipt else {}
+        # 日志输出不是交付证据；只接受本次成功调用新写入的回执。
+        ok = bool(payload and result.get("code") in (0, 1) and report == self._report())
+        if not ok:
+            payload = {}
         rows: list = [C.text(line, self.t, "small") for line in result_lines(payload)]
         warnings = [line for line in result_lines(payload) if line.startswith("注意")]
         if not ok:
             rows.append(C.notice_bar(f"生成失败：{first_line(result.get('error')) or '没有结果 JSON'}",
                                      self.t, "error"))
-        if ok and text_only:
+        if text_only and result.get("ok") and result.get("code") == 0:
             rows.append(C.notice_bar("仅生成 tex，未写入 000。", self.t, "info"))
         if ok and result.get("code") not in (0, None):
             rows.append(C.notice_bar(
@@ -1431,6 +1303,10 @@ class TocPanel:
         不提供产物打开按钮，绝不把上一次的成品冒充成本轮产物（Lead m00363 B/D）。
         """
         t = self.t
+        if getattr(getattr(self, "page", None), "_toc_candidate_active", False):
+            self.feedback.content = self.candidate_view()
+            self._safe_update(self.feedback)
+            return
         report = str(report or self._report() or "")
         # 页面已缓存同一报告的结果时直接复用，编辑设置不重读磁盘结果。
         if payload is None:
@@ -1492,6 +1368,8 @@ class TocPanel:
     # ── 小工具 ─────────────────────────────────────────────────────────
     def _notice(self, message: str, tone: str = "info") -> None:
         self.feedback.content = C.notice_bar(message, self.t, tone)
+        if getattr(self, "_candidate", {}) or getattr(self, "_candidate_adopted", {}):
+            self.feedback.content = ft.Column(controls=[self.feedback.content, self.candidate_view()])
         self._safe_update(self.feedback)
 
     def _safe_update(self, *controls) -> None:

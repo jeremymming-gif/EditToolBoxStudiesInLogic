@@ -339,6 +339,116 @@ def case_result_json() -> None:
         mod._toc.manual_edits = orig_manual
 
 
+def case_b408_flow(root: Path) -> None:
+    """Measured layout and safe inline grammar; never loads issue/preferences data."""
+    from dataclasses import replace
+    from slcn import tocflow as flow
+
+    metadata = dict(volume="19", issue="6", year="2026", total="91")
+    entries = [_toc.TocEntry(
+        folderName=f"Synthetic_{i}", page=str(1 + i * 5),
+        chineseTitle="形式逻辑与推理方法的合成研究",
+        englishTitle=r"Logic and Reasoning: A Synthetic Study of $A\to B$",
+        chineseAuthors=["甲乙", "丙丁"], englishAuthors=["Alpha Example", "Beta Sample"])
+        for i in range(16)]
+    settings = _toc.TocSettings(
+        singlePageToc=False, columnKind="专栏", columnName="合成专题",
+        columnNameEN="Synthetic Topics", columnHost="测试主持",
+        columnArticles=[e.folderName for e in entries[:4]],
+        bookSymposiumArticles=[e.folderName for e in entries[-6:]])
+
+    def rejected(label, operation):
+        try:
+            operation()
+        except ValueError as exc:
+            check(label, bool(str(exc)))
+        else:
+            check(label, False, "应拒绝")
+
+    for value in (r"\input{/tmp/secret}", r"\write18{touch x}",
+                  r"\csname input\endcsname", r"\catcode{1}",
+                  r"$^^5cinput{x}$", r"$$A$$", r"{unclosed", r"$unclosed",
+                  r"\includegraphics{x}", r"\textbf{\input{x}}"):
+        rejected("b408.unsafe " + value, lambda value=value: flow._safe(value))
+    check("b408.inline formats survive",
+          flow._safe(r"\emph{Study} $\forall x (A_1 \to B^{2})$ & 50%")
+          == r"\emph{Study} $\forall x (A_1 \to B^{2})$ \& 50\%")
+    check("b408.balanced split differs from greedy",
+          flow._plan([100] + [100] * 8, 2, 600)[0] == 4)
+    joint = flow._joint_plans({"zh": [80] + [55] * 16, "en": [90] + [60] * 16}, 2, 577)
+    check("b408.feasible shared bilingual break", joint["zh"][0] == joint["en"][0] != 0)
+    marker_entry = replace(entries[0], chineseTitle="FLOWOUTPUT FLOWFINISH",
+                           englishTitle="FLOWOUTPUT FLOWFINISH")
+    marker_source = flow._source([marker_entry], _toc.TocSettings(), "zh", **metadata)
+    replaced = flow._replace_marker(marker_source, "__SLCN_FLOW_OUTPUT__", "")
+    replaced = flow._replace_marker(replaced, "__SLCN_FLOW_FINISH__", r"\null")
+    check("b408.user marker words preserved", "FLOWOUTPUT FLOWFINISH" in replaced)
+    check("b408.font 12pt baseline 18pt", r"\fontsize{12}{18}" in flow._source(entries, settings, "zh", **metadata))
+    check("b408.single page keeps fitting contents",
+          flow._plan([50, 20, 20], 2, 600)[0] == 0)
+    rejected("b408.single page rejects second", lambda: flow._plan([100] + [100] * 8, 1, 600))
+    rejected("b408.header cannot stand alone", lambda: flow._plan([550, 100, 100], 2, 600))
+    rejected("b408.one article too tall", lambda: flow._plan([50, 601], 2, 600))
+    rejected("b408.three pages rejected", lambda: flow._plan([50] + [200] * 8, 2, 600))
+    source = flow._source(entries, settings, "zh", **metadata)
+    check("b408.font geometry contract",
+          "fontset=windows" in source and "Times New Roman" in source
+          and "Fandol" not in source and "inner=27.4mm" in source
+          and "textheight=203mm" in source and "textwidth=130mm" in source)
+    check("b408.global pending clear and one heading per section",
+          source.count(r"\TOCSection{") == 2
+          and r"\global\setbox\FlowPending=\vbox{}" in source)
+    rows = [line for line in source.splitlines() if line.startswith(r"\TOCEntry{")]
+    check("b408.refresh identifiable complete ordered entries",
+          len(rows) == 16 and all(
+              row.startswith(r"\TOCEntry{" + e.folderName.encode().hex() + "}{" + e.page + "}")
+              for row, e in zip(rows, entries)))
+    check("b408.4+6+6 indent", ["}{6}{" in row for row in rows] == [True]*4 + [False]*6 + [True]*6)
+    for label, bad in (("missing author", replace(entries[0], englishAuthors=[])),
+                       ("placeholder", replace(entries[0], englishTitle="TBD")),
+                       ("page injection", replace(entries[0], page=r"1}\input{x}"))):
+        target = Path(tempfile.mkdtemp(prefix="invalid-", dir=root))
+        rejected("b408." + label, lambda bad=bad, target=target: flow.render(
+            target, [bad], _toc.TocSettings(), **metadata))
+        check("b408.invalid input writes nothing " + label, not any(target.iterdir()))
+    target = Path(tempfile.mkdtemp(prefix="existing-", dir=root))
+    (target / "sentinel").write_text("unchanged")
+    rejected("b408.nonempty protected", lambda: flow.render(target, entries, settings, **metadata))
+    check("b408.existing file preserved", (target / "sentinel").read_text() == "unchanged")
+    # Default suite stays cheap; explicit opt-in runs actual installed Windows fonts.
+    if os.environ.get("SLCN_B408_REAL_TEX") == "1":
+        target = Path(tempfile.mkdtemp(prefix="real-", dir=root))
+        result = flow.render(target, entries, settings, **metadata)
+        check("b408.real bilingual 4+6+6", result == {"zh": 1, "en": 2}, str(result))
+        from pypdf import PdfReader
+        for lang, stem in STEMS:
+            reader = PdfReader(str(target / f"{stem}.pdf"))
+            text = "".join(page.extract_text() for page in reader.pages)
+            check("b408.real complete authors " + lang,
+                  text.count("甲乙") == 16 if lang == "zh" else text.count("Alpha Example") == 16)
+            check("b408.real heading once " + lang,
+                  text.count("书评专栏" if lang == "zh" else "Book Symposium") == 1)
+        target2 = Path(tempfile.mkdtemp(prefix="single-", dir=root))
+        rejected("b408.real single page en limit", lambda: flow.render(
+            target2, entries, replace(settings, singlePageToc=True), **metadata))
+        target3 = Path(tempfile.mkdtemp(prefix="long-", dir=root))
+        long = replace(entries[0], chineseTitle="合成方法与语义分析" * 12,
+                       englishTitle="Synthetic methods and semantic analysis " * 12,
+                       englishAuthors=["Alpha Example", "Beta Sample", "Gamma Test"])
+        check("b408.real long title and multiple authors",
+              flow.render(target3, [long], _toc.TocSettings(), **metadata) == {"zh": 1, "en": 1})
+        target_marker = Path(tempfile.mkdtemp(prefix="markers-", dir=root))
+        flow.render(target_marker, [marker_entry], _toc.TocSettings(), **metadata)
+        marker_text = "".join(p.extract_text() for p in PdfReader(str(target_marker / "contents.pdf")).pages)
+        check("b408.real literal marker words preserved", "FLOWOUTPUT FLOWFINISH" in marker_text)
+        target4 = Path(tempfile.mkdtemp(prefix="glyph-", dir=root))
+        rejected("b408.real missing glyph", lambda: flow.render(
+            target4, [replace(entries[0], chineseTitle="合成題名 \U0010ffff")],
+            _toc.TocSettings(), **metadata))
+    else:
+        print("SKIP b408 real TeX: set SLCN_B408_REAL_TEX=1 with contracted fonts installed")
+
+
 def main() -> None:
     case_default_unchanged()
     case_two_pages_success()
@@ -349,6 +459,8 @@ def main() -> None:
     case_deliver_false_three_pages_rollback()
     case_toc_settings_roundtrip()
     case_result_json()
+    with tempfile.TemporaryDirectory(prefix="slcn_b408_flow_") as root:
+        case_b408_flow(Path(root))
     if _fails:
         print(f"\n失败 {len(_fails)} 项：{_fails}")
         sys.exit(1)

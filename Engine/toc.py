@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 r"""生成中英文目录（对应 mac 版的「生成目录」，第 94 条搬进引擎）。
 
+    python3 toc.py --report "<信息检查.txt>" (--candidate | --adopt-candidate <候选编号>)
+                   [--settings <本期设置>] [--result-json <本期 .toolbox-tmp 下的回执.json>]
     python3 toc.py --report "<信息检查.txt>" [--template <期目录>] [--settings <目录设置.json>]
                    [--place] [--compile] [--result-json <结果.json>] [--version]
 
@@ -23,7 +25,7 @@ r"""生成中英文目录（对应 mac 版的「生成目录」，第 94 条搬�
     -3pt、英文 -3.6mm（约 -10.24pt）；压到下限仍多页 ⇒ 退出 2 并按快照回滚，绝不交付多页；已是 1 页的
     份不重编、不改宏）；
   · 两者可分别使用；`--compile` 隐含需要落位。
-  · 落位/编译/单页适配的唯一实现在 `slcn/tocdelivery.py` 的 `deliver()`（`toc.py --compile` 是唯一编译入口，禁止第二份）。
+  · 原模板交付走 `slcn/tocdelivery.py` 的 `deliver()`；自动排版候选不继承旧版式，显式采用才备份并替换。
   · `--result-json`：给外壳读的结构化结果（schema 见 `docs/ENGINE_API.md` §五）；默认仍是只生成 tex。
 
 退出码：`0` 两份都生成（且已请求的落位/编译都成功）；
@@ -35,6 +37,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import os
 import sys
 from pathlib import Path
@@ -46,6 +50,7 @@ from slcn import issuewrite              # noqa: E402
 from slcn import toc as _toc              # noqa: E402
 from slcn import tocdelivery as _td       # noqa: E402
 from slcn import toctemplate as _tt       # noqa: E402
+from slcn import tocmetadata as _meta     # noqa: E402
 
 
 def _result_json(report: str, report_dir: str, settings: "_toc.TocSettings",
@@ -144,6 +149,136 @@ def _issue_info_warning(report: str) -> str:
             f"（缺{'、'.join(missing)}）")
 
 
+
+def _blocks(report: Path):
+    return _toc.split_articles(_toc.python_readlines(report.read_text(encoding="utf-8-sig")))
+
+
+def _missing_authors(block, edits):
+    # 旧检查报告可能只保留通讯标记。不能把缺了一位作者的署名当成完整结果。
+    missing = set()
+    for line in block:
+        m = _toc._AUTHOR_LINE_RE.match(line.strip())
+        if m and r'\Letter' in m[3] and not _toc.clean_author_en(m[3]):
+            key = 'zhAuthors' if m[2] == '中文' else 'enAuthors'
+            if key not in edits:
+                missing.add(key)
+    return missing
+
+
+def _candidate_entry(name, block, overrides):
+    entry = _toc.parse_entry(name, block)
+    # 保留报告中的书名斜体，交给候选渲染器的行内命令白名单校验。
+    for line in block:
+        match = _toc._REPORT_TITLE_RE.match(line)
+        if match and '英文标题' in match[0]:
+            raw = line[match.end():].strip()
+            if re.search(r'\\(?:emph|textit)\{', raw):
+                entry.englishTitle = re.sub(r'\\(?:Large|large)\b', '', raw).strip()
+    _meta.apply(entry, overrides)
+    return entry
+
+
+def _preview_rows(report: Path, settings: _toc.TocSettings) -> list[dict]:
+    blocks = _blocks(report)
+    entries = [_toc.parse_entry(n, b) for n, b in blocks]
+    proposals = _meta.suggestions(report.parent, entries)
+    valid = not _meta.validate(settings.entryOverrides, [e.folderName for e in entries])
+    rows = []
+    for i, entry in enumerate(entries):
+        if valid:
+            _meta.apply(entry, settings.entryOverrides)
+        row = _meta.row(entry)
+        edits = settings.entryOverrides.get(entry.folderName, {}) if valid else {}
+        row['missing'] = sorted(set(row['missing']) | _missing_authors(blocks[i][1], edits))
+        if proposals and valid:
+            row["suggestions"] = {k: v for k, v in proposals[i].items() if k not in edits}
+        rows.append(row)
+    return rows
+
+
+def _candidate(report: Path, settings_path: Path, settings: _toc.TocSettings,
+               args: argparse.Namespace, expected: dict) -> int:
+    """单独生成可审阅的 PDF，对已有目录的替换只能由显式采用触发。"""
+    from slcn import toccandidate, tocflow
+    from slcn.fsutil import atomic_write
+
+    root = report.parent
+    receipt = Path(os.path.abspath(args.result_json)) if args.result_json else None
+    if receipt:
+        work = root / _toc.TOC_WORK_DIR
+        if (receipt.parent != work or work.is_symlink() or receipt.is_symlink()
+                or receipt.suffix != '.json' or receipt.name.startswith('.')
+                or (args.candidate and receipt.name == '目录结果.json')
+                or (receipt.exists() and not receipt.is_file())):
+            raise ValueError('请将候选或采用回执写到本期 .toolbox-tmp 下的独立 JSON 文件。')
+    data = _blocks(report)
+    entries = [_candidate_entry(n, b, settings.entryOverrides) for n, b in data]
+    pages = []
+    problems = []
+    for i, entry in enumerate(entries, 1):
+        edits = settings.entryOverrides.get(entry.folderName, {})
+        missing = sorted(set(_meta.row(entry)['missing']) | _missing_authors(data[i-1][1], edits))
+        if missing:
+            problems.append(f"第 {i} 篇：" + '、'.join(_meta.LABELS[k] for k in missing))
+        if not entry.page.isdecimal() or int(entry.page) <= 0:
+            raise ValueError(f'第 {i} 篇起始页码无效，请重新检查。')
+        pages.append(int(entry.page))
+    if problems:
+        raise ValueError('请在「预览模板/篇目」中补齐目录信息：' + '；'.join(problems))
+    names = [e.folderName for e in entries]
+    if (not names or not all(names) or len(set(names)) != len(names)
+            or pages != sorted(set(pages))):
+        raise ValueError('篇目重复、缺失或起始页码未递增，请核对稿序并重新检查。')
+    numbered = [n for n in _toc._article_subdirs(str(root)) if _toc._REPORT_INDEX_RE.match(n)]
+    if numbered and ([_toc._article_dir_key(n) for n in numbered] !=
+                     [_toc._article_dir_key(n) for n in names]):
+        raise ValueError('报告与本期编号稿件或稿序不一致，请重新检查。')
+    numbers = {_toc.parse_issue_info(block) for _, block in data}
+    total = _tt.total_issue_number(str(root))
+    if len(numbers) != 1 or not total or not all(next(iter(numbers))):
+        raise ValueError('卷期、年份或总期号不完整或不一致，请重新检查本期稿件。')
+    volume, issue, year = numbers.pop()
+    stamp = re.match(r'(\d{4})年第(\d+)期', root.name)
+    if stamp and (stamp[1] != year or int(stamp[2]) != int(issue)):
+        raise ValueError('报告卷期与所在期目录不一致，请重新检查。')
+    # 预计算回执内容；采用后不再从磁盘加载模板或报告。
+    paths = {lang + ext.title(): stem + '.' + ext for lang, stem in _td.TEX_STEMS
+             for ext in ('tex', 'pdf')}
+    payload = dict(articles={'total': len(names), 'inToc': len(names)},
+                   templateSource='内置模板', templateNote='双语自动排版，不继承旧模板',
+                   compiled=True, column={'enabled': settings.is_column_enabled,
+                   'title': settings.chinese_column_title if settings.is_column_enabled else ''},
+                   warnings=[], manualEdits=[], maxPages=1 if settings.singlePageToc else 2)
+    if settings.bookSymposiumArticles:
+        payload['bookSymposiumArticles'] = settings.bookSymposiumArticles
+
+    def publish(result: dict) -> None:
+        payload.update(result)
+        files = {k: str(Path(result['tocDir']) / v) for k, v in paths.items()}
+        payload['outputs'] = files
+        payload['placed'] = files if result['adopted'] else dict.fromkeys(files, '')
+        if receipt:
+            atomic_write(str(receipt), json.dumps(payload, ensure_ascii=False, indent=1))
+
+    def build(folder: Path) -> dict:
+        return tocflow.render(folder, entries, settings, volume=volume, issue=issue,
+                              year=year, total=total, log=print)
+
+    if args.candidate:
+        publish(toccandidate.prepare(report, settings_path, build, expected=expected))
+        print(f"候选目录：{payload['candidateDir']}（未采用，原件未更换）")
+    else:
+        toccandidate.adopt(report, settings_path, args.adopt_candidate,
+                           expected=expected, on_commit=publish)
+        print(f"已采用：{payload['tocDir']}；原件备份：{payload['backupDir']}")
+    print(f"中文 {payload['pages']['zh']} 页，英文 {payload['pages']['en']} 页；"
+          f"共 {len(entries)} 篇，书评专栏 {len(settings.bookSymposiumArticles)} 篇。")
+    if not receipt:
+        print(json.dumps(payload, ensure_ascii=False))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _plat.utf8_stdio()
     ap = argparse.ArgumentParser(
@@ -166,25 +301,36 @@ def main(argv: list[str] | None = None) -> int:
                     help="落位后编译目录 PDF（字体前置检查 + xelatex ×2 + 单页适配）；隐含 --place")
     ap.add_argument("--result-json", default="", metavar="结果.json",
                     help="把结构化结果写成 JSON（GUI 用；字段 schema 见 docs/ENGINE_API.md）")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--candidate', action='store_true', help='独立生成自动排版的双语 PDF，保留原件')
+    mode.add_argument('--adopt-candidate', metavar='候选编号', help='复核并采用已预览的候选，先备份原件')
     args = ap.parse_args(argv)
+    args.review = args.candidate or args.adopt_candidate is not None
+    if args.review and (args.preview or args.place or args.compile or args.template):
+        ap.error('候选和采用不能与原模板生成、预览、落位或编译参数混用。')
 
     report = os.path.abspath(os.path.expanduser(args.report))
     if not os.path.isfile(report):
         print(f"\n❌ 找不到检查报告：{report}\n", file=sys.stderr)
         return 2
 
-    if args.preview:
-        return _run_report(report, args)
     try:
+        if args.preview:
+            return _run_report(report, args)
         with issuewrite.issue_write_guard(Path(report).parent):
             return _run_report(report, args)
-    except (issuewrite.IssueBusyError, issuewrite.IssuePendingError, OSError) as exc:
+    except (issuewrite.IssueBusyError, issuewrite.IssuePendingError, OSError, ValueError) as exc:
         print(f"\n❌ 目录生成失败：{exc}\n", file=sys.stderr)
         return 2
 
 
 def _run_report(report: str, args: argparse.Namespace) -> int:
     report_dir = os.path.dirname(report)
+    settings_path = (os.path.abspath(os.path.expanduser(args.settings)) if args.settings
+                     else os.path.join(report_dir, _toc.TocSettings.fileName))
+    if args.review:
+        from slcn import toccandidate
+        expected = toccandidate.inputs(Path(report), Path(settings_path))
 
     # ⚠️ 先确认"这确实是一份《信息检查》报告"：从前喂错文件（例如把某篇 .tex 当报告）
     #    会**静默产出两份「第 ? 卷，第 ? 期」的空目录、还退出 0** —— 界面照报 ✅，
@@ -204,22 +350,32 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
         print(f"❌ {report_error}", file=sys.stderr)
         return 2
 
-    settings_path = (os.path.abspath(os.path.expanduser(args.settings)) if args.settings
-                     else os.path.join(report_dir, _toc.TocSettings.fileName))
     if args.settings and not os.path.isfile(settings_path):
         print(f"\n❌ 找不到设置文件：{settings_path}\n", file=sys.stderr)
         return 2
-    settings = _toc.TocSettings.load(os.path.dirname(settings_path)
-                                     if args.settings else report_dir)
-    if args.settings:
+    settings = _toc.TocSettings()
+    if os.path.isfile(settings_path):
         # `--settings` 指向别处的 json：直接读它，而不是同目录的默认文件
         try:
             with open(settings_path, encoding="utf-8") as fh:
                 data = json.load(fh)
-            for k, v in data.items():
-                if hasattr(settings, k):
-                    setattr(settings, k, v)
-        except (OSError, ValueError) as e:
+            if not isinstance(data, dict):
+                raise ValueError('栏目表必须为 JSON 对象')
+            for k in settings.__dataclass_fields__:
+                if k not in data:
+                    continue
+                v, default = data[k], getattr(settings, k)
+                if k.startswith('titleWrapLimit'):
+                    v = float(v)
+                    if not math.isfinite(v) or v <= 0:
+                        raise ValueError('断行上限必须是正数')
+                elif k == 'columnArticles' and (not isinstance(v, list) or
+                                                 not all(isinstance(n, str) for n in v)):
+                    raise ValueError('专栏选篇格式不正确')
+                elif not isinstance(v, type(default)):
+                    raise ValueError(f'栏目表字段 {k} 格式不正确')
+                setattr(settings, k, v)
+        except (OSError, ValueError, TypeError) as e:
             print(f"\n❌ 读不了设置文件：{e}\n", file=sys.stderr)
             return 2
     if args.template:
@@ -231,21 +387,33 @@ def _run_report(report: str, args: argparse.Namespace) -> int:
 
     # 批 115：`--preview` 与正式生成共用「模板来源」口径；此值必须在预览分支前算好
     # （从前只在下面正式生成前赋值，预览读到未绑定变量直接 UnboundLocalError，GUI 必挂）。
-    note = _toc.template_source_note(report, settings)
-    # B-375 D5：预览也带 templateSource（与正式生成同一解析口径，供信息卡显示模板来源）。
-    template_source, template_note = _toc.template_source(report, settings)
 
     # B-375：栏目设置不完整（选了专栏/专辑但四项没填全）时，所有生成入口都必须
     # 明确报错并拒绝生成；preview 也把错误带给外壳，让主按钮/重新生成/仅TeX
     # 共用同一套判据（engine 是唯一判据来源，外壳不自己拼）。
     settings_error = settings.section_validation_error([name for name, _title in articles])
+    if args.review:
+        if settings_error:
+            raise ValueError(settings_error)
+        return _candidate(Path(report), Path(settings_path), settings, args, expected)
+
+    template_source, template_note = _toc.template_source(report, settings)
+    note = template_note
 
     if args.preview:
+        protected = _td.protected_toc(report_dir)
+        if protected:
+            note += '。原版式受保护，请生成自动排版候选。'
         # 给界面用的预览：篇目清单 + 模板来源 + 生效的设置。
         # 为什么由引擎出而不是界面自己解析报告：解析口径必须与真正生成时**完全一致**，
         # 否则会出现「清单里勾了 3 篇、生成时只认 2 篇」这种对不上的情况。
         payload = {
             "articles": [{"name": n, "title": ti} for n, ti in articles],
+            "protectedToc": protected,
+            "metadataRows": _preview_rows(Path(report), settings),
+            "hasExistingToc": any(f.is_file() for folder in Path(report_dir).glob('000*')
+                                  for _, stem in _td.TEX_STEMS for f in
+                                  (folder / (stem + '.tex'), folder / (stem + '.pdf'))),
             "templateNote": note,
             "templateSource": template_source,
             "columnArticles": settings.columnArticles,

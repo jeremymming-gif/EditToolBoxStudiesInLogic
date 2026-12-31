@@ -2,7 +2,7 @@ r"""目录交付：**落位 + 编译 + 单页适配 + 字体前置检查**的唯
 
 谁用：
 
-  · `toc.py --place/--compile`（「生成目录」一键最终交付；`--compile` 是唯一编译入口）。
+  · `toc.py --place/--compile`（「生成目录」一键最终交付；旧模板编译入口为 `--compile`）。
 
 为什么抽到 `slcn/`：早先目录落位逻辑散落在多处，各自实现「找 000 目录 / 复制最新 tex / xelatex ×2」，
 一旦口径分叉就会出现「合并读 A 目录、落位写 B 目录」（案例 98/106 都栽在"两份实现"）。
@@ -726,7 +726,18 @@ def overwrite_risk(text: str) -> str:
         except (IssueTocError, ValueError, IndexError):
             continue
         return ""
-    return "无法按原版式重建目录，已保留原件。请另存手排目录后再生成，或只更新页码。"
+    return "无法按原版式重建目录，已保留原件。请先生成自动排版候选，核对中英文 PDF 后再采用。"
+
+
+
+def protected_toc(root: str) -> bool:
+    """预览与交付复用同一保护判据，不创建 000 目录。"""
+    try:
+        _check_existing_toc(find_toc_dir(root))
+    except (DeliveryError, OSError):
+        return True
+    return False
+
 
 def _check_existing_toc(folder: str) -> None:
     """在复制任何一份文件前核对双语成品，避免先覆盖一侧再发现另一侧不可重建。"""

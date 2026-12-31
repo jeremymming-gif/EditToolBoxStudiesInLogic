@@ -3138,6 +3138,15 @@ class IssuePage(BasePage):
         if key == "cleantemp":
             # 手动清理分为扫描、确认、回收和撤销。
             return self._cleanup.phase_label()
+        if key == "toc":
+            from ui import toc as TOC
+            if running:
+                return "目录处理中…"
+            if ASM._toc_text_only(self):
+                return "仅生成 tex"
+            if TOC.candidate_mode(self):
+                return "生成候选并预览"
+            return "生成目录"
         if key == "infocheck" and running:
             return "取消"
         first, again = self.ACTIONS.get(key, ("运行", "重新运行"))
@@ -3219,6 +3228,10 @@ class IssuePage(BasePage):
                 return
         if key == "cleantemp":
             self._cleanup.start()
+            return
+        from ui import toc as TOC
+        if key == "toc" and TOC.candidate_mode(self):
+            self._run_step("toc")
             return
         if (key == "toc" and not ASM._toc_text_only(self)
                 and not getattr(self.app, "auto_confirm", False)):
@@ -3354,6 +3367,8 @@ class IssuePage(BasePage):
         return IV._toc_summary_lines(self, payload)
 
     def _toc_result(self) -> ft.Control:
+        if getattr(self, "_toc_candidate_active", False):
+            return ASM.toc_panel(self).candidate_view(actions=False)
         return IV._toc_result(self)
 
     def _dirpush_result(self) -> ft.Control:
@@ -3464,6 +3479,11 @@ class IssuePage(BasePage):
                 "error": "error", "cancelled": "idle"}.get(state, "idle")
 
     def _status_text(self, key: str) -> str:
+        if key == "toc" and getattr(self, "_toc_candidate_active", False):
+            panel = getattr(self, "_toc_panel", None)
+            candidate_status = str(getattr(panel, "_candidate_status", "") or "")
+            if candidate_status:
+                return candidate_status
         state = self._state_of(key)
         status = self._status.get(key)
         word = self._state_word(state)
@@ -3619,6 +3639,7 @@ class IssuePage(BasePage):
         self._merge_warn_capture = False
         self._merge_box = None
         self._active_step = ""
+        self._toc_candidate_active = False
         self._toc_payload = {}
         self._toc_payload_report = ""
         self._toc_state_report = ""
@@ -4327,6 +4348,10 @@ class IssuePage(BasePage):
         """
         current = self.field("toc_report") if report is None else str(report or "")
         current = str(current or "").strip()
+        panel = getattr(self, "_toc_panel", None)
+        if panel is not None:
+            panel.invalidate_candidate()
+        self._toc_candidate_active = False
         self._toc_payload = {}
         self._toc_payload_report = ""
         self._toc_state_report = ""

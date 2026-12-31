@@ -478,6 +478,63 @@ def _is_indented(raw: str) -> bool:
     return text.startswith("~")
 
 
+def _flow_entries(text: str, want_en: bool) -> tuple[Column | None, list[TocEntry]] | None:
+    r"""读取正式 TeX 的 TOCFLOW v1 数据行；不执行宏、不寻找候选或外部文件。"""
+    lang = "en" if want_en else "zh"
+    if not re.search(r"(?m)^% SLCN-TOCFLOW v1 " + lang + r"$", text):
+        return None
+    text = _strip_comments(text)
+    document = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", text, re.S)
+    if not document:
+        raise CollectError("TOCFLOW 缺少 document 目录主体")
+    column: Column | None = None
+    entries: list[TocEntry] = []
+    book = False
+    for line in document.group(1).splitlines():
+        command = re.match(r"\s*\\(TOCSection|TOCEntry)(?![A-Za-z])", line)
+        if not command:
+            continue
+        args: list[str] = []
+        i = command.end()
+        for _ in range(1 if command.group(1) == "TOCSection" else 5):
+            while i < len(line) and line[i].isspace():
+                i += 1
+            if i == len(line) or line[i] != "{":
+                raise CollectError("TOCFLOW 目录参数缺失")
+            value, end = _match_brace(line, i)
+            if line[i:end + 1] != "{" + value + "}":
+                raise CollectError("TOCFLOW 目录参数花括号不配对")
+            args.append(value)
+            i = end + 1
+        if line[i:].strip():
+            raise CollectError("TOCFLOW 目录数据行含多余内容")
+        if command.group(1) == "TOCSection":
+            label, _, host = args[0].partition(r"\hfill")
+            label = _clean_title(label)
+            book = label in {"书评专栏", "Book Symposium"}
+            match = re.fullmatch(r"(Column|Special Issue|专栏|专辑)\s*[：:]\s*(.+)", label)
+            if match and column is None:
+                host = host.partition("主持人：")[2]
+                column = Column(match.group(1), match.group(2), _clean_title(host))
+            continue
+        key, page, indent, title, author = args
+        try:
+            folder = bytes.fromhex(key).decode("utf-8")
+        except (ValueError, UnicodeError) as exc:
+            raise CollectError("TOCFLOW 目录标识不合法") from exc
+        if (not folder or not re.fullmatch(r"[0-9]+", page)
+                or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", indent)):
+            raise CollectError("TOCFLOW 目录标识、页码或缩进不合法")
+        titles = [_clean_title(part) for part in _split_title_breaks(title)]
+        authors = [_clean_author(author)]
+        if not all(titles) or not authors[0]:
+            raise CollectError("TOCFLOW 目录标题或作者为空")
+        entries.append(TocEntry(titles, authors, bool(float(indent)) and not book))
+    if not entries:
+        raise CollectError("TOCFLOW 目录条目为空")
+    return column, entries
+
+
 def _parse_column_and_entries(body: str, want_en: bool) -> tuple[Column | None, list[TocEntry]]:
     """解析 tabularx 主体 → (专栏/主持人, 条目列表)。
 
@@ -1207,10 +1264,14 @@ def collect_issue(issue_dir: str, *, with_en_toc: bool | None = None,
             f"tex 期头={info['year']}年第{info['number']}期（以 tex 为准）")
 
     # 中文目录（专栏 + 条目）
-    zh_body = _tabularx_body(zh_text)
-    if not zh_body:
-        raise CollectError("Chinese Content.tex 缺少 tabularx 目录主体，无法解析目录条目")
-    column, zh_entries = _parse_column_and_entries(zh_body, want_en=False)
+    flow = _flow_entries(zh_text, want_en=False)
+    if flow is not None:
+        column, zh_entries = flow
+    else:
+        zh_body = _tabularx_body(zh_text)
+        if not zh_body:
+            raise CollectError("Chinese Content.tex 缺少 tabularx 目录主体，无法解析目录条目")
+        column, zh_entries = _parse_column_and_entries(zh_body, want_en=False)
 
     # 文章清单（与「信息检查」同一口径；write=False 只算不写盘）
     try:
@@ -1260,8 +1321,11 @@ def collect_issue(issue_dir: str, *, with_en_toc: bool | None = None,
     if os.path.isfile(en_tex):
         with open(en_tex, encoding="utf-8", errors="replace") as fh:
             en_text = fh.read()
-        en_body = _tabularx_body(en_text)
-        if not en_body:
+        flow = _flow_entries(en_text, want_en=True)
+        en_body = _tabularx_body(en_text) if flow is None else ""
+        if flow is not None:
+            en_column, en_entries = flow
+        elif not en_body:
             if with_en_toc:
                 raise CollectError("contents.tex 缺少 tabularx 目录主体，无法生成中英文对照目录")
             warnings.append("contents.tex 缺少 tabularx 主体，英文目录为空")
