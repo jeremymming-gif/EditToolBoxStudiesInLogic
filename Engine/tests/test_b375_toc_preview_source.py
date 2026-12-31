@@ -1168,17 +1168,21 @@ Unchanged body.
 
 
 def main() -> int:
+    from unittest import mock
+
     print("B-375 toc --preview templateSource（D5）")
-    root = Path(tempfile.mkdtemp(prefix="slcn_b375_preview_src_"))
+    # macOS 的临时路径可能经过 /var 链接；仅解析测试新建的根，不解析稿件子路径。
+    root = Path(tempfile.mkdtemp(prefix="slcn_b375_preview_src_")).resolve(strict=True)
     try:
-        case_builtin(root)
-        case_explicit(root)
-        case_previous(root)
-        case_current(root)
-        case_candidate(root)
-        case_source_fields(root)
-        case_issuefields(root)
-        case_issuefields_atomic(root)
+        with mock.patch.dict(os.environ, {"SLCN_ISSUE_STATE_DIR": str(root / "test-locks")}):
+            case_builtin(root)
+            case_explicit(root)
+            case_previous(root)
+            case_current(root)
+            case_candidate(root)
+            case_source_fields(root)
+            case_issuefields(root)
+            case_issuefields_atomic(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print("\n" + "=" * 64)
