@@ -5,7 +5,7 @@
   A  P05-BUG-01 输出根落在期目录内（当期 / 年度；含 dry-run）→ rc=2、零写、中文原因
   B  P05-BUG-03 年度扫描遇到无法识别期号的期目录（`2022年第6A期(67A)`）→ warnings 诚实提示；
      当期模式读该期仍是既有 rc=2（期头解析失败），不扩大业务
-  C  P05-BUG-04 `counts.abstracts_ok` 只计中文来源；中文模板计数不变；docx 英文回落事实不变
+  C  P05-BUG-04 `counts.abstracts_ok` 与 docx 摘要只收中文来源；缺中文仍保留目录
   D  `dirpush.py --check-out-root <path> [--json]`：只读预检，rc=0、零写、
      stdout `{"schema":1,"ok":true,"warnings":[...]}`，判据与 dirpush 仓库保护同源
 
@@ -214,27 +214,30 @@ try:
           rc == 0 and cnt.get("abstracts_ok") == 2 and cnt.get("abstracts_missing") == 0,
           f"counts={cnt}")
     # R3 缺陷 4：默认体例改由稿件语言决定（全英文 → 中英对照，需要 contents.tex）。
-    # 保留原意（英文回落模板的摘要计数/docx 事实），只为新默认补齐 contents.tex。
+    # 英文模板仍保留目录；摘要不再回落英文。为新默认补齐 contents.tex。
     d_fb = issue_dir(c_root, 2026, 7, 92, cn=False)
     out_fb = os.path.join(work, "c", "out_fb")
     rc, obj, err = jrun("--issue", d_fb, "--out", out_fb, "--json", "--dry-run")
     cnt = (obj or {}).get("counts") or {}
     warn = "\n".join((obj or {}).get("warnings") or [])
-    check("(C2) 英文回落模板：abstracts_ok=0（只计中文来源）",
+    check("(C2) 英文模板：abstracts_ok=0（只计中文来源）",
           rc == 0 and cnt.get("abstracts_ok") == 0,
           f"counts={cnt}")
-    check("(C2b) fallback 口径（Lead 裁决 A）：abstracts_missing == articles == 2",
+    check("(C2b) 缺中文摘要：abstracts_missing == articles == 2",
           cnt.get("articles") == 2 and cnt.get("abstracts_missing") == 2,
           f"counts={cnt}")
-    check("(C2c) fallback：JSON 顶层 warnings[] 含「回落」提示（不静默降级）",
-          "回落" in warn and "模板无中文字段" in warn,
+    missing = (obj or {}).get("missing") or []
+    check("(C2c) 保留元数据回落提示，missing 明确逐篇缺中文摘要",
+          "回落" in warn and "模板无中文字段" in warn
+          and all(any(item.startswith(f"{i:02d} Fake_{i}: myabstract")
+                      for item in missing) for i in (1, 2)),
           f"warn={warn[:200]!r}")
-    # 回落事实（warning 记在 Article 上、docx 仍渲染英文摘要）用公开数据模型断言
+    # 元数据回落 warning 仍保留；摘要资格与之独立。
     from slcn.pushcopy import collect as PC  # noqa: E402
     fb = PC.collect_issue(d_fb, with_en_toc=False, out_root=out_fb)
     fb_warns = "\n".join(w for a in fb.articles for w in a.warnings)
-    check("(C3) 英文回落事实不变：仍给「模板无中文字段」warning",
-          "模板无中文字段" in fb_warns,
+    check("(C3) 元数据仍给「模板无中文字段」warning，摘要无中文资格",
+          "模板无中文字段" in fb_warns and not any(a.has_cn_abstract for a in fb.articles),
           f"warnings={fb_warns[:160]!r}")
     rr = run("--issue", d_fb, "--out", out_fb, "--json")
     docx = os.path.join(out_fb, "2026 年第 7 期",
@@ -244,9 +247,65 @@ try:
         import zipfile
         with zipfile.ZipFile(docx) as z:
             xml = z.read("word/document.xml").decode("utf-8")
-    check("(C4) 英文回落摘要仍写进 docx（摘要段不是空）",
-          rr.returncode == 0 and os.path.isfile(docx) and "Fake abstract 1." in xml,
+    check("(C4) Word 不含英文摘要或空摘要节，仍保留双语目录",
+          rr.returncode == 0 and os.path.isfile(docx)
+          and all(f"Fake abstract {i}." not in xml for i in (1, 2))
+          and "论文摘要" not in xml and "摘要：" not in xml
+          and all(title in xml for title in ("假标题一", "假标题二",
+                                              "Fake Title One", "Fake Title Two")),
           f"rc={rr.returncode} exists={os.path.isfile(docx)}")
+
+    # 原始调用方可绕过 collect：即使 abstract 非空，也必须检查中文资格。
+    from dataclasses import replace
+    from slcn.pushcopy.render_docx import render_issue_docx
+    import zipfile
+
+    for bilingual in (False, True):
+        raw_en = PC.Article(folder="raw-en", title_lines=["英文摘要专用标题"],
+                            abstract="Raw English abstract must stay out.", abstract_is_cn=False)
+        raw_review_en = replace(raw_en, folder="raw-review-en", is_book_review=True)
+        raw_blank = replace(raw_en, folder="raw-blank", abstract=" \t ", abstract_is_cn=True)
+        raw_cn = PC.Article(folder="raw-cn", title_lines=["中文摘要专用标题"],
+                            abstract="普通中文摘要保留。", abstract_is_cn=True)
+        raw_review_cn = replace(raw_cn, folder="raw-review-cn", is_book_review=True,
+                                abstract="书评中文摘要保留。")
+        for mixed in (False, True):
+            raw_issue = replace(fb, with_en_toc=bilingual,
+                                articles=[raw_en, raw_review_en, raw_blank]
+                                + ([raw_cn, raw_review_cn] if mixed else []))
+            raw_path = os.path.join(work, "c", f"raw-{bilingual}-{mixed}.docx")
+            render_issue_docx(raw_issue, raw_path)
+            with zipfile.ZipFile(raw_path) as archive:
+                raw_xml = archive.read("word/document.xml").decode("utf-8")
+            check(f"(C5) 原始 Article 防御 bi={bilingual} mixed={mixed}：只收有效中文",
+                  "Raw English abstract must stay out." not in raw_xml
+                  and "英文摘要专用标题" not in raw_xml
+                  and ("论文摘要" in raw_xml) == mixed
+                  and raw_xml.count("摘要：") == (2 if mixed else 0)
+                  and ("普通中文摘要保留。" in raw_xml) == mixed
+                  and ("书评中文摘要保留。" in raw_xml) == mixed
+                  and "假标题一" in raw_xml and "假标题二" in raw_xml)
+
+    review_issue = issue_dir(os.path.join(work, "c", "review"), 2026, 3, 88)
+    review_source = os.path.join(review_issue, "02 Fake_2", "Fake_2.tex")
+    w(review_source, "\\newcommand{\\myarticletype}{bookreview}\n"
+      + open(review_source, encoding="utf-8").read())
+    for bilingual in (False, True):
+        rc, obj, err = jrun("--issue", review_issue, "--out",
+                            os.path.join(work, "c", f"review-out-{bilingual}"),
+                            *(["--with-en-toc"] if bilingual else []), "--json")
+        review_xml = ""
+        if rc == 0:
+            with zipfile.ZipFile(obj["outputs"][0]) as archive:
+                review_xml = archive.read("word/document.xml").decode("utf-8")
+        counts = (obj or {}).get("counts") or {}
+        check(f"(C6) 中文书评合成端到端 bi={bilingual}：中文摘要确实收录",
+              rc == 0 and counts.get("book_reviews") == 1
+              and counts.get("review_abstracts") == 1
+              and counts.get("abstracts_missing") == 0
+              and "假摘要甲。" in review_xml and "假摘要乙。" in review_xml
+              and review_xml.count("摘要：") == 2,
+              f"rc={rc} counts={counts} err={err[:160]}")
 
     # ── D. 只读预检 --check-out-root ─────────────────────────────────
     inside_repo = os.path.join(CHECKOUT, "Engine", "out", "p05_check_out_probe")
@@ -455,7 +514,7 @@ try:
         for i, zh, en, author in ((1, "一", "One", "甲"), (2, "二", "Two", "乙"),
                                    (3, "三", "Three", "丙"))]
 
-    def marked_issue(parent, number, kind, shape):
+    def marked_issue(parent, number, kind, shape, *, with_books=True):
         directory = issue_dir(parent, 2026, number, 85 + number)
         w(os.path.join(directory, "03 Fake_3", "Fake_3.tex"),
           "\\newcommand{\\mytitleCN}{假标题三}\n"
@@ -469,7 +528,7 @@ try:
                                columnNameEN="Fake Column" if kind else "",
                                columnHost="假主持" if kind else "",
                                columnArticles=["01 Fake_1"] if kind else [],
-                               bookSymposiumArticles=["02 Fake_2", "03 Fake_3"])
+                               bookSymposiumArticles=["02 Fake_2", "03 Fake_3"] if with_books else [])
         for lang, path in zip(("zh", "en"), PC.toc_files(directory)):
             if shape == "flow":
                 text = _source(book_entries, settings, lang, "19", str(number), "2026", str(85 + number))
@@ -500,7 +559,7 @@ try:
                 else:
                     boundary = "\n\\vdistance\n"
                 text = (head + begin + heading + "%中间主体\n" + first + boundary
-                        + toctemplate.book_symposium_heading(chinese) + "\n" + rest
+                        + (toctemplate.book_symposium_heading(chinese) + "\n" if with_books else "") + rest
                         + "\n\\end{tabularx}\n\\end{document}\n")
                 if shape == "legacy-split":
                     first_body = text.split(r"\end{tabularx}", 1)[0]
@@ -602,6 +661,42 @@ try:
                               annual_text.count(kind + "：假栏目") == annual_text.count("主持人：假主持") == 2
                               and annual_text.count("Fake Column") == (2 if bilingual else 0))
                 check(f"(F) {label} 新旧正式目录与源稿均零写入", tree_sha(parent) == fingerprint)
+
+    # 年度双语只有普通专栏/专辑时，也必须按正式目录保留分区标题。
+    for shape in ("flow", "legacy", "legacy-split"):
+        for kind, en_label in (("专栏", "Column"), ("专辑", "Special Issue")):
+            label = f"{shape}/{kind}/无书评/年度双语"
+            parent = os.path.join(work, "ordinary-annual", shape, kind, "input")
+            output = os.path.join(work, "ordinary-annual", shape, kind, "output")
+            inputs = [marked_issue(parent, n, kind, shape, with_books=False) for n in (3, 4)]
+            fingerprint = tree_sha(parent)
+            # 年度沿用各期已选择的双语体例。
+            for directory in inputs:
+                rc, obj, err = jrun("--issue", directory, "--out", output, "--with-en-toc", "--json")
+                check(f"(F) {label} 当期双语选择成功", rc == 0 and (obj or {}).get("ok") is True,
+                      f"rc={rc} err={err[:200]}")
+            rc, obj, err = jrun("--issue", inputs[0], "--out", output,
+                                "--annual", "--year", "2026", "--json")
+            check(f"(F) {label} CLI 成功且保留两期",
+                  rc == 0 and (obj or {}).get("annual", {}).get("included") == [3, 4],
+                  f"rc={rc} err={err[:200]}")
+            if rc == 0:
+                with zipfile.ZipFile(obj["outputs"][0]) as archive:
+                    doc = etree.fromstring(archive.read("word/document.xml"))
+                tables = doc.findall("w:body/w:tbl", ns)
+                check(f"(F) {label} 每期独立一表", len(tables) == 2)
+                for ti, table in enumerate(tables):
+                    texts = ["".join(row.xpath(".//w:t/text()", namespaces=ns))
+                             for row in table.findall("w:tr", ns)]
+                    check(f"(F) {label}/{ti} 精确标题与位置，不吞普通分区",
+                          texts[:2] == ["英文目录", f"{en_label}: Fake Column"]
+                          and texts.count(f"{en_label}: Fake Column") == 1
+                          and texts[5:7] == ["中文目录", f"{kind}：假栏目　主持人：假主持"]
+                          and texts.count(f"{kind}：假栏目　主持人：假主持") == 1
+                          and len(texts) == 10
+                          and "书评专栏" not in texts and "Book Symposium" not in texts,
+                          repr(texts))
+            check(f"(F) {label} 输入零写入", tree_sha(parent) == fingerprint)
 
 finally:
     shutil.rmtree(work, ignore_errors=True)

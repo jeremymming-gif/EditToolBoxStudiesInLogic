@@ -88,7 +88,7 @@ class Article:
     affiliations: list[str] = field(default_factory=list)
     abstract: str = ""
     warnings: list[str] = field(default_factory=list)
-    #: 摘要原文是否来自 CN 字段（False = 回落英文/通用字段）
+    #: 摘要是否来自模板中的中文摘要字段
     abstract_is_cn: bool = True
     #: `_cn_meta` 的模板变体：`cn` / `mix` / `fallback`（语言判定不看这个标签）
     source: str = ""
@@ -124,8 +124,6 @@ class IssueData:
 
     @property
     def abstracts_ok(self) -> int:
-        # 契约 §十五：只计**中文来源**的可用摘要；英文回落（abstract_is_cn=False）
-        # 不计入 abstracts_ok（否则中文推送的“摘要取到率”虚高）。
         return sum(a.has_cn_abstract for a in self.articles)
 
     @property
@@ -141,8 +139,13 @@ class IssueData:
         return len(self.articles) - self.book_reviews
 
     @property
+    def missing_abstract_indices(self) -> list[int]:
+        return [i for i, a in enumerate(self.articles, 1)
+                if not a.is_book_review and not a.has_cn_abstract]
+
+    @property
     def abstracts_missing(self) -> int:
-        return sum(not a.is_book_review and not a.has_cn_abstract for a in self.articles)
+        return len(self.missing_abstract_indices)
 
 
 # ── 通用 LaTeX 小工具（判据单点；渲染层不重复实现）────────────────────────
@@ -411,14 +414,17 @@ def _tabularx_body(text: str) -> str:
     if start < 0 or end < 0:
         return ""
     body = text[start + 1:end]
-    # 旧版非单页目录把书评放在紧邻的第二张表中，不泛读后面其他表格。
+    # 只续读相邻的旧版目录表：书评标题，或明确的续表连接符和篇目结构。
     tail = text[end + len(r"\end{tabularx}"):]
-    second = re.match(r'\s*(?:\\par\s*\\noindent\s*)?\\begin\{tabularx\}[^\n]*\n\s*', tail)
-    if second and _BOOK_ROW.match(tail[second.end():]):
+    second = re.match(r'\s*(\\par\s*\\noindent\s*)?\\begin\{tabularx\}[^\n]*\n\s*', tail)
+    if second:
         rest, sep, _ = tail[second.end():].partition(r"\end{tabularx}")
-        if not sep:
-            raise CollectError("书评专栏目录表未结束")
-        body += "\n" + rest
+        continuation = (second.group(1) and re.match(r'\{?\\[Ll]arge\b', rest)
+                        and r"\textit{" in rest and "&" in rest)
+        if _BOOK_ROW.match(rest) or continuation:
+            if not sep:
+                raise CollectError("目录续表未结束")
+            body += "\n\\vdistance\n" + rest
     return body
 
 
@@ -688,12 +694,12 @@ def _outer_large_content(raw: str) -> str | None:
 
 def _parse_en_block(block: str) -> tuple[Column | None, list[TocEntry]]:
     column: Column | None = None
-    m = re.search(r"(?:Column|Special Issue)\s*[：:]\s*(.+)", block)
+    m = re.search(r"(Column|Special Issue)\s*[：:]\s*(.+)", block)
     if m:
-        name = _clean_inline(m.group(1))
+        name = _clean_inline(m.group(2))
         name = re.sub(r"\s+", " ", name).strip().rstrip("\\").strip()
         if name:
-            column = Column(label="Column", name=name, host="")
+            column = Column(label=m.group(1), name=name, host="")
     title_frags: list[str] = []
     authors: list[str] = []
     indented = False
@@ -911,14 +917,14 @@ def _cn_meta(text: str, folder: str, warnings: list[str], missing: list[str],
     abstract, abstract_is_cn = "", False
     if not identity_only:
         abstract, abstract_is_cn = _cn_abstract(clean_text, source, folder, review,
-                                                 warnings, missing, placeholder_hits)
+                                                 warnings, missing)
 
     if placeholder_hits:
         uniq = sorted(set(placeholder_hits))
         warnings.append(
             f"{folder}: 成品 tex 里仍是模板占位符（{'、'.join(uniq)}），按缺失处理")
     if source == "fallback":
-        warnings.append(f"{folder}: 模板无中文字段，中文信息回落英文/通用字段")
+        warnings.append(f"{folder}: 模板无中文字段，题名和作者回落英文/通用字段")
 
     # 主标题 `\mytitle` 与展示用 `title_lines`（source=cn 时是 `\mytitleCN`）分开保存：
     # 真实英文模板常有中文译名 mytitleCN + 英文主标题 mytitle，语言判定必须看后者。
@@ -955,32 +961,22 @@ def _abstract_placeholder(value: str) -> bool:
 
 
 def _cn_abstract(clean_text: str, source: str, folder: str, review: bool,
-                 warnings: list[str], missing: list[str], placeholder_hits: list[str]) -> tuple[str, bool]:
-    # 书评只收录实际提供的中文摘要，不因中文字段缺失而插入英文模板。
+                 warnings: list[str], missing: list[str]) -> tuple[str, bool]:
+    # 英文模板的 myabstract 是英文，即使其中夹有汉字也不能代替中文摘要。
     has_cn, raw = _macro_value(clean_text, "myabstractCN")
-    key = "myabstractCN" if source == "cn" or (source == "fallback" and has_cn) else "myabstract"
-    is_cn = key == "myabstractCN" or source == "mix"
-    if key == "myabstract":
+    key = "myabstractCN"
+    if not has_cn and source == "mix":
+        key = "myabstract"
         _, raw = _macro_value(clean_text, key)
-    if review and not is_cn:
-        return "", False
-    if not review and key == "myabstractCN" and _is_null(raw):
-        # 保留普通稿原有英文回落，但不能将其统计为已取得中文摘要。
-        _, raw = _macro_value(clean_text, "myabstract")
-        is_cn = False
     text = "" if _is_null(raw) else _clean_abstract(
         raw, folder, warnings, missing, _local_macros(clean_text))
     placeholder = _abstract_placeholder(text)
-    if not text or placeholder or not is_cn:
-        if not review:
-            missing.append(f"{folder}: {key}" + ("（占位符）" if placeholder else ""))
-            if placeholder:
-                placeholder_hits.append(text)
-            elif text and key == "myabstractCN":
-                warnings.append(f"{folder}: 缺少中文字段 {key}，已回落英文 myabstract")
-        if placeholder:
-            return "", False
-    return text, is_cn
+    if not placeholder and _has_cjk(text):
+        return text, True
+    if not review:
+        reason = "" if not text else ("（占位符）" if placeholder else "（未见中文）")
+        missing.append(f"{folder}: {key}{reason}")
+    return "", False
 
 
 def article_title_authors(text: str, folder: str) -> tuple[str, list[str]]:
@@ -1354,7 +1350,7 @@ def collect_issue(issue_dir: str, *, with_en_toc: bool | None = None,
         tex_file = _pm.find_tex(folder_path, name)
         art = Article(folder=folder)
         if not tex_file:
-            art.warnings.append(f"{folder}: 找不到成品 tex，摘要块留空")
+            art.warnings.append(f"{folder}: 找不到成品 tex，未收录摘要")
             missing.append(f"{folder}: tex")
             articles.append(art)
             continue

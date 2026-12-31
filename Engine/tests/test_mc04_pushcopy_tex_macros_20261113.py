@@ -223,7 +223,7 @@ def test_review_abstracts_independent_of_toc() -> None:
             assert data.abstracts_missing == len(data.missing) == 1
             assert data.missing[0].startswith('02 Fake_2: myabstractCN')
             assert any('书评专栏范围不一致' in w for w in data.warnings)
-        # 选填摘要不会掩盖应填项；无中文摘要的普通稿回落英文也不算中文。
+        # 选填摘要不会掩盖应填项；无中文摘要的普通稿不得回落英文。
         review.write_text(kind + r'\newcommand{\mytitle}{中文题名}\newcommand{\myabstract}{无穷逻辑。}', encoding='utf-8')
         ordinary.write_text(fields, encoding='utf-8')
         out = str(Path(tmp) / 'out')
@@ -237,7 +237,7 @@ def test_review_abstracts_independent_of_toc() -> None:
         counts, text = export('--with-en-toc')
         assert counts['abstracts_ok'] == counts['review_abstracts'] == 1
         assert counts['abstracts_required'] == counts['abstracts_missing'] == 1
-        assert '摘要：无穷逻辑。' in text and '摘要：English abstract.' in text
+        assert '摘要：无穷逻辑。' in text and 'English abstract.' not in text and text.count('摘要：') == 1
         ordinary.write_text(kind + fields + r'\newcommand{\myabstractCN}{无摘要。}', encoding='utf-8')
         review.write_text(kind + fields + r'\newcommand{\myabstractCN}{（无摘要）}', encoding='utf-8')
         counts, text = export('--with-en-toc')
@@ -247,6 +247,42 @@ def test_review_abstracts_independent_of_toc() -> None:
         counts, text = export('--annual', '--year', '2026', '--include-issues', '3')
         assert counts['abstracts_required'] == counts['abstracts_ok'] == counts['abstracts_missing'] == 0
         assert '书评专栏' in text and '论文摘要' not in text
+
+
+def test_chinese_abstract_source_and_required_position() -> None:
+    from slcn.pushcopy.collect import _cn_meta, Article, IssueData
+    # 文章与访谈共用 original；第七篇只有英文摘要，英文中提到中文词也不例外。
+    original = r'\newcommand{\myarticletype}{original}'
+    en = (original + r'\newcommand{\mytitle}{A conversation}\newcommand{\mytitleCN}{访谈}'
+          r'\newcommand{\myabstract}{An interview about “真”.}')
+    zh = (original + r'\newcommand{\mytitle}{访谈}\newcommand{\mytitleEN}{A conversation}'
+          r'\newcommand{\myabstractEN}{An interview.}')
+    for source, key in ((en, 'myabstractCN'), (zh, 'myabstract')):
+        for value in (None, '', 'null', '无摘要', 'Only English.', '---', '本文讨论 AI 与 $P$。'):
+            tex = source if value is None else source + '\\newcommand{\\' + key + '}{' + value + '}'
+            missing = []
+            meta = _cn_meta(tex, '07', [], missing)
+            valid = value == '本文讨论 AI 与 $P$。'
+            assert meta['abstract_is_cn'] == valid and bool(meta['abstract']) == valid
+            assert (not missing) == valid
+            if not valid:
+                assert missing[0].startswith('07: ' + key)
+            else:
+                assert 'AI' in meta['abstract']
+    issue = IssueData('', 2030, 1, 1, 1, 1, 1, [], False)
+    issue.articles = [Article(str(i), abstract='有效摘要。') for i in range(1, 7)]
+    issue.articles.extend([Article('07', **_cn_meta(en, '07', [], [])),
+                           Article('08', is_book_review=True, abstract='书评摘要。')])
+    assert issue.missing_abstract_indices == [7] and issue.abstracts_missing == 1
+    assert issue.abstracts_ok == issue.abstracts_required == 7 and issue.review_abstracts == 1
+
+
+def test_legacy_unrelated_table_is_not_a_continuation() -> None:
+    from slcn.pushcopy.collect import _tabularx_body
+    first = r'\begin{tabularx}{\textwidth}{X}' + '\n' + r'First\end{tabularx}'
+    extra = r'\begin{tabularx}{\textwidth}{X}' + '\n' + r'\large Note & 2\\\end{tabularx}'
+    assert _tabularx_body(first + r'\par\noindent' + extra) == 'First'
+    assert _tabularx_body(first + extra.replace('Note', r'\textit{Note}')) == 'First'
 
 
 def test_review_type_must_be_explicit() -> None:
@@ -261,8 +297,10 @@ def test_review_type_must_be_explicit() -> None:
 
 
 _TESTS = (
+    test_legacy_unrelated_table_is_not_a_continuation,
     test_review_type_must_be_explicit,
     test_review_abstracts_independent_of_toc,
+    test_chinese_abstract_source_and_required_position,
     test_clean_inline_tex_macros,
     test_clean_inline_adjacent_chars,
     test_existing_aliases_not_regressed,

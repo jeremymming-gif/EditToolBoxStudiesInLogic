@@ -241,6 +241,35 @@ def size_text(size: int) -> str:
     return f"{size} B"
 
 
+def abstract_notices(payload: dict | None) -> list[str]:
+    """只展示引擎给出的应补篇号；旧载荷不从目录或计数猜测。"""
+    payload = payload or {}
+    if payload.get("mode") == MODE_ANNUAL or payload.get("annual"):
+        return []
+    return [f"第 {n} 篇：缺少中文摘要，请补充源稿后重新生成"
+            for n in dict.fromkeys(payload.get("missing_abstract_indices") or [])
+            if type(n) is int and n > 0]
+
+
+def completion_warning(payload: dict | None) -> str:
+    notices = abstract_notices(payload)
+    if not notices:
+        return ""
+    action = "预览完成" if payload.get("dry_run") else "推送文案已生成"
+    return f"{action}，{len(notices)} 篇稿件缺少中文摘要"
+
+
+def _other_notices(payload: dict) -> tuple[list, list]:
+    warnings = payload.get("warnings") or []
+    missing = payload.get("missing") or []
+    notices = abstract_notices(payload)
+    if notices:
+        warnings = [line for line in warnings if line not in notices]
+        missing = [line for line in missing
+                   if not re.search(r":\s*myabstract(?:CN)?(?:（[^）]*）)?$", line)]
+    return warnings, missing
+
+
 def summary_lines(payload: dict, *, include_details: bool = True) -> list[str]:
     """把引擎 JSON 转成给人看的中文摘要（不含任何排版判断）。"""
     payload = payload or {}
@@ -288,19 +317,19 @@ def summary_lines(payload: dict, *, include_details: bool = True) -> list[str]:
     else:
         lines.append('引擎报告：本次没有生成（见日志与下方提示）。')
     if include_details:
-        for text in payload.get("warnings") or []:
-            lines.append(f"注意 · {text}")
-        for text in payload.get("missing") or []:
-            lines.append(f"待补 · {text}")
+        lines += abstract_notices(payload)
+        warnings, missing = _other_notices(payload)
+        lines += [f"注意 · {text}" for text in warnings]
+        lines += [f"待补 · {text}" for text in missing]
     return lines
 
 
 def result_rows(page, payload: dict) -> list:
     """首屏保留计数和产物；较多缺项/提醒默认折叠，全部明细仍可展开。"""
-    rows = [C.text(line, page.t, "caption", page.t.palette.text_muted)
-            for line in summary_lines(payload, include_details=False)]
-    missing = payload.get("missing") or []
-    warnings = payload.get("warnings") or []
+    rows = [C.inline_note(line, page.t, "warn") for line in abstract_notices(payload)]
+    rows += [C.text(line, page.t, "caption", page.t.palette.text_muted)
+             for line in summary_lines(payload, include_details=False)]
+    warnings, missing = _other_notices(payload)
     if missing or warnings:
         details = [f"待补 · {line}" for line in missing]
         details += [f"注意 · {line}" for line in warnings]
@@ -333,14 +362,14 @@ def result_payload(lines) -> dict | None:
 
 
 def run_state(code, cancelled: bool, payload: dict | None) -> str:
-    """运行结论：取消 / 非 0 退出 / JSON ok=false 都是失败，只有明确成功才算 done。"""
+    """运行结论：取消/失败优先；成功但应补中文摘要记 warn，产物仍可用。"""
     if cancelled:
         return "cancelled"
     if int(code or 0) != 0:
         return "error"
     if payload is not None and not payload.get("ok", False):
         return "error"
-    return "done"
+    return "warn" if completion_warning(payload) else "done"
 
 
 def result_artifact(payload: dict | None, *, cancelled: bool = False, code: int = 0) -> str:

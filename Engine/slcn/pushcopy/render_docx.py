@@ -297,14 +297,13 @@ def _issue_table_rows(issue: "_collect.IssueData", mode_name: str, *, annual: bo
     bi = mode_name in ("bi", "annual_bi")
     rows: list[tuple[str, list[list[str]]]] = []
     if bi:
-        # 年度双语原型没有普通栏目行。有书评专栏时，两种分区必须同时可辨；
-        # 此时借用本语种的跨列标题行，不改变没有书评专栏的既有年度版式。
-        mixed_annual = annual and any(e.is_book_symposium for e in issue.zh_entries + issue.en_entries)
+        # 年度双语原型没有普通栏目行；普通分区也借用本语种的跨列标题行，
+        # 不依赖是否同时存在书评专栏。
         rows.append(("en_section", [["英文目录"]]))
         en_col = issue.en_column
         if en_col is not None and en_col.name:
             label = en_col.label or "Column"
-            rows.append(("en_section" if mixed_annual else "en_column", [[f"{label}: {en_col.name}"]]))
+            rows.append(("en_section" if annual else "en_column", [[f"{label}: {en_col.name}"]]))
         rows.extend(_toc_entry_rows(issue, mode_name, english=True, annual=annual))
         rows.append(("zh_section", [["中文目录"]]))
         if issue.column is not None:
@@ -313,7 +312,7 @@ def _issue_table_rows(issue: "_collect.IssueData", mode_name: str, *, annual: bo
                                        [f"主持人：{issue.column.host}" if issue.column.host else ""]]))
             elif _has_row(issue, mode_name, "host_merged"):
                 rows.append(("host_merged", [[_zh_host_text(issue)]]))
-            elif mixed_annual:
+            elif annual:
                 host = f"　主持人：{issue.column.host}" if issue.column.host else ""
                 rows.append(("zh_section", [[f"{issue.column.label}：{issue.column.name}{host}"]]))
         rows.extend(_toc_entry_rows(issue, mode_name, english=False, annual=annual))
@@ -330,7 +329,7 @@ def _issue_table_rows(issue: "_collect.IssueData", mode_name: str, *, annual: bo
 
 
 def _has_row(issue: "_collect.IssueData", mode_name: str, row: str) -> bool:
-    """该模式原型里有没有这一行（年度实例某些块没有专栏行 → 同实例省略）。"""
+    """该模式原型里有没有这一行。"""
     return row in _TRACK["rows"].get(mode_name, set())
 
 
@@ -470,7 +469,7 @@ def render_issue_docx(issue: "_collect.IssueData", out_path: str) -> None:
     children.append(_build_table(mode["table"], rows, used=_TRACK["used"]))
     for xml in mode["after_table"]:
         children.append(_blank(xml))
-    blocks = [a for a in issue.articles if a.abstract.strip()]
+    blocks = [a for a in issue.articles if a.has_cn_abstract]
     if blocks:
         # 实例顺序：目录表 → N 个空段 →「论文摘要」节标题（14pt 加粗居中）→ 论文块
         children.append(_clone_par(mode["abs_section"], "论文摘要"))

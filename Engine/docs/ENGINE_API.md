@@ -1125,14 +1125,14 @@ python3 Engine/dirpush.py --check-out-root <输出根路径> [--json]
 - `--dry-run`：只采集+校验、**不写任何文件**；`outputs` 给计划路径（GUI 预览用）。
 - `--json`：stdout **恰好一个 JSON 对象**（日志全走 stderr），字段：
   `schema/ok/mode/dry_run/outputs[]/issue{year,number,vol,total,header_lines[],with_en_toc,column}/
-  counts{zh_entries,en_entries,column_entries,book_symposium_entries,articles,book_reviews,abstracts_required,abstracts_ok,review_abstracts,abstracts_missing}/warnings[]/missing[]/
+  counts{zh_entries,en_entries,column_entries,book_symposium_entries,articles,book_reviews,abstracts_required,abstracts_ok,review_abstracts,abstracts_missing}/warnings[]/missing[]/missing_abstract_indices[]/
   annual{year,included[],excluded[],missing_issues[],issues[{number,with_en_toc,status}]}|null`。
   `with_en_toc` 缺省推断 = 输出目录已有设置则沿用，否则 false；`--with-en-toc` 仅当期模式。
   输入/用法错误时 stdout 仍给同 schema 对象（`ok:false`、issue/annual=null），stderr 中文原因。
 - 退出码：0 成功（含 warning）/ 2 输入或用法错误（无 `000 Table of Contents`、参数冲突、年度 0 期）/
   1 内部异常（traceback 走 stderr）。
 - `column_entries` 与 `book_symposium_entries` 按中文目录分区分别计篇，不含分区标题。`book_reviews` 只按源稿类型计篇，未必等于书评专栏篇数。
-- 当期 `abstracts_required` = `articles - book_reviews`；`abstracts_ok` 为有可用中文摘要的总篇数，含 `review_abstracts`（选填的书评中文摘要）。`abstracts_missing` 只算应填未填，等于 `abstracts_required - (abstracts_ok - review_abstracts)`。年度即使只选一期，四个摘要字段也均为 0。
+- 当期 `abstracts_required` = `articles - book_reviews`；`abstracts_ok` 为有可用中文摘要的总篇数，含 `review_abstracts`（选填的书评中文摘要）。`abstracts_missing` 只算应填未填，等于 `abstracts_required - (abstracts_ok - review_abstracts)`。`missing_abstract_indices` 列出应补中文摘要的篇号（按期内稿件顺序，从 1 起），对应字段仍记在 `missing`。缺摘要不影响生成，既不留空块也不用英文替代。年度即使只选一期，四个摘要计数也均为 0，篇号列表为空。
 - 只读保证：显式 `--out` 时跑前跑后输入期目录 sha256 清单一致；单期留空时唯一写入范围
   是当期 `000 Table of Contents/`（docx/设置），期目录其他内容不变；同输入两遍 docx
   逐字节相同（固定 zip 时间戳/docProps）。
@@ -1151,7 +1151,7 @@ python3 Engine/dirpush.py --check-out-root <输出根路径> [--json]
 - **解析**：`--json` 的 stdout 就是结果对象（stderr 日志被外壳并进同一行流）→ 从后往前找行首 `{` 再 `json.loads`，
   解析不了返回 `None` 而不是猜。GUI 只读本节的冻结字段。
 - **展示**：结果区给期头（年/期/卷/总期）、体例、目录条目数（中文/英文/文章）、摘要取到率
-  `(abstracts_ok - review_abstracts) / abstracts_required`、书评及选填摘要数、`warnings[]`、`missing[]`、输出路径；全书评不显示比例，年度不显示摘要统计。旧结果无书评计数时仍显示 `abstracts_ok/articles`；`ok:false` 红字。
+  `(abstracts_ok - review_abstracts) / abstracts_required`、书评及选填摘要数、`warnings[]`、`missing[]`、输出路径；全书评不显示比例，年度不显示摘要统计。当期有待补摘要篇号时以警告显示，篇号不折叠，生成的文件仍可打开。旧结果无书评计数时仍显示 `abstracts_ok/articles`；`ok:false` 红字。
   退出码 2/1 都展示 stderr/stdout 摘要（不清屏）；退出 1 的 traceback 也照原样留在日志里。
 - **结果路径只认 `outputs[]`**（界面不自己拼）；预览不出「打开文件」。
 - **输出根**：单期留空显示并写入所选期的 `.../000 Table of Contents`，随期目录变化刷新；

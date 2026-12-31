@@ -4119,6 +4119,10 @@ class IssuePage(BasePage):
             except Exception:  # noqa: BLE001
                 pass
             ASM.after_step(self, key, call, code, cancelled, artifact)
+            if key == "dirpush" and self._state_of(key) == "warn":
+                text = DIRPUSH.completion_warning(self._dirpush_payload)
+                self._result.show(text, level="warn", artifact=self._status[key].artifact)
+                self._remember_result(text, "warn", self._status[key].artifact)
             self._refresh_steps()
             if cancelled or code >= 2:
                 break

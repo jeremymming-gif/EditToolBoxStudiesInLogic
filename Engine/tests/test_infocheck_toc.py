@@ -652,11 +652,13 @@ try:
           and _j["dry_run"] is True and _j["annual"] is None
           and set(_j) >= {"schema", "ok", "mode", "dry_run", "outputs", "issue",
                           "counts", "warnings", "missing", "annual"}
-          and set(_j["counts"]) == {"zh_entries", "en_entries", "column_entries",
-                                    "articles", "abstracts_ok", "abstracts_missing"}
-          and _j["counts"]["column_entries"] == 1
+          and _j["missing_abstract_indices"] == []
+          and _j["counts"] == {"zh_entries": 2, "en_entries": 2, "column_entries": 1,
+                               "book_symposium_entries": 0, "articles": 2, "book_reviews": 0,
+                               "abstracts_ok": 2, "abstracts_required": 2,
+                               "review_abstracts": 0, "abstracts_missing": 0}
           and not os.path.exists(out_root),
-          f"rc={r.returncode} fields={sorted(_j)}")
+          f"rc={r.returncode} fields={sorted(_j)} counts={_j.get('counts')}")
     before = sorted(os.listdir(d3))
     _docx = os.path.join(out_root, "2026 年第 3 期", "逻辑学研究2026年第3期目录摘要.docx")
     _sha = []

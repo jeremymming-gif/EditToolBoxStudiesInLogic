@@ -37,6 +37,7 @@ import argparse
 from dataclasses import asdict
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import traceback
@@ -209,15 +210,31 @@ def _empty_result(mode: str, dry_run: bool, message: str) -> dict:
                    "abstracts_ok": 0, "abstracts_missing": 0},
         "warnings": [message],
         "missing": [],
+        "missing_abstract_indices": [],
         "annual": None,
     }
 
 
+def _display_notices(obj: dict) -> tuple[list[str], list[str]]:
+    """原始缺项留在 JSON；人工输出用目录篇号提示，避免重复字段名。"""
+    indices = obj.get("missing_abstract_indices") or []
+    annual = obj.get("mode") == "annual" or bool(obj.get("annual"))
+    notices = ([] if annual else [
+        f"第 {n} 篇：缺少中文摘要，请补充源稿后重新生成" for n in indices])
+    warnings = list(obj.get("warnings") or [])
+    missing = list(obj.get("missing") or [])
+    if notices:
+        missing = [line for line in missing
+                   if not re.search(r":\s*myabstract(?:CN)?(?:（[^）]*）)?$", line)]
+    return warnings + [line for line in notices if line not in warnings], missing
+
+
 def _emit(obj: dict, as_json: bool) -> None:
+    warnings, missing = _display_notices(obj)
     if as_json:
         # 契约：stdout 恰好一个 JSON 对象（日志全走 stderr）；warnings 同时落 stderr，
         # 保证不解析 JSON 的日志/人工排查也能看到诚实提示。
-        for line in obj.get("warnings") or []:
+        for line in warnings:
             print(f"WARNING: {line}", file=sys.stderr)
         sys.stdout.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
         sys.stdout.flush()
@@ -258,9 +275,9 @@ def _emit(obj: dict, as_json: bool) -> None:
         print("；".join(parts))
     else:
         print(heading + f"（摘要取到 {c['abstracts_ok']}）")
-    for line in obj.get("warnings") or []:
+    for line in warnings:
         print(f"WARNING: {line}", file=sys.stderr)
-    for line in obj.get("missing") or []:
+    for line in missing:
         print(f"待补：{line}", file=sys.stderr)
     for path in obj.get("outputs") or []:
         print(f"{'计划输出' if obj['dry_run'] else '输出'}：{path}")
@@ -314,6 +331,7 @@ def _run_issue(args, out_root: str, as_json: bool, *, direct: bool = False) -> i
                      + list(issue.warnings)
                      + [w for art in issue.articles for w in art.warnings]),
         "missing": list(issue.missing),
+        "missing_abstract_indices": list(issue.missing_abstract_indices),
         "annual": None,
     }
     if not args.dry_run:
@@ -390,6 +408,7 @@ def _run_annual(args, out_root: str, as_json: bool) -> int:
         "counts": _counts(plan.data, annual=True),
         "warnings": warnings,
         "missing": [],
+        "missing_abstract_indices": [],
         "annual": {
             "year": year,
             "included": [n for n, _d in plan.included],

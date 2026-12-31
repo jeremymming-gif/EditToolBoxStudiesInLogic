@@ -751,3 +751,149 @@ def test_b411_build_failure_refreshes_mounted_result(tmp_path, monkeypatch):
     assert box.visible is True and "推送失败" in _blob(box)
     assert "合成参数失败" in _blob(box)
     assert _open_buttons(box) == []
+
+
+def _visible_blob(control):
+    if control.visible is False:
+        return ""
+    own = str(control.value or "") if isinstance(control, ft.Text) else ""
+    return "\n".join([own] + [_visible_blob(c) for c in _children(control)])
+
+
+@pytest.mark.parametrize("runner", ["assembly", "pages"])
+def test_b411_missing_abstract_success_is_visible_warning_without_duplicate(
+        tmp_path, engine, monkeypatch, runner):
+    app, page, box = _mounted_push(tmp_path, monkeypatch)
+    output = tmp_path / "允许生成.docx"
+    output.write_bytes(b"synthetic")
+    first = "第 1 篇：缺少中文摘要，请补充源稿后重新生成"
+    fourth = "第 4 篇：缺少中文摘要，请补充源稿后重新生成"
+    payload = _payload(outputs=[str(output)], missing_abstract_indices=[1, 4],
+        counts={"articles": 4, "zh_entries": 4, "abstracts_ok": 2,
+                "book_reviews": 2, "review_abstracts": 2,
+                "abstracts_required": 2, "abstracts_missing": 2},
+        missing=["合成普通稿: myabstractCN", "合成访谈: myabstract（占位符）", "合成普通稿: mytitleCN"],
+        warnings=[first] + [f"其他提醒 {n}" for n in range(20)])
+    _fake_runner(monkeypatch, [(0, _json_lines(payload), False)], app)
+    call = D.build_call(issue=page.field("issue_dir"))
+    _run_push(page, runner, call)
+    status = page._status["dirpush"]
+    assert status.state == "warn" and status.exit_code == 0
+    assert status.artifact == str(output) and _open_buttons(box)
+    visible = _visible_blob(box)
+    assert visible.count(first) == 1 and visible.count(fourth) == 1
+    assert "中文摘要 0/2 篇；书评 2 篇，摘要选填" in visible
+    assert "书评摘要已收录 2 篇" in visible
+    assert "其他提醒 19" not in visible  # 其他提醒折叠，缺摘要不受影响。
+    assert "myabstract" not in _blob(box)
+    assert "mytitleCN" in _blob(box)  # 其他原始缺项照常保留。
+    assert page._result.title.value == "推送文案已生成，2 篇稿件缺少中文摘要"
+    assert page._result.title.color == page.t.palette.warn
+    assert page._banner["level"] == "warn" and page._banner["artifact"] == str(output)
+    # 下一次补齐后恢复成功状态，不能残留上轮缺摘要提醒。
+    _fake_runner(monkeypatch, [(0, _json_lines(_payload(outputs=[str(output)],
+                                                  missing_abstract_indices=[])), False)], app)
+    _run_push(page, runner, call)
+    assert page._status["dirpush"].state == "done"
+    assert "缺少中文摘要" not in _blob(box)
+    assert not page._banner or page._banner["level"] != "warn"
+
+
+@pytest.mark.parametrize("payload", [
+    _payload(counts={"articles": 2, "book_reviews": 2, "review_abstracts": 1,
+                     "abstracts_ok": 1, "abstracts_required": 0, "abstracts_missing": 0},
+             missing_abstract_indices=[]),
+    _payload(mode="annual", missing_abstract_indices=[1]),
+    _payload(annual={"year": 2030, "included": [2]}, missing_abstract_indices=[1]),
+    _payload(missing=["旧结果: myabstractCN"]),
+])
+def test_b411_no_inferred_abstract_warning_for_reviews_annual_or_legacy(payload):
+    assert D.abstract_notices(payload) == []
+    assert D.run_state(0, False, payload) == "done"
+    if payload.get("mode") == "annual" or payload.get("annual"):
+        assert not any("摘要" in line for line in D.summary_lines(payload))
+    if "missing_abstract_indices" not in payload:
+        assert "待补 · 旧结果: myabstractCN" in D.summary_lines(payload)
+
+
+@pytest.mark.parametrize("code,cancelled,ok,expected", [
+    (2, False, True, "error"), (0, True, True, "cancelled"),
+    (0, False, False, "error"),
+])
+def test_b411_missing_abstract_does_not_override_failure(code, cancelled, ok, expected):
+    assert D.run_state(code, cancelled, _payload(ok=ok, missing_abstract_indices=[3])) == expected
+
+
+def test_b411_cli_contract_keeps_raw_missing_and_emits_natural_notice(
+        tmp_path, monkeypatch, capsys):
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+    from slcn.pushcopy import render_docx
+
+    spec = importlib.util.spec_from_file_location(
+        "b411_dirpush_cli", Path(__file__).resolve().parents[2] / "Engine" / "dirpush.py")
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    output = tmp_path / "out" / "推送.docx"
+    raw_missing = ["合成普通稿: myabstractCN", "合成访谈: myabstract（占位符）", "合成普通稿: mytitleCN"]
+    issue = SimpleNamespace(year=2030, number=2, vol=1, total=2, header_lines=[],
+        with_en_toc=False, language="zh", column=None,
+        zh_entries=[SimpleNamespace(is_column=False, is_book_symposium=False)] * 4,
+        en_entries=[], articles=[SimpleNamespace(warnings=[]) for _ in range(4)],
+        abstracts_ok=2, book_reviews=2, review_abstracts=2, abstracts_required=2,
+        abstracts_missing=2, missing_abstract_indices=[1, 4], missing=raw_missing,
+        warnings=[])
+    monkeypatch.setattr(cli._collect, "collect_issue", lambda *a, **k: issue)
+    monkeypatch.setattr(cli._collect, "issue_output_paths", lambda *a, **k:
+                        (str(output.parent), str(output), str(output.parent / "settings.json")))
+    monkeypatch.setattr(cli, "_settings_write", lambda *a, **k: None)
+    monkeypatch.setattr(render_docx, "render_issue_docx", lambda data, path: Path(path).write_bytes(b"synthetic"))
+    args = SimpleNamespace(issue=str(tmp_path / "input"), dry_run=False, with_en_toc=False)
+    assert cli._run_issue(args, str(output.parent), True) == 0
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result["ok"] is True and output.is_file()
+    assert result["missing_abstract_indices"] == [1, 4]
+    assert result["missing"] == raw_missing
+    assert result["counts"]["abstracts_missing"] == 2
+    assert captured.err.count("第 1 篇：缺少中文摘要，请补充源稿后重新生成") == 1
+    cli._emit(result, False)
+    human = capsys.readouterr()
+    assert human.err.count("第 4 篇：缺少中文摘要，请补充源稿后重新生成") == 1
+    assert "myabstract" not in human.err and "mytitleCN" in human.err
+    assert "中文摘要 0/2 篇；书评 2 篇，摘要选填；书评摘要已收录 2 篇" in human.out
+    assert "第 2 篇" not in human.err and "第 3 篇" not in human.err
+    # 年度只含一期也不输出摘要提示，旧载荷仍展示原始缺项。
+    annual = dict(result, mode="annual", annual={"year": 2030, "included": [2]}, missing=[])
+    cli._emit(annual, False)
+    human = capsys.readouterr()
+    assert "摘要" not in human.out + human.err
+    legacy = dict(result)
+    legacy.pop("missing_abstract_indices")
+    cli._emit(legacy, False)
+    assert "合成普通稿: myabstractCN" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("dry_run,expected", [
+    (False, "推送文案已生成，1 篇稿件缺少中文摘要"),
+    (True, "预览完成，1 篇稿件缺少中文摘要"),
+])
+def test_b411_completion_warning_counts_and_dry_run(dry_run, expected):
+    payload = _payload(dry_run=dry_run, missing_abstract_indices=[4])
+    assert D.completion_warning(payload) == expected
+    assert "请补充" not in D.completion_warning(payload)
+
+
+@pytest.mark.parametrize("runner", ["assembly", "pages"])
+def test_b411_dry_run_warning_banner_never_claims_generation(
+        tmp_path, engine, monkeypatch, runner):
+    app, page, box = _mounted_push(tmp_path, monkeypatch)
+    output = tmp_path / "尚未生成.docx"
+    payload = _payload(dry_run=True, outputs=[str(output)], missing_abstract_indices=[3])
+    _fake_runner(monkeypatch, [(0, _json_lines(payload), False)], app)
+    _run_push(page, runner, D.build_call(issue=page.field("issue_dir"), dry_run=True))
+    assert page._result.title.value == "预览完成，1 篇稿件缺少中文摘要"
+    assert page._status["dirpush"].state == "warn"
+    assert page._status["dirpush"].artifact == "" and _open_buttons(box) == []
+    assert not output.exists()

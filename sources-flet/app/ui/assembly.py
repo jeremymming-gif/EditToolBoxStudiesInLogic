@@ -637,6 +637,8 @@ async def _run_sequence(page, keys: list[str], calls: dict | None = None) -> lis
                 text, level = pending + '，请展开对应篇目核对。', 'warn'
             if key == "dirpush":
                 level = _STATE_LEVELS[state]
+                if state == "warn":
+                    text = DIRPUSH.completion_warning(page._dirpush_payload)
                 if state == "error" and code == 0:
                     # 引擎 rc=0 但 JSON ok=false（如覆盖失败）：不得显示「完成」。
                     text = '失败 · 引擎报告本次没有生成（见日志）'
